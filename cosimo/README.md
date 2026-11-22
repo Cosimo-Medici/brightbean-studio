@@ -186,7 +186,8 @@ in the actual app; record each account's usable capabilities separately.
 
 Create a workspace API key allowlisted to the intended account with
 `create_posts` and `upload_media`. Save the token in a private file. The handoff
-does not require `publish_directly` and cannot schedule or publish.
+does not require `publish_directly` and cannot schedule or publish. Scheduling
+uses a second key; see the schedule section below.
 
 ## Content-engine handoff
 
@@ -223,6 +224,65 @@ An unresolved request older than 23 hours, a changed credential during an
 unresolved import, or a missing saved draft stops the bridge for reconciliation.
 Upstream's replay cache expires after 24 hours. A leftover `.lock` file must be
 removed only after confirming the recorded process is no longer running.
+
+### Schedule the approved batch — 22 November 2026
+
+After Eliot approves the Monday batch, `schedule` moves each approved, imported
+draft to its recorded `plannedAt`. It needs an approval record and a separate
+key with `create_posts` and `publish_directly`. The draft-only import key
+cannot schedule; the rehearsal proves that refusal.
+
+```sh
+node cosimo/content-handoff.mjs schedule --bundle cosimo/private/weekly-bundle-DATE.json \
+  --approval cosimo/private/approval-DATE.json \
+  --url https://publisher-web-production-e78fb5fd.up.railway.app \
+  --token-file cosimo/private/api-token-schedule --account ACCOUNT_UUID \
+  --journal cosimo/private/handoff-journal.json
+```
+
+The approval record holds `date`, `approvedBy`, `approvedAt`, `evidence` and
+the approved `sourceIds`. For each post the step reads the hub first:
+
+| Hub state | Result |
+|---|---|
+| Draft, never scheduled by this step | Scheduled at `plannedAt`, then read back |
+| Scheduled at `plannedAt` | `scheduled` or `scheduled_in_hub`; no change |
+| Scheduled at another time | `rescheduled_in_hub`; no change |
+| Draft after this step scheduled it | `withdrawn_in_hub`; no change |
+| Published or any other state | Reported; no change |
+| `plannedAt` less than 10 minutes away | `planned_time_passed`; stays a draft |
+
+It never edits a caption, image or alt text, so a hub edit always stands. A
+refused request clears its journal marker. A request with no response leaves
+`schedule_unconfirmed` for a check of the hub audit log.
+
+The hosted key `Cosimo weekly scheduling` was issued on 22 November after a
+hash-verified backup (`snapshots/20261122T202452Z/`). Its token is only in
+ignored `cosimo/private/api-token-schedule`. Its hash is in the database, so
+hosted backups carry the key record but not the token.
+
+### Rehearse the weekly handoff
+
+```sh
+python3 cosimo/rehearse-weekly-handoff.py DOWNLOADED_BACKUP \
+  "$HOME/Library/Application Support/cosimo-content/weekly/2026-11-16/delivery.json" \
+  NEW_PRIVATE_EVIDENCE_DIRECTORY
+```
+
+The script restores a downloaded hosted backup into disposable PostgreSQL on an
+internal Docker network with no internet route. It starts one web process, no
+worker, and a loopback-only proxy. It issues disposable keys and runs `prepare`,
+`import` and `schedule` through 16 checks: published history reimports as
+existing records, three drafts carry the cartoon and alt text, a repeat import
+creates nothing, a hub edit survives a changed source, the import key cannot
+schedule, approved drafts land at Tuesday to Thursday 12:15, reruns change
+nothing, hub moves and withdrawals stand, a published post joins its source ID
+in the measurement reader, and published history stays unchanged. It removes
+every container and network afterwards.
+
+Passed on 22 November against `snapshots/20261121T233230Z/`: 16 of 16 checks,
+disposable resources removed. Receipt:
+`cosimo/private/rehearsal-2026-11-22-v4/verification.json`.
 
 Calendar migration is a separate next step. Do not import already-published
 history as new drafts. Current weekly production and manual posting continue

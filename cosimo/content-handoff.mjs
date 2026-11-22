@@ -152,6 +152,100 @@ export async function importDrafts(bundle, { url, tokenFile, account, journal })
   } finally { fs.closeSync(fd); fs.unlinkSync(lock); }
 }
 
+// Eliot approves the week's batch once on Monday. This step schedules each
+// approved, imported draft at its own planned 12:15 slot and does nothing else:
+// it never edits a caption, image or alt text, never schedules a post Eliot
+// scheduled, moved or withdrew in the hub, and never touches published history.
+export function readApproval(file, bundle) {
+  const approval = read(file);
+  assert(approval.date === bundle.date, 'The approval record is for another week.');
+  assert(typeof approval.approvedBy === 'string' && approval.approvedBy.trim(), 'The approval record must name the approver.');
+  assert(!Number.isNaN(Date.parse(approval.approvedAt)), 'The approval record needs an approvedAt timestamp.');
+  assert(typeof approval.evidence === 'string' && approval.evidence.trim(), 'The approval record needs the approval message or its location.');
+  assert(Array.isArray(approval.sourceIds) && approval.sourceIds.length, 'The approval record must list the approved source IDs.');
+  return approval;
+}
+
+export async function scheduleApproved(bundle, approval, { url, tokenFile, account, journal, now = () => Date.now(), minimumLeadMs = 10 * 60000 }) {
+  const origin = new URL(url);
+  assert(origin.protocol === 'https:' || (origin.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(origin.hostname)), 'Use HTTPS or loopback.');
+  assert(bundle.version === 1 && bundle.posts?.length && account, 'Invalid bundle or missing account.');
+  const token = fs.readFileSync(tokenFile, 'utf8').trim();
+  assert(token.startsWith('bb_studio_'), 'Expected a BrightBean API token file.');
+  const request = async (route, options = {}) => {
+    const response = await fetch(new URL(`/api/v1/${route}`, origin), {
+      ...options, redirect: 'error', signal: AbortSignal.timeout(60000),
+      headers: { Authorization: `Bearer ${token}`, ...options.headers },
+    });
+    if (!response.ok) {
+      const error = new Error(`BrightBean ${route}: HTTP ${response.status}. Journal retained; inspect before retrying.`);
+      error.httpStatus = response.status;
+      throw error;
+    }
+    return response.json();
+  };
+  const lock = `${journal}.lock`;
+  const fd = fs.openSync(lock, 'wx', 0o600);
+  fs.writeFileSync(fd, String(process.pid));
+  try {
+    const state = read(journal);
+    assert(state.origin === origin.origin && state.account === account, 'Journal belongs to another hub/account.');
+    const same = (a, b) => Boolean(a && b) && Date.parse(a) === Date.parse(b);
+    const results = [];
+    for (const post of bundle.posts) {
+      const entry = state.posts[post.sourceId];
+      const report = fields => results.push({ sourceId: post.sourceId, id: entry?.postId || null, ...fields });
+      if (!approval.sourceIds.includes(post.sourceId)) { report({ status: 'not_approved', action: 'none' }); continue; }
+      if (!entry?.postId) { report({ status: 'not_imported', action: 'Import the draft first.' }); continue; }
+      const plannedAt = entry.plannedAt || post.plannedAt;
+      if (!plannedAt) { report({ status: 'no_planned_time', action: 'none' }); continue; }
+      const existing = await request(`posts/${entry.postId}`);
+      const editedInHub = existing.caption !== post.caption;
+      if (existing.status !== 'draft' && existing.status !== 'scheduled') {
+        report({ status: existing.status, action: 'none', editedInHub }); continue;
+      }
+      const ours = entry.scheduledAt || entry.scheduleRequestedAt;
+      if (existing.status === 'scheduled') {
+        // A schedule that Eliot set or moved in the hub stands as he left it.
+        const status = same(existing.scheduled_at, plannedAt) ? (ours ? 'scheduled' : 'scheduled_in_hub') : 'rescheduled_in_hub';
+        if (!entry.scheduledAt && entry.scheduleRequestedAt && same(existing.scheduled_at, plannedAt)) {
+          entry.scheduledAt = existing.scheduled_at;
+          save(journal, state);
+        }
+        report({ status, scheduledAt: existing.scheduled_at, plannedAt, action: 'none', editedInHub }); continue;
+      }
+      if (entry.scheduledAt) { report({ status: 'withdrawn_in_hub', plannedAt, action: 'none; schedule it natively if wanted', editedInHub }); continue; }
+      if (entry.scheduleRequestedAt) {
+        // A request with no recorded response: it failed, or it succeeded and was later withdrawn.
+        report({ status: 'schedule_unconfirmed', plannedAt, action: 'Check the hub audit log, then schedule natively if wanted.', editedInHub }); continue;
+      }
+      if (Date.parse(plannedAt) - now() < minimumLeadMs) {
+        report({ status: 'planned_time_passed', plannedAt, action: 'Left as a draft; choose a new time natively.', editedInHub }); continue;
+      }
+      Object.assign(entry, { scheduleRequestedAt: new Date(now()).toISOString(),
+        approval: { approvedBy: approval.approvedBy, approvedAt: approval.approvedAt, evidence: approval.evidence } });
+      save(journal, state);
+      try {
+        await request(`posts/${entry.postId}/schedule`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ scheduled_at: plannedAt }) });
+      } catch (error) {
+        // The hub answered with a refusal, so nothing was scheduled: clear the marker.
+        if (error.httpStatus) { delete entry.scheduleRequestedAt; delete entry.approval; save(journal, state); }
+        throw error;
+      }
+      const actual = await request(`posts/${entry.postId}`);
+      assert(actual.status === 'scheduled' && same(actual.scheduled_at, plannedAt)
+        && actual.platform_posts.every(p => p.status === 'scheduled' && same(p.scheduled_at, plannedAt)),
+      `Schedule readback did not match the planned time for ${post.sourceId}.`);
+      assert(actual.caption === existing.caption, `Scheduling changed the caption of ${post.sourceId}.`);
+      entry.scheduledAt = actual.scheduled_at;
+      save(journal, state);
+      report({ status: 'scheduled', scheduledAt: actual.scheduled_at, plannedAt, action: 'scheduled', editedInHub });
+    }
+    return results;
+  } finally { fs.closeSync(fd); fs.unlinkSync(lock); }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   try {
     const [command, ...args] = process.argv.slice(2);
@@ -162,6 +256,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
       console.log(`Prepared ${bundle.posts.length} posts. Planned: ${bundle.posts.map(p => `${p.sourceId} ${p.plannedAt}`).join('; ')}. No upload or scheduling performed.`);
     } else if (command === 'import') {
       console.log(JSON.stringify(await importDrafts(read(opts.bundle), { url: opts.url, tokenFile: opts['token-file'], account: opts.account, journal: opts.journal }), null, 2));
-    } else throw new Error('Use prepare --manifest FILE --speaker NAME --out FILE [--days 1,2,3], or import --bundle FILE --url ORIGIN --token-file FILE --account UUID --journal FILE');
+    } else if (command === 'schedule') {
+      const bundle = read(opts.bundle);
+      const approval = readApproval(opts.approval, bundle);
+      console.log(JSON.stringify(await scheduleApproved(bundle, approval, { url: opts.url, tokenFile: opts['token-file'], account: opts.account, journal: opts.journal }), null, 2));
+    } else throw new Error('Use prepare --manifest FILE --speaker NAME --out FILE [--days 1,2,3], import --bundle FILE --url ORIGIN --token-file FILE --account UUID --journal FILE, or schedule with the import options plus --approval FILE');
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

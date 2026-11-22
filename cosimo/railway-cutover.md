@@ -83,4 +83,6 @@ The rehearsal uses disposable network-isolated PostgreSQL 18, starts no publishe
 
 Never run two publishing workers. Stop the remote worker and verify it is stopped before enabling any local worker. After any hosted edit or publication, first recover/reconcile the current hosted database and actual provider outcome; the old local queue is stale. Merely changing the journal back is not a safe rollback.
 
+**22 November:** a manual cron run captured `snapshots/20261122T202452Z/`; all eight files downloaded and hash-verified. Then one API key, `Cosimo weekly scheduling` (`create_posts`, `publish_directly`, the personal LinkedIn account only), was issued through `railway ssh` into publisher-web. No deployment, post, slot or provider call changed. Readback: the three published records match the backup's captions, states and platform IDs. The weekly scheduling step and its disposable rehearsal are in [the README](README.md).
+
 Monday batch approval remains the rule. Schedule each approved piece for its planned day at 12:15 p.m. America/New_York. The next actual approved timed post must still demonstrate copy, image, alt text, identity, timestamp and permalink. Never repost Friday to satisfy acceptance. Whole Phase 1 remains open until that event is verified.
