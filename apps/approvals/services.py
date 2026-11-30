@@ -94,10 +94,14 @@ def _notify_reviewers(workspace, actor, *, post, event_type, title, body):
 # ---------------------------------------------------------------------------
 
 
-def submit_for_review(target, user, workspace):
-    """Submit a post (or single platform post) for internal review."""
+def submit_for_review(target, user, workspace, *, from_states=None):
+    """Submit a post (or single platform post) for internal review.
+
+    ``from_states`` narrows which children a bundled submit moves; the default
+    is every draft, changes-requested and rejected child.
+    """
     post, targets, is_bundled = _resolve_targets(
-        target, eligible_from_states={"draft", "changes_requested", "rejected"}
+        target, eligible_from_states=from_states or {"draft", "changes_requested", "rejected"}
     )
 
     moved = []
@@ -318,10 +322,14 @@ def resume_hold(target, user, workspace):
     return moved
 
 
-def resubmit_post(target, user, workspace):
-    """Resubmit a post after changes/rejection — or re-review an edited approved post."""
+def resubmit_post(target, user, workspace, *, from_states=None):
+    """Resubmit a post after changes/rejection — or re-review an edited approved post.
+
+    ``from_states`` narrows which children a bundled resubmit moves, for
+    example only the changes-requested ones after a producer revision.
+    """
     post, targets, is_bundled = _resolve_targets(
-        target, eligible_from_states={"changes_requested", "rejected", "approved"}
+        target, eligible_from_states=from_states or {"changes_requested", "rejected", "approved"}
     )
 
     moved = []

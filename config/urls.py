@@ -65,6 +65,8 @@ urlpatterns = [
     ),
     # Approval Workflow (Stream F)
     path("workspace/<uuid:workspace_id>/", include("apps.approvals.urls")),
+    # Review and rework (Review tab on the Create page)
+    path("workspace/<uuid:workspace_id>/create/review/", include("apps.review.urls")),
     # Client Portal Admin (workspace settings)
     path("workspace/<uuid:workspace_id>/settings/clients/", include("apps.client_portal.urls_admin")),
     # Media Library

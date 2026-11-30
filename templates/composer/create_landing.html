@@ -424,6 +424,9 @@
                     class="create-tab" :class="activeTab === 'feeds' && 'active'">
                 Feeds
             </button>
+            <a href="{% url 'review:board' workspace_id=workspace.id %}" class="create-tab">
+                Review
+            </a>
         </div>
 
         <div class="flex items-center gap-3 ml-auto">

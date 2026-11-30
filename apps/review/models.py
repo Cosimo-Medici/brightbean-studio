@@ -1,0 +1,227 @@
+"""Review and rework models.
+
+An item is a ``composer.Post``. Producers on the owner's Mac submit items
+through ``/api/v1/review/``; the owner reviews them on the Review tab, sends
+targeted feedback, and approves per item or per platform version.
+
+Models:
+    ReviewItem - Producer details for one Post (type, producer, source ID, sources).
+    RevisionRequest - One piece of targeted feedback, queued for a producer to claim.
+    FeedbackRule - Standing feedback that every claim for a type and producer receives.
+"""
+
+import uuid
+
+from django.conf import settings
+from django.db import models
+
+# Display labels for the content types producers send. The field accepts any
+# short slug so a new producer type works before it has a label here.
+CONTENT_TYPE_LABELS = {
+    "text_post": "Text post",
+    "image_post": "Image post",
+    "document": "Document",
+    "video": "Video",
+    "clip": "Clip",
+    "newsletter": "Newsletter",
+}
+
+
+def content_type_label(slug: str) -> str:
+    return CONTENT_TYPE_LABELS.get(slug, (slug or "Post").replace("_", " ").capitalize())
+
+
+def _clock(seconds) -> str:
+    seconds = int(float(seconds or 0))
+    return f"{seconds // 60}:{seconds % 60:02d}"
+
+
+def target_label(target: dict) -> str:
+    """Plain-English description of a revision target, for threads and claims."""
+    kind = (target or {}).get("kind", "whole")
+    if kind == "text":
+        excerpt = target.get("excerpt", "")
+        return f'Text "{excerpt[:80]}{"…" if len(excerpt) > 80 else ""}"'
+    if kind == "page":
+        return f"Page {target.get('page')}"
+    if kind == "video_range":
+        return f"Video from {_clock(target.get('start_seconds'))} to {_clock(target.get('end_seconds'))}"
+    if kind == "image":
+        return "An image"
+    if kind == "platform":
+        return "A platform version"
+    return "Whole item"
+
+
+class ReviewItem(models.Model):
+    """Producer details for one Post. One row per item; the Post holds the content."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey(
+        "workspaces.Workspace",
+        on_delete=models.CASCADE,
+        related_name="review_items",
+    )
+    post = models.OneToOneField(
+        "composer.Post",
+        on_delete=models.CASCADE,
+        related_name="review_item",
+    )
+    content_type = models.CharField(max_length=32, db_index=True)
+    producer = models.SlugField(max_length=64, db_index=True)
+    producer_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="produced_review_items",
+    )
+    source_id = models.CharField(max_length=255)
+    run_folder = models.CharField(max_length=1024, blank=True, default="")
+    sources = models.JSONField(default=list, blank=True, help_text="List of {label, url, quote}.")
+    captions_vtt = models.TextField(blank=True, default="", help_text="WebVTT captions for a video item.")
+    thumbnail = models.ForeignKey(
+        "media_library.MediaAsset",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="review_thumbnails",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "review_item"
+        constraints = [
+            models.UniqueConstraint(fields=["workspace", "source_id"], name="uniq_review_item_ws_source"),
+        ]
+
+    def __str__(self):
+        return f"ReviewItem({self.content_type}, {self.producer}): {self.source_id}"
+
+    @property
+    def content_type_label(self):
+        return content_type_label(self.content_type)
+
+
+class RevisionRequest(models.Model):
+    """Targeted feedback on an item, queued until a producer claims and answers it."""
+
+    class Status(models.TextChoices):
+        QUEUED = "queued", "Queued"
+        CLAIMED = "claimed", "Claimed"
+        DONE = "done", "Done"
+        FAILED = "failed", "Failed"
+
+    OPEN_STATUSES = (Status.QUEUED, Status.CLAIMED)
+
+    class TargetKind(models.TextChoices):
+        WHOLE = "whole", "Whole item"
+        TEXT = "text", "Selected text"
+        IMAGE = "image", "An image"
+        PAGE = "page", "A page"
+        PLATFORM = "platform", "A platform version"
+        VIDEO_RANGE = "video_range", "A video time range"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    post = models.ForeignKey(
+        "composer.Post",
+        on_delete=models.CASCADE,
+        related_name="revision_requests",
+    )
+    platform_post = models.ForeignKey(
+        "composer.PlatformPost",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="revision_requests",
+    )
+    target = models.JSONField(default=dict, help_text="{kind, ...} — see TargetKind.")
+    body = models.TextField()
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.QUEUED)
+    comment = models.ForeignKey(
+        "approvals.PostComment",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="revision_requests",
+        help_text="The thread comment that carried this feedback.",
+    )
+    claim_token = models.UUIDField(null=True, blank=True)
+    claimed_at = models.DateTimeField(null=True, blank=True)
+    claim_expires_at = models.DateTimeField(null=True, blank=True)
+    claim_count = models.PositiveIntegerField(default=0)
+    result_version = models.ForeignKey(
+        "composer.PostVersion",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="revision_requests",
+    )
+    failure_reason = models.TextField(blank=True, default="")
+    completed_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="revision_requests",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "review_revision_request"
+        ordering = ["created_at"]
+        indexes = [
+            models.Index(fields=["status", "created_at"], name="idx_revision_status_created"),
+        ]
+
+    def __str__(self):
+        return f"RevisionRequest({self.status}) on {self.post_id}"
+
+    @property
+    def is_open(self):
+        return self.status in self.OPEN_STATUSES
+
+    @property
+    def target_label(self):
+        return target_label(self.target)
+
+
+class FeedbackRule(models.Model):
+    """Standing feedback for a content type and producer. Blank type or producer means all."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey(
+        "workspaces.Workspace",
+        on_delete=models.CASCADE,
+        related_name="feedback_rules",
+    )
+    content_type = models.CharField(max_length=32, blank=True, default="")
+    producer = models.SlugField(max_length=64, blank=True, default="")
+    text = models.TextField()
+    source_revision = models.ForeignKey(
+        RevisionRequest,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="rules",
+    )
+    active = models.BooleanField(default=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="feedback_rules",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "review_feedback_rule"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"FeedbackRule({self.content_type or 'any'}, {self.producer or 'any'})"

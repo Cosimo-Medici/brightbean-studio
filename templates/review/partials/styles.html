@@ -1,0 +1,52 @@
+<style>
+    .review-tab {
+        display: inline-block; padding: 10px 16px;
+        font-size: 13px; font-weight: 600; color: #78716C;
+        border-bottom: 2px solid transparent; margin-bottom: -1px;
+        transition: all 150ms ease;
+    }
+    .review-tab:hover { color: #1C1917; border-bottom-color: #D6D3D1; }
+    .review-tab.active { color: #C2410C; border-bottom-color: #F97316; }
+    .review-column {
+        min-width: 250px; width: 250px; flex-shrink: 0;
+        background: #F5F5F4; border-radius: 12px;
+        display: flex; flex-direction: column;
+        max-height: calc(100vh - 260px);
+    }
+    .review-card {
+        display: block; background: #fff; border: 1px solid #E7E5E4;
+        border-radius: 10px; padding: 12px 14px;
+        transition: border-color 150ms ease, box-shadow 150ms ease;
+    }
+    .review-card:hover { border-color: #D6D3D1; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
+    .review-chip {
+        display: inline-flex; align-items: center; gap: 4px;
+        padding: 2px 8px; border-radius: 9999px;
+        font-size: 11px; font-weight: 600;
+        background: #F5F5F4; color: #57534E; border: 1px solid #E7E5E4;
+    }
+    .review-chip.accent { background: #FFF7ED; color: #C2410C; border-color: #FED7AA; }
+    .review-label { font-size: 12px; font-weight: 600; color: #44403C; }
+    .review-input {
+        width: 100%; border: 1px solid #D6D3D1; border-radius: 8px;
+        padding: 8px 10px; font-size: 13px; background: #fff; color: #1C1917;
+    }
+    .review-input:focus { outline: 2px solid #FDBA74; outline-offset: 0; border-color: #FB923C; }
+    .review-btn {
+        display: inline-flex; align-items: center; gap: 6px;
+        padding: 7px 14px; border-radius: 9999px;
+        font-size: 13px; font-weight: 600; cursor: pointer;
+        border: 1px solid #E7E5E4; background: #fff; color: #44403C;
+    }
+    .review-btn:hover { background: #FAFAF9; }
+    .review-btn.primary { background: #EA580C; border-color: #EA580C; color: #fff; }
+    .review-btn.primary:hover { background: #C2410C; }
+    .review-btn.danger { color: #B91C1C; border-color: #FECACA; }
+    .review-btn.danger:hover { background: #FEF2F2; }
+    .review-link { font-size: 12px; font-weight: 600; color: #C2410C; cursor: pointer; background: none; border: none; padding: 0; }
+    .review-link:hover { text-decoration: underline; }
+    .review-item-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+    @media (min-width: 1100px) { .review-item-grid { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); } }
+    .diff-add { background: #DCFCE7; color: #15803D; border-radius: 3px; }
+    .diff-del { background: #FEE2E2; color: #B91C1C; text-decoration: line-through; border-radius: 3px; }
+</style>

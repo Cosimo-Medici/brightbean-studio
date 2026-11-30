@@ -495,6 +495,14 @@ class PlatformPost(models.Model):
         db_index=True,
         help_text="Per-platform scheduled publish time. NULL falls back to Post.scheduled_at.",
     )
+    # Review-stage planned slot. Unlike ``scheduled_at`` this never reaches the
+    # publisher: approval in the Review board copies it into ``scheduled_at``
+    # when it commits the row to ``scheduled``.
+    planned_at = models.DateTimeField(
+        blank=True,
+        null=True,
+        help_text="Planned publish time set while the item is in review. Not read by the publisher.",
+    )
     retry_count = models.PositiveIntegerField(default=0)
     next_retry_at = models.DateTimeField(blank=True, null=True)
 

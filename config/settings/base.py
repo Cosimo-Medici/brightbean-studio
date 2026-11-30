@@ -64,6 +64,7 @@ LOCAL_APPS = [
     "apps.notifications",
     "apps.inbox",
     "apps.approvals",
+    "apps.review",
     "apps.client_portal",
     "apps.onboarding",
     # Always installed (migrations consistent across deployments). URLs +

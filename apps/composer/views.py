@@ -50,7 +50,6 @@ from .models import (
     Post,
     PostMedia,
     PostTemplate,
-    PostVersion,
     Tag,
 )
 from .services import (
@@ -495,45 +494,9 @@ def _validate_required_media(request, post, workspace, action):
 
 def _save_version(post, user):
     """Create a PostVersion snapshot."""
-    from apps.social_accounts.youtube_compliance import authored_youtube_settings
+    from .services import save_post_version
 
-    version_number = (post.versions.count()) + 1
-    snapshot = {
-        "title": post.title,
-        "caption": post.caption,
-        "first_comment": post.first_comment,
-        "internal_notes": post.internal_notes,
-        "tags": post.tags,
-        "status": post.status,
-        "scheduled_at": post.scheduled_at.isoformat() if post.scheduled_at else None,
-        "platform_posts": [
-            {
-                "social_account_id": str(pp.social_account_id),
-                "platform": pp.social_account.platform,
-                "title_override": pp.platform_specific_title,
-                "caption_override": pp.platform_specific_caption,
-                "first_comment_override": pp.platform_specific_first_comment,
-                "platform_extra": authored_youtube_settings(pp.platform_extra)
-                if pp.social_account.platform == "youtube"
-                else pp.platform_extra or {},
-            }
-            for pp in post.platform_posts.select_related("social_account")
-        ],
-        "media": [
-            {
-                "media_asset_id": str(pm.media_asset_id),
-                "position": pm.position,
-                "alt_text": pm.alt_text,
-            }
-            for pm in post.media_attachments.all()
-        ],
-    }
-    PostVersion.objects.create(
-        post=post,
-        version_number=version_number,
-        snapshot=snapshot,
-        created_by=user,
-    )
+    return save_post_version(post, user)
 
 
 def _resolve_queues_for_post(queue_id, workspace, post_data):

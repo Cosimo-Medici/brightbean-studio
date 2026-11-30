@@ -1,0 +1,397 @@
+"""``/api/v1/review/*`` — the producer side of review and rework.
+
+Producers on the owner's Mac submit items, claim revision requests, and
+answer them. Scopes:
+
+* ``submit_content`` — ``POST /items``.
+* ``claim_revisions`` — ``POST /revisions/claim``, ``/complete``, ``/fail``.
+* Either scope — ``GET /rules``, ``GET`` and ``POST /items/{id}/thread``.
+
+Every account an item touches must be in the key's allowlist, as with
+``/posts``. Upload media first with ``POST /media/`` and pass the IDs.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+
+from django.http import Http404, HttpRequest
+from ninja import Router, Schema
+from ninja.errors import HttpError
+
+from apps.api.limits import enforce_http_rate_limits
+from apps.api.middleware import log_audit_entry
+from apps.api.routers.posts import _resolve_account
+from apps.composer.models import Post
+
+from . import services
+from .models import ReviewItem, RevisionRequest
+from .services import ItemContent, PlatformVersionInput, ReviewError
+
+router = Router(tags=["review"])
+
+
+# ---------------------------------------------------------------------------
+# Schemas
+# ---------------------------------------------------------------------------
+
+
+class SourceIn(Schema):
+    label: str = ""
+    url: str = ""
+    quote: str = ""
+
+
+class PlatformVersionIn(Schema):
+    account_id: uuid.UUID
+    caption: str | None = None
+    title: str | None = None
+    media_ids: list[uuid.UUID] | None = None
+    alt_texts: list[str] | None = None
+    planned_at: dt.datetime | None = None
+
+
+class SubmitItemIn(Schema):
+    type: str
+    producer: str
+    source_id: str
+    run_folder: str = ""
+    title: str | None = None
+    sources: list[SourceIn] = []
+    platform_versions: list[PlatformVersionIn]
+    captions_vtt: str | None = None
+    thumbnail_media_id: uuid.UUID | None = None
+    ready: bool = True
+
+
+class ClaimIn(Schema):
+    producer: str | None = None
+    type: str | None = None
+    claim_seconds: int | None = None
+
+
+class CompleteIn(Schema):
+    claim_token: uuid.UUID
+    reply: str
+    title: str | None = None
+    platform_versions: list[PlatformVersionIn] = []
+    sources: list[SourceIn] | None = None
+    captions_vtt: str | None = None
+    thumbnail_media_id: uuid.UUID | None = None
+
+
+class FailIn(Schema):
+    claim_token: uuid.UUID
+    reason: str
+
+
+class ThreadIn(Schema):
+    body: str
+    producer: str | None = None
+    parent_id: uuid.UUID | None = None
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _perms(request: HttpRequest) -> dict:
+    membership = getattr(request, "workspace_membership", None)
+    return membership.effective_permissions if membership else {}
+
+
+def _require_any(request: HttpRequest, *keys: str) -> None:
+    perms = _perms(request)
+    if not any(perms.get(k, False) for k in keys):
+        raise HttpError(403, f"Permission denied: {' or '.join(keys)}")
+
+
+def _allowed_ids(request: HttpRequest) -> set:
+    return {sa.id for sa in request.api_key.social_accounts.all()}  # type: ignore[attr-defined]
+
+
+def _get_post(request: HttpRequest, post_id: uuid.UUID) -> Post:
+    """An item in the key's workspace whose every platform version is in the key's allowlist."""
+    post = (
+        Post.objects.filter(id=post_id, workspace_id=request.api_key.workspace_id)  # type: ignore[attr-defined]
+        .prefetch_related("platform_posts__social_account")
+        .first()
+    )
+    if post is None:
+        raise Http404()
+    account_ids = {pp.social_account_id for pp in post.platform_posts.all()}
+    if not account_ids or not account_ids.issubset(_allowed_ids(request)):
+        raise Http404()
+    return post
+
+
+def _content(request: HttpRequest, payload, versions) -> ItemContent:
+    return ItemContent(
+        title=payload.title,
+        platform_versions=[
+            PlatformVersionInput(
+                account=_resolve_account(request, v.account_id),
+                caption=v.caption,
+                title=v.title,
+                media_ids=v.media_ids,
+                alt_texts=v.alt_texts,
+                planned_at=v.planned_at,
+            )
+            for v in versions
+        ],
+        sources=[s.model_dump() for s in payload.sources] if payload.sources is not None else None,
+        run_folder=getattr(payload, "run_folder", None),
+        captions_vtt=payload.captions_vtt,
+        thumbnail_media_id=payload.thumbnail_media_id,
+    )
+
+
+def _iso(value):
+    return value.isoformat() if value else None
+
+
+def item_payload(post: Post) -> dict:
+    item = ReviewItem.objects.filter(post=post).select_related("thumbnail").first()
+    pps = list(post.platform_posts.select_related("social_account").order_by("created_at"))
+    open_count = services.open_revisions(post).count()
+    latest = post.versions.order_by("-version_number").first()
+    media = []
+    for pm in post.media_attachments.select_related("media_asset").order_by("position"):
+        asset = pm.media_asset
+        try:
+            url = asset.file.url if asset.file else ""
+        except Exception:  # noqa: BLE001 - storage backends raise varied errors
+            url = ""
+        media.append(
+            {
+                "id": str(asset.id),
+                "position": pm.position,
+                "alt_text": pm.alt_text,
+                "media_type": asset.media_type,
+                "filename": asset.filename,
+                "url": url,
+            }
+        )
+    return {
+        "id": str(post.id),
+        "source_id": item.source_id if item else None,
+        "type": services.infer_content_type(post),
+        "producer": item.producer if item else None,
+        "run_folder": item.run_folder if item else "",
+        "title": post.title,
+        "status": services.board_column([pp.status for pp in pps], open_count),
+        "sources": item.sources if item else [],
+        "captions_vtt": item.captions_vtt if item else "",
+        "thumbnail_media_id": str(item.thumbnail_id) if item and item.thumbnail_id else None,
+        "media": media,
+        "platform_versions": [
+            {
+                "id": str(pp.id),
+                "account_id": str(pp.social_account_id),
+                "platform": pp.social_account.platform,
+                "account_name": pp.social_account.account_name,
+                "status": pp.status,
+                "title": pp.effective_title,
+                "caption": pp.effective_caption,
+                "media_ids": pp.platform_specific_media or [m["id"] for m in media],
+                "planned_at": _iso(pp.planned_at),
+                "scheduled_at": _iso(pp.scheduled_at),
+            }
+            for pp in pps
+        ],
+        "current_version": latest.version_number if latest else 0,
+    }
+
+
+def thread_payload(post: Post) -> list[dict]:
+    out = []
+    for c in services.thread(post):
+        revisions = list(c.revision_requests.all())
+        out.append(
+            {
+                "id": str(c.id),
+                "author": c.author.display_name if c.author else "Unknown",
+                "author_is_producer": services.is_producer_user(c.author),
+                "body": c.body,
+                "parent_id": str(c.parent_comment_id) if c.parent_comment_id else None,
+                "revision_request_id": str(revisions[0].id) if revisions else None,
+                "created_at": _iso(c.created_at),
+            }
+        )
+    return out
+
+
+def rule_payload(rule) -> dict:
+    return {
+        "id": str(rule.id),
+        "type": rule.content_type or None,
+        "producer": rule.producer or None,
+        "text": rule.text,
+        "created_at": _iso(rule.created_at),
+    }
+
+
+def revision_payload(revision: RevisionRequest) -> dict:
+    return {
+        "id": str(revision.id),
+        "status": revision.status,
+        "claim_token": str(revision.claim_token) if revision.claim_token else None,
+        "claim_expires_at": _iso(revision.claim_expires_at),
+        "target": revision.target,
+        "target_label": revision.target_label,
+        "body": revision.body,
+        "platform_version_id": str(revision.platform_post_id) if revision.platform_post_id else None,
+        "requested_by": revision.created_by.display_name if revision.created_by else None,
+        "created_at": _iso(revision.created_at),
+        "result_version": revision.result_version.version_number if revision.result_version else None,
+        "failure_reason": revision.failure_reason,
+    }
+
+
+def _raise(exc: ReviewError):
+    raise HttpError(exc.status, str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Routes
+# ---------------------------------------------------------------------------
+
+
+@router.post("/items", response={200: dict, 201: dict}, summary="Submit or update an item by source ID")
+def submit(request, payload: SubmitItemIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "submit_content")
+    content = _content(request, payload, payload.platform_versions)
+    try:
+        post, created, version = services.submit_item(
+            workspace=request.api_key.workspace,
+            content_type=payload.type,
+            producer=payload.producer,
+            source_id=payload.source_id,
+            content=content,
+            ready=payload.ready,
+        )
+    except ReviewError as exc:
+        _raise(exc)
+    status = 201 if created else 200
+    log_audit_entry(request, action="review.item.submit", target_id=post.id, status_code=status)
+    return status, {"created": created, "version": version.version_number, "item": item_payload(post)}
+
+
+@router.post("/revisions/claim", response=dict, summary="Claim the oldest queued revision request")
+def claim(request, payload: ClaimIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    revision = services.claim_next(
+        workspace=request.api_key.workspace,
+        allowed_account_ids=_allowed_ids(request),
+        producer=payload.producer,
+        content_type=payload.type,
+        claim_seconds=payload.claim_seconds,
+    )
+    if revision is None:
+        return {"revision": None}
+    post = revision.post
+    item = ReviewItem.objects.filter(post=post).first()
+    latest = post.versions.order_by("-version_number").first()
+    log_audit_entry(request, action="review.revision.claim", target_id=revision.id, status_code=200)
+    return {
+        "revision": revision_payload(revision),
+        "item": item_payload(post),
+        "current_version": {
+            "number": latest.version_number,
+            "created_at": _iso(latest.created_at),
+            "snapshot": latest.snapshot,
+        }
+        if latest
+        else None,
+        "thread": thread_payload(post),
+        "rules": [
+            rule_payload(r)
+            for r in services.active_rules(
+                post.workspace, item.content_type if item else None, item.producer if item else None
+            )
+        ],
+    }
+
+
+@router.post("/revisions/{revision_id}/complete", response=dict, summary="Answer a claimed revision request")
+def complete(request, revision_id: uuid.UUID, payload: CompleteIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    revision = RevisionRequest.objects.filter(id=revision_id).select_related("post").first()
+    if revision is None:
+        raise Http404()
+    _get_post(request, revision.post_id)
+    content = _content(request, payload, payload.platform_versions)
+    try:
+        revision = services.complete_revision(
+            workspace=request.api_key.workspace,
+            revision_id=revision_id,
+            claim_token=payload.claim_token,
+            reply=payload.reply,
+            content=content,
+        )
+    except ReviewError as exc:
+        _raise(exc)
+    post = Post.objects.get(id=revision.post_id)
+    log_audit_entry(request, action="review.revision.complete", target_id=revision.id, status_code=200)
+    return {"revision": revision_payload(revision), "item": item_payload(post)}
+
+
+@router.post("/revisions/{revision_id}/fail", response=dict, summary="Report that a revision couldn't be made")
+def fail(request, revision_id: uuid.UUID, payload: FailIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    revision = RevisionRequest.objects.filter(id=revision_id).first()
+    if revision is None:
+        raise Http404()
+    _get_post(request, revision.post_id)
+    try:
+        revision = services.fail_revision(
+            workspace=request.api_key.workspace,
+            revision_id=revision_id,
+            claim_token=payload.claim_token,
+            reason=payload.reason,
+        )
+    except ReviewError as exc:
+        _raise(exc)
+    post = Post.objects.get(id=revision.post_id)
+    log_audit_entry(request, action="review.revision.fail", target_id=revision.id, status_code=200)
+    return {"revision": revision_payload(revision), "item": item_payload(post)}
+
+
+@router.get("/rules", response=dict, summary="List active feedback rules")
+def rules(request, type: str | None = None, producer: str | None = None):  # noqa: A002 - API field name
+    enforce_http_rate_limits(request, is_write=False)
+    _require_any(request, "submit_content", "claim_revisions")
+    found = services.active_rules(request.api_key.workspace, type, producer)
+    log_audit_entry(request, action="review.rules.read", target_id=None, status_code=200)
+    return {"rules": [rule_payload(r) for r in found]}
+
+
+@router.get("/items/{post_id}/thread", response=dict, summary="Read an item's review thread")
+def read_thread(request, post_id: uuid.UUID):
+    enforce_http_rate_limits(request, is_write=False)
+    _require_any(request, "submit_content", "claim_revisions")
+    post = _get_post(request, post_id)
+    log_audit_entry(request, action="review.thread.read", target_id=post.id, status_code=200)
+    return {"item": item_payload(post), "thread": thread_payload(post)}
+
+
+@router.post("/items/{post_id}/thread", response={201: dict}, summary="Reply in an item's thread as the producer")
+def reply(request, post_id: uuid.UUID, payload: ThreadIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "submit_content", "claim_revisions")
+    post = _get_post(request, post_id)
+    item = ReviewItem.objects.filter(post=post).first()
+    try:
+        slug = services.validate_slug(payload.producer or (item.producer if item else ""), "producer")
+        author = services.producer_user(post.workspace, slug)
+        comment = services.post_reply(post, author, payload.body, parent_id=payload.parent_id)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.thread.reply", target_id=post.id, status_code=201)
+    return 201, {"id": str(comment.id), "thread": thread_payload(post)}

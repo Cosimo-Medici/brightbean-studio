@@ -71,6 +71,67 @@ def sync_post_scheduled_at(post):
 _INITIAL_STATUSES = {"draft", "scheduled"}
 
 
+def post_snapshot(post) -> dict:
+    """Return the JSON snapshot that a ``PostVersion`` stores for *post*."""
+    from apps.social_accounts.youtube_compliance import authored_youtube_settings
+
+    return {
+        "title": post.title,
+        "caption": post.caption,
+        "first_comment": post.first_comment,
+        "internal_notes": post.internal_notes,
+        "tags": post.tags,
+        "status": post.status,
+        "scheduled_at": post.scheduled_at.isoformat() if post.scheduled_at else None,
+        "platform_posts": [
+            {
+                "social_account_id": str(pp.social_account_id),
+                "platform": pp.social_account.platform,
+                "title_override": pp.platform_specific_title,
+                "caption_override": pp.platform_specific_caption,
+                "first_comment_override": pp.platform_specific_first_comment,
+                "media_override": pp.platform_specific_media,
+                "planned_at": pp.planned_at.isoformat() if pp.planned_at else None,
+                "platform_extra": authored_youtube_settings(pp.platform_extra)
+                if pp.social_account.platform == "youtube"
+                else pp.platform_extra or {},
+            }
+            for pp in post.platform_posts.select_related("social_account").order_by("created_at")
+        ],
+        "media": [
+            {
+                "media_asset_id": str(pm.media_asset_id),
+                "position": pm.position,
+                "alt_text": pm.alt_text,
+            }
+            for pm in post.media_attachments.all()
+        ],
+    }
+
+
+def save_post_version(post, user, *, extra: dict | None = None):
+    """Save the current state of *post* as its next ``PostVersion``.
+
+    ``extra`` adds context keys to the snapshot, such as the revision request
+    a producer answered. Callers that run concurrently on the same post must
+    hold a row lock on the post so two saves can't claim the same number.
+    """
+    from django.db.models import Max
+
+    from apps.composer.models import PostVersion
+
+    snapshot = post_snapshot(post)
+    if extra:
+        snapshot.update(extra)
+    latest = post.versions.aggregate(n=Max("version_number"))["n"] or 0
+    return PostVersion.objects.create(
+        post=post,
+        version_number=latest + 1,
+        snapshot=snapshot,
+        created_by=user,
+    )
+
+
 def create_post(
     *,
     workspace,
