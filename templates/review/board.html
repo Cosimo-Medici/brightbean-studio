@@ -4,6 +4,7 @@
 
 {% block extra_head %}{% include "review/partials/styles.html" %}{% endblock %}
 
+{% load tz %}
 {% block content %}
 <div class="-m-6">
     {% include "review/partials/tabs.html" %}
@@ -25,7 +26,7 @@
                     </div>
                     <p class="text-[13px] font-semibold text-stone-900 leading-snug">{{ card.title|truncatechars:90 }}</p>
                     <p class="mt-1.5 text-[11px] text-stone-500">
-                        {% if card.slot %}{{ card.slot|date:"D j M, H:i" }}{% else %}No slot yet{% endif %}
+                        {% if card.slot %}{% timezone workspace.effective_timezone|default:"UTC" %}{{ card.slot|date:"D j M, H:i" }}{% endtimezone %}{% else %}No slot yet{% endif %}
                         · {{ card.platforms|join:", "|default:"No platform" }}
                     </p>
                 </a>

@@ -13,6 +13,7 @@ import hashlib
 import re
 import uuid
 from dataclasses import dataclass, field
+from zoneinfo import ZoneInfo
 
 from django.db import connection, transaction
 from django.db.models import Count, Exists, Max, OuterRef, Q
@@ -593,7 +594,7 @@ def approve_and_schedule(post, user, *, platform_post_ids=None, can_schedule=Tru
             pp.transition_to("scheduled")
             pp.scheduled_at = planned
             pp.save(update_fields=[*PlatformPost.TRANSITION_FIELDS, "scheduled_at", "updated_at"])
-            local = timezone.localtime(planned)
+            local = planned.astimezone(ZoneInfo(workspace.effective_timezone or "UTC"))
             outcomes.append(f"{name}: scheduled for {local:%a %-d %b at %H:%M %Z}.")
         sync_post_scheduled_at(post)
     return outcomes

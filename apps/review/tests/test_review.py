@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import threading
 from datetime import timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 from django.db import connection, connections, transaction
@@ -697,6 +698,22 @@ class TestReviewPages:
         captions = owner_client.get(_url("captions", workspace, cases["video"][0]))
         assert captions["Content-Type"].startswith("text/vtt")
         assert b"Hello" in captions.content
+
+    def test_times_show_in_the_workspace_time_zone(self, api, owner_client, workspace, linkedin):
+        workspace.timezone = "America/New_York"
+        workspace.save(update_fields=["timezone"])
+        post = _submit(api, linkedin)
+        slot = (timezone.now() + timedelta(days=3)).replace(hour=17, minute=15, second=0, microsecond=0)
+        PlatformPost.objects.filter(post=post).update(planned_at=slot)
+        offset = slot.astimezone(ZoneInfo("America/New_York")).strftime("%H:%M")
+        assert offset in ("12:15", "13:15")
+
+        page = owner_client.get(_url("item", workspace, post)).content.decode()
+        assert f"at {offset}" in page and "at 17:15" not in page
+        board = owner_client.get(_url("board", workspace)).content.decode()
+        assert f", {offset}" in board
+        r = owner_client.post(_url("approve", workspace, post), follow=True)
+        assert f"at {offset} E" in r.content.decode()  # "scheduled for … at 12:15 EST"
 
     def test_board_places_items_in_their_columns(self, api, owner, owner_client, workspace, linkedin):
         ready = _submit(api, linkedin, source_id="ready-1")
