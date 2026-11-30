@@ -47,6 +47,27 @@
     .review-link:hover { text-decoration: underline; }
     .review-item-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
     @media (min-width: 1100px) { .review-item-grid { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); } }
-    .diff-add { background: #DCFCE7; color: #15803D; border-radius: 3px; }
-    .diff-del { background: #FEE2E2; color: #B91C1C; text-decoration: line-through; border-radius: 3px; }
+    .review-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .review-chat {
+        display: flex; flex-direction: column; min-width: 0;
+        border: 1px solid #E7E5E4; border-radius: 12px; background: #fff;
+        height: 70vh; min-height: 420px;
+    }
+    @media (min-width: 1100px) { .review-chat { position: sticky; top: 0; height: calc(100vh - 340px); } }
+    .review-chat-messages {
+        flex: 1; min-height: 0; overflow-y: auto; padding: 16px; margin: 0; list-style: none;
+        display: flex; flex-direction: column; gap: 10px;
+    }
+    .review-bubble {
+        max-width: 88%; padding: 10px 12px; border-radius: 12px;
+        font-size: 14px; line-height: 1.5; color: #1C1917;
+    }
+    .review-bubble.mine { align-self: flex-end; background: #FFF7ED; border: 1px solid #FED7AA; }
+    .review-bubble.agent { align-self: flex-start; background: #F5F5F4; border: 1px solid #E7E5E4; }
+    .review-bubble.working { color: #78716C; animation: review-pulse 1.6s ease-in-out infinite; }
+    @keyframes review-pulse { 50% { opacity: 0.55; } }
+    .review-bubble-meta { margin-top: 4px; font-size: 11px; color: #A8A29E; }
+    .review-chat-form { display: flex; align-items: flex-end; gap: 8px; padding: 12px; border-top: 1px solid #E7E5E4; }
+    .review-chat-form textarea { resize: none; }
+    .review-chat-note { padding: 12px 16px; border-top: 1px solid #E7E5E4; font-size: 13px; color: #78716C; }
 </style>

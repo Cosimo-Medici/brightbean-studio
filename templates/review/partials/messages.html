@@ -1,0 +1,16 @@
+{% comment %}The chat between the reviewer and the agent that made the item.{% endcomment %}
+<ol id="review-messages" class="review-chat-messages"{% if oob %} hx-swap-oob="true"{% endif %}>
+    {% for c in thread %}
+    <li class="review-bubble {% if c.is_producer %}agent{% else %}mine{% endif %}" data-comment="{{ c.id }}">
+        <p class="whitespace-pre-wrap">{{ c.body }}</p>
+        <p class="review-bubble-meta">{% if c.is_producer %}Agent{% else %}{{ c.author.display_name|default:"You" }}{% endif %} · {{ c.created_at|date:"j M, H:i" }}</p>
+    </li>
+    {% empty %}
+    {% if can_chat %}<li class="text-sm text-stone-500 px-1">Say what to change. The agent edits the item and the preview updates here.</li>{% endif %}
+    {% endfor %}
+    {% if working %}
+    <li class="review-bubble agent working" data-working="{{ working }}">
+        <p>{% if working == "claimed" %}Making the change…{% else %}Sent. The agent on your Mac starts within a few seconds.{% endif %}</p>
+    </li>
+    {% endif %}
+</ol>

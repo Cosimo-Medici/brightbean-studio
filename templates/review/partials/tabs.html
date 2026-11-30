@@ -9,8 +9,4 @@
         <a href="{% url 'composer:create_landing' workspace_id=workspace.id %}?tab=feeds" class="review-tab">Feeds</a>
         <a href="{% url 'review:board' workspace_id=workspace.id %}" class="review-tab active" aria-current="page">Review</a>
     </nav>
-    <div class="ml-auto flex items-center gap-2 pb-2">
-        <a href="{% url 'review:board' workspace_id=workspace.id %}" class="text-xs font-semibold px-3 py-1.5 rounded-lg border {% if review_section == 'board' %}border-orange-200 bg-orange-50 text-orange-700{% else %}border-stone-200 text-stone-600 hover:bg-stone-50{% endif %}">Board</a>
-        <a href="{% url 'review:rules' workspace_id=workspace.id %}" class="text-xs font-semibold px-3 py-1.5 rounded-lg border {% if review_section == 'rules' %}border-orange-200 bg-orange-50 text-orange-700{% else %}border-stone-200 text-stone-600 hover:bg-stone-50{% endif %}">Feedback rules</a>
-    </div>
 </div>

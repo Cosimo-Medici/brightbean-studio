@@ -9,7 +9,6 @@ submit, the revision queue, and the approve-then-schedule step.
 from __future__ import annotations
 
 import datetime as dt
-import difflib
 import hashlib
 import re
 import uuid
@@ -539,7 +538,7 @@ def thread(post):
 
 
 # ---------------------------------------------------------------------------
-# Approval and rejection
+# Approval
 # ---------------------------------------------------------------------------
 
 
@@ -598,20 +597,6 @@ def approve_and_schedule(post, user, *, platform_post_ids=None, can_schedule=Tru
             outcomes.append(f"{name}: scheduled for {local:%a %-d %b at %H:%M %Z}.")
         sync_post_scheduled_at(post)
     return outcomes
-
-
-def reject_item(post, user, reason: str, *, platform_post_ids=None):
-    reason = (reason or "").strip()
-    if not reason:
-        raise ReviewError("Give a reason for the rejection.")
-    targets = [pp for pp in _selected(post, platform_post_ids) if pp.status in APPROVABLE_STATES]
-    if not targets:
-        raise ReviewError("Nothing selected is waiting for review.", status=409)
-    with transaction.atomic():
-        for pp in targets:
-            approvals.reject_post(pp, user, post.workspace, reason)
-        create_comment(post, user, f"Rejected: {reason}", PostComment.Visibility.INTERNAL)
-    return targets
 
 
 # ---------------------------------------------------------------------------
@@ -685,82 +670,14 @@ def week_start(value: dt.datetime | None) -> dt.date | None:
     return day - dt.timedelta(days=day.weekday())
 
 
+def latest_version_number(post) -> int:
+    return post.versions.aggregate(n=Max("version_number"))["n"] or 0
+
+
 def state_token(post) -> str:
-    """A short string that changes whenever the item page needs to reload."""
-    latest = post.versions.aggregate(n=Max("version_number"))["n"] or 0
+    """A short string that changes whenever the item page needs new content."""
     statuses = ",".join(sorted(f"{pp.id}:{pp.status}" for pp in post.platform_posts.all()))
-    open_count = open_revisions(post).count()
+    revisions = ",".join(sorted(open_revisions(post).values_list("status", flat=True)))
     comments = PostComment.objects.filter(post=post, deleted_at__isnull=True).count()
-    raw = f"{latest}|{statuses}|{open_count}|{comments}"
+    raw = f"{latest_version_number(post)}|{statuses}|{revisions}|{comments}"
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
-
-
-def word_diff(old: str, new: str):
-    a = re.split(r"(\s+)", old or "")
-    b = re.split(r"(\s+)", new or "")
-    out = []
-    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes():
-        if tag == "equal":
-            out.append({"t": "".join(a[i1:i2]), "k": "same"})
-            continue
-        if i1 != i2:
-            out.append({"t": "".join(a[i1:i2]), "k": "del"})
-        if j1 != j2:
-            out.append({"t": "".join(b[j1:j2]), "k": "add"})
-    return out
-
-
-def _effective(snapshot: dict, account_id: str, key: str, override_key: str):
-    for pp in snapshot.get("platform_posts", []):
-        if pp.get("social_account_id") == account_id and pp.get(override_key) is not None:
-            return pp[override_key]
-    return snapshot.get(key, "")
-
-
-def compare_versions(old, new, workspace):
-    """Side-by-side comparison of two ``PostVersion`` rows for the item page."""
-    old_s, new_s = old.snapshot, new.snapshot
-    from apps.social_accounts.models import SocialAccount
-
-    names = {
-        str(sa.id): f"{sa.account_name} ({sa.get_platform_display()})"
-        for sa in SocialAccount.objects.filter(workspace=workspace)
-    }
-    accounts = []
-    seen = set()
-    for pp in new_s.get("platform_posts", []) + old_s.get("platform_posts", []):
-        account_id = pp.get("social_account_id")
-        if account_id in seen:
-            continue
-        seen.add(account_id)
-        old_caption = _effective(old_s, account_id, "caption", "caption_override")
-        new_caption = _effective(new_s, account_id, "caption", "caption_override")
-        old_title = _effective(old_s, account_id, "title", "title_override")
-        new_title = _effective(new_s, account_id, "title", "title_override")
-        accounts.append(
-            {
-                "platform": names.get(account_id, pp.get("platform", "")),
-                "caption_changed": old_caption != new_caption,
-                "caption_diff": word_diff(old_caption, new_caption),
-                "title_changed": old_title != new_title,
-                "title_diff": word_diff(old_title, new_title),
-            }
-        )
-    ids = {m["media_asset_id"] for m in old_s.get("media", []) + new_s.get("media", [])}
-    assets = {str(a.id): a for a in MediaAsset.objects.filter(id__in=ids, workspace=workspace)}
-
-    def media(snapshot):
-        return [
-            {"asset": assets.get(m["media_asset_id"]), "alt_text": m.get("alt_text", ""), "id": m["media_asset_id"]}
-            for m in sorted(snapshot.get("media", []), key=lambda m: m.get("position", 0))
-        ]
-
-    old_media, new_media = media(old_s), media(new_s)
-    return {
-        "old": old,
-        "new": new,
-        "platforms": accounts,
-        "media_old": old_media,
-        "media_new": new_media,
-        "media_changed": [(m["id"], m["alt_text"]) for m in old_media] != [(m["id"], m["alt_text"]) for m in new_media],
-    }

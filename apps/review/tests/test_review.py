@@ -541,55 +541,48 @@ def _url(name, workspace, post=None, **kw):
 
 @pytest.mark.django_db
 class TestReviewActions:
-    def test_feedback_queues_a_revision_and_a_question_does_not(self, api, owner_client, workspace, linkedin):
+    def test_a_chat_message_queues_a_change_for_the_agent(self, api, owner_client, workspace, linkedin):
         post = _submit(api, linkedin)
-        owner_client.post(_url("comment", workspace, post), {"body": "Is the date right?"})
-        assert not RevisionRequest.objects.exists()
-        assert post.platform_posts.get().status == "pending_review"
-
         r = owner_client.post(
-            _url("feedback", workspace, post),
-            {
-                "target_kind": "text",
-                "excerpt": "First draft",
-                "body": "Say who the reader is.",
-                "save_as_rule": "on",
-            },
+            _url("message", workspace, post), {"body": "Say who the reader is."}, HTTP_HX_REQUEST="true"
         )
-        assert r.status_code == 302
+        assert r.status_code == 200
         revision = RevisionRequest.objects.get()
-        assert revision.target == {"kind": "text", "excerpt": "First draft"}
+        assert revision.target == {"kind": "whole"}
         assert revision.status == "queued" and revision.comment.body == "Say who the reader is."
         assert post.platform_posts.get().status == "changes_requested"
-        rule = FeedbackRule.objects.get()
-        assert (rule.content_type, rule.producer, rule.source_revision_id) == ("text_post", "weekly-posts", revision.id)
+        html = r.content.decode()
+        # The answer carries the chat with the message and the waiting line, and a disabled Approve button.
+        assert 'id="review-messages"' in html and "Say who the reader is." in html
+        assert 'data-working="queued"' in html
+        assert "data-approve disabled" in html
+        # The preview keeps its place: no version changed.
+        assert 'id="review-preview"' not in html
+        assert not FeedbackRule.objects.exists()
 
-    def test_feedback_with_a_bad_target_changes_nothing(self, api, owner_client, workspace, linkedin):
+    def test_an_empty_chat_message_changes_nothing(self, api, owner_client, workspace, linkedin):
         post = _submit(api, linkedin)
-        owner_client.post(
-            _url("feedback", workspace, post),
-            {"target_kind": "video_range", "start_seconds": "9", "end_seconds": "3", "body": "Trim"},
-        )
+        r = owner_client.post(_url("message", workspace, post), {"body": "   "}, HTTP_HX_REQUEST="true")
+        assert r.status_code == 422 and b"Write the feedback" in r.content
         assert not RevisionRequest.objects.exists()
         assert post.platform_posts.get().status == "pending_review"
 
-    def test_partial_approval_schedules_only_the_approved_version(
-        self, api, owner_client, workspace, linkedin, bluesky
-    ):
+    def test_approve_schedules_every_waiting_version(self, api, owner_client, workspace, linkedin, bluesky):
         post = _submit(api, linkedin, bluesky)
-        pps = {pp.social_account_id: pp for pp in post.platform_posts.all()}
-        planned = pps[linkedin.id].planned_at
+        planned = {pp.id: pp.planned_at for pp in post.platform_posts.all()}
 
-        r = owner_client.post(_url("approve", workspace, post), {"platform_post_ids": [str(pps[linkedin.id].id)]})
+        r = owner_client.post(_url("approve", workspace, post))
         assert r.status_code == 302
-        li = PlatformPost.objects.get(id=pps[linkedin.id].id)
-        bs = PlatformPost.objects.get(id=pps[bluesky.id].id)
-        assert li.status == "scheduled" and li.scheduled_at == planned
-        assert bs.status == "pending_review" and bs.scheduled_at is None
+        for pp in PlatformPost.objects.filter(post=post):
+            assert pp.status == "scheduled" and pp.scheduled_at == planned[pp.id]
+            assert ApprovalAction.objects.filter(post=post, platform_post=pp, action="approved").exists()
         post.refresh_from_db()
-        assert post.scheduled_at == planned and post.proposed_publish_at is None
-        assert ApprovalAction.objects.filter(post=post, platform_post=li, action="approved").exists()
-        assert not ApprovalAction.objects.filter(platform_post=bs, action="approved").exists()
+        assert post.scheduled_at == min(planned.values())
+
+        page = owner_client.get(_url("item", workspace, post)).content.decode()
+        assert "data-approve" not in page and "Scheduled for" in page
+        # A scheduled item takes no more chat messages.
+        assert 'id="review-composer"' not in page
 
     def test_slot_under_ten_minutes_away_stays_a_draft(self, api, owner, workspace, linkedin):
         post = _submit(api, linkedin)
@@ -607,34 +600,39 @@ class TestReviewActions:
             services.approve_and_schedule(post, owner)
         assert post.platform_posts.get(social_account=linkedin).status == "pending_review"
 
-    def test_rejection_needs_a_reason_and_records_it(self, api, owner_client, workspace, linkedin):
-        post = _submit(api, linkedin)
-        owner_client.post(_url("reject", workspace, post), {"reason": "  "})
-        assert post.platform_posts.get().status == "pending_review"
-
-        owner_client.post(_url("reject", workspace, post), {"reason": "Off topic this week."})
-        pp = post.platform_posts.get()
-        assert pp.status == "rejected"
-        assert ApprovalAction.objects.get(post=post, action="rejected").comment == "Off topic this week."
-        assert PostComment.objects.filter(post=post, body="Rejected: Off topic this week.").exists()
-
-    def test_status_poll_requests_a_reload_after_a_revision(self, api, owner, owner_client, workspace, linkedin):
+    def test_live_poll_swaps_the_chat_and_the_preview_after_a_revision(
+        self, api, owner, owner_client, workspace, linkedin
+    ):
         post = _submit(api, linkedin)
         _feedback(post, owner)
-        url = _url("item_status", workspace, post)
+        url = _url("live", workspace, post)
         token = services.state_token(post)
-        same = owner_client.get(url, {"since": token})
-        assert same.status_code == 200 and "HX-Refresh" not in same.headers
-        assert b"every 5s" in same.content
+        version = services.latest_version_number(post)
+        assert owner_client.get(url, {"since": token, "v": version}).status_code == 204
 
         claim = _post_json(api, "/api/v1/review/revisions/claim", {}).json()["revision"]
+        picked_up = owner_client.get(url, {"since": token, "v": version})
+        assert picked_up.status_code == 200
+        html = picked_up.content.decode()
+        assert 'data-working="claimed"' in html and "every 2s" in html
+        assert 'id="review-preview"' not in html
+
         _post_json(
             api,
             f"/api/v1/review/revisions/{claim['id']}/complete",
-            {"claim_token": claim["claim_token"], "reply": "Done"},
+            {
+                "claim_token": claim["claim_token"],
+                "reply": "Shortened the first line.",
+                "platform_versions": [{"account_id": str(linkedin.id), "caption": "Sharper first line"}],
+            },
         )
-        changed = owner_client.get(url, {"since": token})
-        assert changed.headers.get("HX-Refresh") == "true"
+        done = owner_client.get(url, {"since": token, "v": version})
+        html = done.content.decode()
+        assert done.status_code == 200 and "HX-Refresh" not in done.headers
+        assert 'id="review-preview"' in html and "Sharper first line" in html
+        assert "Shortened the first line." in html
+        assert "data-working" not in html and "every 10s" in html
+        assert "data-approve" in html and "data-approve disabled" not in html.replace("\n", " ")
 
 
 # ---------------------------------------------------------------------------
@@ -659,14 +657,14 @@ class TestReviewPages:
         video = _asset(workspace, media_type="video", name="clip.mp4", mime="video/mp4")
         thumb = _asset(workspace, name="thumb.png")
         cases = {
-            "text_post": (self._item(api, workspace, linkedin, "text_post"), [b"data-selectable", b"First draft"]),
+            "text_post": (self._item(api, workspace, linkedin, "text_post"), [b"data-platform-post", b"First draft"]),
             "image_post": (
                 self._item(api, workspace, linkedin, "image_post", media=[image]),
-                [b"Alt text: Alt 0", b"Comment on this image"],
+                [b'alt="Alt 0"'],
             ),
             "document": (
                 self._item(api, workspace, linkedin, "document", media=[pdf]),
-                [b'data-preview="document"', b"pdfjs-dist@3.11.174", b"renderPdf("],
+                [b'data-preview="document"', b"pdfjs-dist@3.11.174", b"data-pdf-url="],
             ),
             "video": (
                 self._item(
@@ -678,7 +676,7 @@ class TestReviewPages:
                     captions_vtt="WEBVTT\n\n00:00.000 --> 00:02.000\nHello",
                     thumbnail_media_id=str(thumb.id),
                 ),
-                [b'data-preview="video"', b'<track kind="captions"', b"poster=", b"Mark range start here"],
+                [b'data-preview="video"', b'<track kind="captions"', b"poster="],
             ),
             "newsletter": (self._item(api, workspace, linkedin, "newsletter"), [b'data-preview="newsletter"']),
         }
@@ -688,23 +686,19 @@ class TestReviewPages:
             for marker in markers:
                 assert marker in r.content, (content_type, marker)
             assert b"Fed note" in r.content  # sources
-            assert b"Planned for" in r.content  # planned slot
-            assert b"Approve and schedule" in r.content
+            assert b"Goes out on LinkedIn" in r.content  # planned slot
+            assert b"data-approve" in r.content
+            assert b'id="review-composer"' in r.content
+            # One message box and one Approve button: no pickers, checkboxes, or second form.
+            page = r.content[r.content.index(b"data-item-title") : r.content.index(b'id="review-live"')]
+            assert b"<select" not in page and b'type="checkbox"' not in page
+            assert page.count(b"<textarea") == 1 and page.count(b"<form") == 2
 
         captions = owner_client.get(_url("captions", workspace, cases["video"][0]))
         assert captions["Content-Type"].startswith("text/vtt")
         assert b"Hello" in captions.content
 
-    def test_version_comparison_shows_the_text_diff(self, api, owner_client, workspace, linkedin):
-        _submit(api, linkedin)
-        post = _submit(api, linkedin, caption="First draft, now sharper")
-        r = owner_client.get(_url("item", workspace, post), {"v1": 1, "v2": 2})
-        assert r.status_code == 200
-        assert b"data-comparison" in r.content
-        assert b'<span class="diff-del">draft</span>' in r.content
-        assert b'<span class="diff-add">draft, now sharper</span>' in r.content
-
-    def test_board_places_items_in_their_columns_and_filters(self, api, owner, owner_client, workspace, linkedin):
+    def test_board_places_items_in_their_columns(self, api, owner, owner_client, workspace, linkedin):
         ready = _submit(api, linkedin, source_id="ready-1")
         reworking = _submit(api, linkedin, source_id="rework-1")
         _feedback(reworking, owner)
@@ -726,30 +720,7 @@ class TestReviewPages:
         assert column_name(ready) == "ready"
         assert column_name(reworking) == "reworking"
         assert column_name(draft) == "production"
-
-        only_hub = owner_client.get(_url("board", workspace), {"producer": "hub"}).content.decode()
-        assert f'data-item="{draft.id}"' in only_hub and f'data-item="{ready.id}"' not in only_hub
-        videos = owner_client.get(_url("board", workspace), {"type": "video"}).content.decode()
-        assert "data-item=" not in videos
-
-    def test_rules_page_edit_and_deactivate(self, owner_client, workspace):
-        owner_client.post(_url("rule_add", workspace), {"text": "Lead with the number", "content_type": "text_post"})
-        rule = FeedbackRule.objects.get()
-        assert rule.active and rule.content_type == "text_post"
-        page = owner_client.get(_url("rules", workspace))
-        assert page.status_code == 200 and b"Lead with the number" in page.content
-
-        owner_client.post(
-            _url("rule_save", workspace, rule_id=rule.id),
-            {"text": "Lead with one number", "content_type": "", "producer": "", "active": "on", "active_present": "1"},
-        )
-        rule.refresh_from_db()
-        assert rule.text == "Lead with one number" and rule.content_type == "" and rule.active
-
-        owner_client.post(_url("rule_deactivate", workspace, rule_id=rule.id))
-        rule.refresh_from_db()
-        assert not rule.active
-        assert b"Lead with one number" not in owner_client.get(_url("rules", workspace)).content
+        assert "<select" not in html
 
     def test_create_page_links_to_the_review_tab(self, owner_client, workspace):
         r = owner_client.get(reverse("composer:create_landing", kwargs={"workspace_id": workspace.id}))

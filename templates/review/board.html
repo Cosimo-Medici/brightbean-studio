@@ -6,57 +6,11 @@
 
 {% block content %}
 <div class="-m-6">
-    {% include "review/partials/tabs.html" with review_section="board" %}
-
-    <form method="get" class="px-6 pt-4 pb-2 flex flex-wrap items-end gap-3" x-data @change="$el.submit()">
-        <label class="flex flex-col gap-1">
-            <span class="review-label">Week</span>
-            <select name="week" class="review-input" style="width: 190px;">
-                <option value="">Any week</option>
-                {% for w in weeks %}
-                <option value="{{ w|date:'Y-m-d' }}" {% if filters.week == w|date:'Y-m-d' %}selected{% endif %}>Week of {{ w|date:"j M Y" }}{% if w == this_monday %} (this week){% endif %}</option>
-                {% endfor %}
-            </select>
-        </label>
-        <label class="flex flex-col gap-1">
-            <span class="review-label">Type</span>
-            <select name="type" class="review-input" style="width: 160px;">
-                <option value="">Any type</option>
-                {% for slug, label in types %}
-                <option value="{{ slug }}" {% if filters.type == slug %}selected{% endif %}>{{ label }}</option>
-                {% endfor %}
-            </select>
-        </label>
-        <label class="flex flex-col gap-1">
-            <span class="review-label">Platform</span>
-            <select name="platform" class="review-input" style="width: 170px;">
-                <option value="">Any platform</option>
-                {% for slug, label in platforms %}
-                <option value="{{ slug }}" {% if filters.platform == slug %}selected{% endif %}>{{ label }}</option>
-                {% endfor %}
-            </select>
-        </label>
-        <label class="flex flex-col gap-1">
-            <span class="review-label">Producer</span>
-            <select name="producer" class="review-input" style="width: 170px;">
-                <option value="">Any producer</option>
-                <option value="hub" {% if filters.producer == 'hub' %}selected{% endif %}>Made in the hub</option>
-                {% for p in producers %}
-                <option value="{{ p }}" {% if filters.producer == p %}selected{% endif %}>{{ p }}</option>
-                {% endfor %}
-            </select>
-        </label>
-        <noscript><button type="submit" class="review-btn">Apply filters</button></noscript>
-        {% if filters.week or filters.type or filters.platform or filters.producer %}
-        <a href="{% url 'review:board' workspace_id=workspace.id %}" class="review-link mb-2">Clear filters</a>
-        {% endif %}
-    </form>
-    {% if limited %}
-    <p class="px-6 text-xs text-stone-500">The board shows the 300 most recently changed items. Use the filters to narrow it.</p>
-    {% endif %}
+    {% include "review/partials/tabs.html" %}
 
     <div class="px-6 pt-3 pb-6 flex gap-3 overflow-x-auto" data-review-board>
         {% for key, label, cards in columns %}
+        {% if cards or key != "rejected" %}
         <section class="review-column" data-column="{{ key }}" aria-label="{{ label }}">
             <header class="flex items-center justify-between px-3 pt-3 pb-2">
                 <h2 class="text-sm font-semibold text-stone-800">{{ label }}</h2>
@@ -73,7 +27,6 @@
                     <p class="mt-1.5 text-[11px] text-stone-500">
                         {% if card.slot %}{{ card.slot|date:"D j M, H:i" }}{% else %}No slot yet{% endif %}
                         · {{ card.platforms|join:", "|default:"No platform" }}
-                        {% if card.producer %} · {{ card.producer }}{% endif %}
                     </p>
                 </a>
                 {% empty %}
@@ -81,6 +34,7 @@
                 {% endfor %}
             </div>
         </section>
+        {% endif %}
         {% endfor %}
     </div>
 </div>

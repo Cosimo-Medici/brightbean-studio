@@ -1,0 +1,16 @@
+{% comment %}
+Polls the item while it's open. An unchanged item answers 204 and nothing moves.
+A changed item answers with this element plus the chat and the Approve button,
+and the preview when the agent saved a version. The message box is never
+replaced, so a half-written message stays.
+{% endcomment %}
+<div id="review-live"
+     hx-get="{% url 'review:live' workspace_id=workspace.id post_id=post.id %}?since={{ state_token }}&v={{ version_number }}"
+     hx-trigger="every {% if working %}2s{% else %}10s{% endif %}"
+     hx-swap="outerHTML"
+     data-state="{{ state_token }}"></div>
+{% if oob %}
+{% include "review/partials/messages.html" %}
+{% include "review/partials/actions.html" %}
+{% if preview_changed %}{% include "review/partials/preview.html" %}{% endif %}
+{% endif %}

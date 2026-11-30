@@ -1,0 +1,16 @@
+{% comment %}One Approve button, or the item's state when there is nothing to approve.{% endcomment %}
+<div id="review-actions" class="flex flex-wrap items-center justify-end gap-3"{% if oob %} hx-swap-oob="true"{% endif %}>
+    {% if can_review and approve_targets %}
+    <p class="text-xs text-stone-500 text-right" data-slots>
+        {% for pp in approve_targets %}{% if pp.planned_at %}Goes out on {{ pp.social_account.get_platform_display }} {{ pp.planned_at|date:"D j M \a\t H:i" }}{% else %}{{ pp.social_account.get_platform_display }} has no planned time{% endif %}{% if not forloop.last %}<br>{% endif %}{% endfor %}
+    </p>
+    <form method="post" action="{% url 'review:approve' workspace_id=workspace.id post_id=post.id %}">
+        {% csrf_token %}
+        <button type="submit" class="review-btn primary" data-approve {% if working %}disabled title="Available when the agent finishes the change"{% endif %}>Approve and schedule</button>
+    </form>
+    {% else %}
+    <p class="text-sm font-semibold text-stone-700" data-state="{{ column }}">
+        {% for pp in platform_posts %}{% if pp.status == "scheduled" %}Scheduled for {{ pp.scheduled_at|date:"D j M \a\t H:i" }} on {{ pp.social_account.get_platform_display }}{% elif pp.status == "published" %}Posted on {{ pp.social_account.get_platform_display }}{% elif pp.status == "draft" %}Draft on {{ pp.social_account.get_platform_display }}. <a class="review-link" href="{% url 'composer:compose_edit' workspace_id=workspace.id post_id=post.id %}">Pick a time in the composer</a>{% else %}{{ pp.get_status_display }} on {{ pp.social_account.get_platform_display }}{% endif %}{% if not forloop.last %}<br>{% endif %}{% endfor %}
+    </p>
+    {% endif %}
+</div>

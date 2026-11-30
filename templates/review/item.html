@@ -6,439 +6,97 @@
 {% include "review/partials/styles.html" %}
 {% if documents %}
 <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js"></script>
 {% endif %}
 {% endblock %}
 
 {% block content %}
-<div class="-m-6" x-data="reviewItem()" @mouseup.window="captureSelection()">
-    {% include "review/partials/tabs.html" with review_section="board" %}
+<div class="-m-6">
+    {% include "review/partials/tabs.html" %}
 
     <div class="px-6 pt-4 flex flex-wrap items-start justify-between gap-3">
-        <div>
+        <div class="min-w-0">
             <a href="{% url 'review:board' workspace_id=workspace.id %}" class="review-link">Back to the board</a>
             <h2 class="mt-1 text-xl font-semibold text-stone-900" data-item-title>{{ post.title|default:"Untitled item" }}</h2>
-            <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
-                <span class="review-chip accent" data-type="{{ content_type }}">{{ type_label }}</span>
-                <span class="review-chip" data-column="{{ column }}">{{ column_label }}</span>
-                {% if item %}<span class="review-chip">Producer: {{ item.producer }}</span>{% endif %}
-                {% if item %}<span class="review-chip">Source ID: {{ item.source_id }}</span>{% endif %}
-            </div>
-            {% if item.run_folder %}<p class="mt-1 text-xs text-stone-500">Run folder: <code>{{ item.run_folder }}</code></p>{% endif %}
         </div>
-        <div class="flex items-center gap-2">
-            <a href="{% url 'composer:compose_edit' workspace_id=workspace.id post_id=post.id %}" class="review-btn">Edit in the composer</a>
-        </div>
+        {% include "review/partials/actions.html" %}
     </div>
-    <div class="px-6 pt-2">{% include "review/partials/item_status.html" %}</div>
 
     <div class="px-6 py-4 review-item-grid">
-        <!-- Preview, versions -->
-        <div class="space-y-6 min-w-0">
-            <section aria-labelledby="preview-heading">
-                <h3 id="preview-heading" class="text-sm font-semibold text-stone-800 mb-2">Preview</h3>
+        {% include "review/partials/preview.html" %}
 
-                {% if content_type == "video" or content_type == "clip" %}
-                <div class="rounded-xl border border-stone-200 bg-white p-4 space-y-3" data-preview="video">
-                    {% for pm in videos %}
-                    <video x-ref="video" controls preload="metadata" class="w-full rounded-lg bg-black" style="max-height: 480px;"
-                           src="{% url 'composer:media_stream' workspace_id=workspace.id asset_id=pm.media_asset_id %}"
-                           {% if item.thumbnail_id %}poster="{% url 'composer:media_stream' workspace_id=workspace.id asset_id=item.thumbnail_id %}"{% endif %}>
-                        {% if item.captions_vtt %}<track kind="captions" srclang="en" label="Captions" default src="{% url 'review:captions' workspace_id=workspace.id post_id=post.id %}">{% endif %}
-                    </video>
-                    {% if can_review and feedback_targets %}
-                    <div class="flex flex-wrap gap-3">
-                        <button type="button" class="review-link" @click="setRangeStart('{{ pm.media_asset_id }}')">Mark range start here</button>
-                        <button type="button" class="review-link" @click="setRangeEnd('{{ pm.media_asset_id }}')">Mark range end here</button>
-                    </div>
-                    {% endif %}
-                    {% empty %}
-                    <p class="text-sm text-stone-500">No video is attached yet.</p>
-                    {% endfor %}
-                    <p class="text-xs text-stone-500">{% if item.captions_vtt %}Captions are on.{% else %}No captions track.{% endif %}</p>
-                    {% if item.thumbnail_id %}
-                    <div>
-                        <p class="review-label mb-1">Thumbnail</p>
-                        <img src="{% url 'composer:media_stream' workspace_id=workspace.id asset_id=item.thumbnail_id %}" alt="Video thumbnail" class="rounded-lg border border-stone-200" style="max-width: 240px;">
-                    </div>
-                    {% endif %}
-                </div>
-                {% endif %}
-
-                {% if content_type == "newsletter" %}
-                <article class="rounded-xl border border-stone-200 bg-white p-6" data-preview="newsletter">
-                    <h1 class="text-2xl font-semibold text-stone-900 mb-4">{{ post.title }}</h1>
-                    <div class="text-[15px] leading-relaxed text-stone-800 whitespace-pre-wrap" data-selectable>{{ post.caption }}</div>
-                </article>
-                {% endif %}
-
-                {% if content_type == "document" %}
-                <div class="rounded-xl border border-stone-200 bg-white p-4" data-preview="document">
-                    {% for pm in documents %}
-                    <div class="space-y-4" x-init="renderPdf($el, '{% url 'composer:media_stream' workspace_id=workspace.id asset_id=pm.media_asset_id %}', '{{ pm.media_asset_id }}')">
-                        <p class="text-xs text-stone-500" data-pdf-status>Loading the document pages…</p>
-                        <a class="review-link" href="{% url 'composer:media_stream' workspace_id=workspace.id asset_id=pm.media_asset_id %}" target="_blank" rel="noopener">Open the PDF</a>
-                    </div>
-                    {% endfor %}
-                    {% if not documents %}
-                    <div class="space-y-4">
-                        {% for pm in images %}
-                        <figure class="border border-stone-200 rounded-lg p-3">
-                            <figcaption class="flex items-center justify-between mb-2">
-                                <span class="review-label">Page {{ forloop.counter }}</span>
-                                {% if can_review and feedback_targets %}<button type="button" class="review-link" @click="pickPage({{ forloop.counter }}, '{{ pm.media_asset_id }}')">Comment on this page</button>{% endif %}
-                            </figcaption>
-                            <img src="{% url 'composer:media_stream' workspace_id=workspace.id asset_id=pm.media_asset_id %}" alt="{{ pm.alt_text }}" class="w-full rounded">
-                        </figure>
-                        {% empty %}
-                        <p class="text-sm text-stone-500">No document pages are attached yet.</p>
-                        {% endfor %}
-                    </div>
-                    {% endif %}
-                </div>
-                {% endif %}
-
-                <!-- Each platform version as it appears on its platform -->
-                <div class="mt-4 space-y-4">
-                    {% for pp in platform_posts %}
-                    <div class="rounded-xl border border-stone-200 bg-white" data-platform-preview="{{ pp.id }}">
-                        <div class="flex items-center justify-between px-4 pt-3">
-                            <div class="flex items-center gap-2">
-                                <span class="w-9 h-9 rounded-full bg-stone-200 flex items-center justify-center text-sm font-semibold text-stone-600">{{ pp.social_account.account_name|first|upper }}</span>
-                                <div>
-                                    <p class="text-[13px] font-semibold text-stone-900">{{ pp.social_account.account_name }}</p>
-                                    <p class="text-[11px] text-stone-500">{{ pp.social_account.get_platform_display }} · {{ pp.get_status_display }}</p>
-                                </div>
-                            </div>
-                            {% if can_review and pp in feedback_targets %}<button type="button" class="review-link" @click="pickPlatform('{{ pp.id }}')">Comment on this version</button>{% endif %}
-                        </div>
-                        {% if pp.effective_title and content_type != "newsletter" %}<p class="px-4 pt-2 text-sm font-semibold text-stone-900">{{ pp.effective_title }}</p>{% endif %}
-                        <div class="px-4 py-3 text-[14px] leading-relaxed text-stone-800 whitespace-pre-wrap" data-selectable data-platform-post="{{ pp.id }}">{{ pp.effective_caption }}</div>
-                        {% if images and content_type != "document" %}
-                        <div class="grid {% if images|length > 1 %}grid-cols-2{% else %}grid-cols-1{% endif %} gap-1 px-4 pb-4">
-                            {% for pm in images %}
-                            <figure class="relative">
-                                <img src="{% url 'composer:media_stream' workspace_id=workspace.id asset_id=pm.media_asset_id %}" alt="{{ pm.alt_text }}" class="w-full rounded-lg border border-stone-100">
-                                <figcaption class="mt-1 flex items-center justify-between gap-2">
-                                    <span class="text-[11px] text-stone-500">{% if pm.alt_text %}Alt text: {{ pm.alt_text }}{% else %}No alt text{% endif %}</span>
-                                    {% if can_review and feedback_targets and forloop.parentloop.first %}<button type="button" class="review-link" @click="pickImage('{{ pm.media_asset_id }}')">Comment on this image</button>{% endif %}
-                                </figcaption>
-                            </figure>
-                            {% endfor %}
-                        </div>
-                        {% endif %}
-                    </div>
-                    {% empty %}
-                    <p class="text-sm text-stone-500">This item has no platform versions yet.</p>
-                    {% endfor %}
-                </div>
-            </section>
-
-            <section aria-labelledby="versions-heading">
-                <h3 id="versions-heading" class="text-sm font-semibold text-stone-800 mb-2">Version history</h3>
-                <ol class="rounded-xl border border-stone-200 bg-white divide-y divide-stone-100">
-                    {% for v in versions %}
-                    <li class="px-4 py-2.5 flex items-center justify-between gap-3 text-sm" data-version="{{ v.version_number }}">
-                        <span class="font-semibold text-stone-800">Version {{ v.version_number }}</span>
-                        <span class="flex-1 text-stone-500 text-xs truncate">{{ v.created_by.display_name|default:"Unknown" }}{% if v.snapshot.note %} · {{ v.snapshot.note|truncatechars:90 }}{% endif %}</span>
-                        <span class="text-xs text-stone-400">{{ v.created_at|date:"j M, H:i" }}</span>
-                    </li>
-                    {% empty %}
-                    <li class="px-4 py-3 text-sm text-stone-500">No versions saved yet.</li>
-                    {% endfor %}
-                </ol>
-
-                {% if versions|length > 1 %}
-                <form method="get" class="mt-3 flex flex-wrap items-end gap-3" x-data @change="$el.submit()">
-                    <label class="flex flex-col gap-1"><span class="review-label">Compare</span>
-                        <select name="v1" class="review-input" style="width: 140px;">
-                            {% for v in versions %}<option value="{{ v.version_number }}" {% if comparison and comparison.old.version_number == v.version_number %}selected{% endif %}>Version {{ v.version_number }}</option>{% endfor %}
-                        </select>
-                    </label>
-                    <label class="flex flex-col gap-1"><span class="review-label">With</span>
-                        <select name="v2" class="review-input" style="width: 140px;">
-                            {% for v in versions %}<option value="{{ v.version_number }}" {% if comparison and comparison.new.version_number == v.version_number %}selected{% endif %}>Version {{ v.version_number }}</option>{% endfor %}
-                        </select>
-                    </label>
-                    <noscript><button class="review-btn" type="submit">Compare</button></noscript>
-                </form>
-                {% endif %}
-
-                {% if comparison %}
-                <div class="mt-3 rounded-xl border border-stone-200 bg-white p-4 space-y-4" data-comparison>
-                    <p class="text-xs text-stone-500">Version {{ comparison.old.version_number }} compared with version {{ comparison.new.version_number }}. <span class="diff-add px-1">Added</span> <span class="diff-del px-1">Removed</span></p>
-                    {% for p in comparison.platforms %}
-                    <div>
-                        <p class="review-label mb-1">{{ p.platform }}</p>
-                        {% if p.title_changed %}<p class="text-sm mb-1"><span class="text-stone-500">Title: </span>{% for tok in p.title_diff %}{% if tok.k == 'same' %}{{ tok.t }}{% elif tok.k == 'add' %}<span class="diff-add">{{ tok.t }}</span>{% else %}<span class="diff-del">{{ tok.t }}</span>{% endif %}{% endfor %}</p>{% endif %}
-                        {% if p.caption_changed %}
-                        <p class="text-sm leading-relaxed whitespace-pre-wrap rounded-lg bg-stone-50 border border-stone-100 p-3">{% for tok in p.caption_diff %}{% if tok.k == 'same' %}{{ tok.t }}{% elif tok.k == 'add' %}<span class="diff-add">{{ tok.t }}</span>{% else %}<span class="diff-del">{{ tok.t }}</span>{% endif %}{% endfor %}</p>
-                        {% elif not p.title_changed %}
-                        <p class="text-xs text-stone-500">No text changes.</p>
-                        {% endif %}
-                    </div>
-                    {% endfor %}
-                    {% if comparison.media_changed %}
-                    <div class="grid grid-cols-2 gap-3">
-                        <div>
-                            <p class="review-label mb-1">Version {{ comparison.old.version_number }} media</p>
-                            <div class="grid grid-cols-2 gap-1">
-                                {% for m in comparison.media_old %}
-                                <figure>{% if m.asset %}<img src="{% url 'composer:media_stream' workspace_id=workspace.id asset_id=m.asset.id %}" alt="{{ m.alt_text }}" class="w-full rounded border border-stone-200">{% else %}<span class="text-xs text-stone-400">Deleted file</span>{% endif %}<figcaption class="text-[11px] text-stone-500">{{ m.alt_text|default:"No alt text" }}</figcaption></figure>
-                                {% empty %}<p class="text-xs text-stone-400">No media</p>{% endfor %}
-                            </div>
-                        </div>
-                        <div>
-                            <p class="review-label mb-1">Version {{ comparison.new.version_number }} media</p>
-                            <div class="grid grid-cols-2 gap-1">
-                                {% for m in comparison.media_new %}
-                                <figure>{% if m.asset %}<img src="{% url 'composer:media_stream' workspace_id=workspace.id asset_id=m.asset.id %}" alt="{{ m.alt_text }}" class="w-full rounded border border-stone-200">{% else %}<span class="text-xs text-stone-400">Deleted file</span>{% endif %}<figcaption class="text-[11px] text-stone-500">{{ m.alt_text|default:"No alt text" }}</figcaption></figure>
-                                {% empty %}<p class="text-xs text-stone-400">No media</p>{% endfor %}
-                            </div>
-                        </div>
-                    </div>
-                    {% else %}
-                    <p class="text-xs text-stone-500">No media changes.</p>
-                    {% endif %}
-                </div>
-                {% endif %}
-            </section>
-        </div>
-
-        <!-- Decisions, feedback, thread -->
-        <div class="space-y-6 min-w-0">
-            <section aria-labelledby="slots-heading" class="rounded-xl border border-stone-200 bg-white p-4">
-                <h3 id="slots-heading" class="text-sm font-semibold text-stone-800 mb-2">Planned slots</h3>
-                <ul class="space-y-1.5 text-sm">
-                    {% for pp in platform_posts %}
-                    <li class="flex items-center justify-between gap-2" data-slot="{{ pp.id }}">
-                        <span class="text-stone-700">{{ pp.social_account.account_name }} <span class="text-stone-400">({{ pp.social_account.get_platform_display }})</span></span>
-                        <span class="text-stone-500 text-xs">
-                            {% if pp.status == "scheduled" %}Scheduled for {{ pp.scheduled_at|date:"D j M, H:i" }}{% elif pp.planned_at %}Planned for {{ pp.planned_at|date:"D j M, H:i" }}{% else %}No planned slot{% endif %}
-                        </span>
-                    </li>
-                    {% endfor %}
-                </ul>
-            </section>
-
-            {% if can_review and approvable %}
-            <section aria-labelledby="decide-heading" class="rounded-xl border border-stone-200 bg-white p-4" x-data="{ rejecting: false }">
-                <h3 id="decide-heading" class="text-sm font-semibold text-stone-800 mb-1">Approve or reject</h3>
-                <p class="text-xs text-stone-500 mb-3">Approval schedules each selected version at its planned slot. A slot less than 10 minutes away stays a draft.</p>
-                <form method="post" action="{% url 'review:approve' workspace_id=workspace.id post_id=post.id %}" class="space-y-3">
-                    {% csrf_token %}
-                    <fieldset class="space-y-1.5">
-                        <legend class="review-label mb-1">Platform versions</legend>
-                        {% for pp in approvable %}
-                        <label class="flex items-center gap-2 text-sm text-stone-700">
-                            <input type="checkbox" name="platform_post_ids" value="{{ pp.id }}" checked>
-                            {{ pp.social_account.account_name }} ({{ pp.social_account.get_platform_display }})
-                        </label>
-                        {% endfor %}
-                    </fieldset>
-                    <div x-show="rejecting" x-cloak>
-                        <label class="review-label" for="reject-reason">Reason for rejecting</label>
-                        <textarea id="reject-reason" name="reason" rows="3" class="review-input mt-1" placeholder="Say why this won't be posted"></textarea>
-                    </div>
-                    <div class="flex flex-wrap gap-2">
-                        <button type="submit" class="review-btn primary" x-show="!rejecting">Approve and schedule</button>
-                        <button type="button" class="review-btn danger" x-show="!rejecting" @click="rejecting = true">Reject</button>
-                        <button type="submit" class="review-btn danger" x-show="rejecting" x-cloak formaction="{% url 'review:reject' workspace_id=workspace.id post_id=post.id %}">Reject selected versions</button>
-                        <button type="button" class="review-btn" x-show="rejecting" x-cloak @click="rejecting = false">Cancel</button>
-                    </div>
-                </form>
-            </section>
+        <section class="review-chat" aria-label="Chat with the agent">
+            {% include "review/partials/messages.html" %}
+            {% if can_chat %}
+            <form id="review-composer" class="review-chat-form"
+                  method="post" action="{% url 'review:message' workspace_id=workspace.id post_id=post.id %}"
+                  hx-post="{% url 'review:message' workspace_id=workspace.id post_id=post.id %}"
+                  hx-target="#review-live" hx-swap="outerHTML">
+                {% csrf_token %}
+                <textarea name="body" rows="3" required class="review-input" aria-label="Message to the agent" placeholder="Say what to change"></textarea>
+                <button type="submit" class="review-btn primary">Send</button>
+            </form>
+            {% elif not item %}
+            <p class="review-chat-note">This item was made in the hub, so no agent can change it. <a class="review-link" href="{% url 'composer:compose_edit' workspace_id=workspace.id post_id=post.id %}">Edit it in the composer</a></p>
             {% endif %}
-
-            {% if can_review and feedback_targets %}
-            <section aria-labelledby="feedback-heading" class="rounded-xl border border-stone-200 bg-white p-4">
-                <h3 id="feedback-heading" class="text-sm font-semibold text-stone-800 mb-1">Send feedback to the producer</h3>
-                <p class="text-xs text-stone-500 mb-3">Feedback sends the item back for rework. To ask a question without rework, use the thread below.</p>
-                <form method="post" action="{% url 'review:feedback' workspace_id=workspace.id post_id=post.id %}" class="space-y-3" data-feedback-form>
-                    {% csrf_token %}
-                    <label class="block">
-                        <span class="review-label">What the feedback is about</span>
-                        <select name="target_kind" x-model="kind" class="review-input mt-1">
-                            {% for value, label in target_kinds %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
-                        </select>
-                    </label>
-                    <div x-show="kind === 'text'" x-cloak>
-                        <label class="review-label" for="fb-excerpt">Selected text</label>
-                        <textarea id="fb-excerpt" name="excerpt" x-model="excerpt" rows="2" class="review-input mt-1" placeholder="Select text in the preview, or paste it here"></textarea>
-                    </div>
-                    <div x-show="kind === 'image' || kind === 'page' || kind === 'video_range'" x-cloak>
-                        <label class="review-label" for="fb-media">File</label>
-                        <select id="fb-media" name="media_id" x-model="mediaId" class="review-input mt-1">
-                            <option value="">Not specific</option>
-                            {% for pm in media %}<option value="{{ pm.media_asset_id }}">{{ pm.media_asset.filename|truncatechars:50 }}</option>{% endfor %}
-                        </select>
-                    </div>
-                    <div x-show="kind === 'page'" x-cloak>
-                        <label class="review-label" for="fb-page">Page number</label>
-                        <input id="fb-page" type="number" min="1" name="page" x-model="page" class="review-input mt-1">
-                    </div>
-                    <div x-show="kind === 'video_range'" x-cloak class="grid grid-cols-2 gap-2">
-                        <label class="block"><span class="review-label">Start (seconds)</span><input type="number" min="0" step="0.1" name="start_seconds" x-model="start" class="review-input mt-1"></label>
-                        <label class="block"><span class="review-label">End (seconds)</span><input type="number" min="0" step="0.1" name="end_seconds" x-model="end" class="review-input mt-1"></label>
-                    </div>
-                    <label class="block">
-                        <span class="review-label">Platform version</span>
-                        <select name="platform_post_id" x-model="platformPostId" class="review-input mt-1">
-                            <option value="">All versions</option>
-                            {% for pp in feedback_targets %}<option value="{{ pp.id }}">{{ pp.social_account.account_name }} ({{ pp.social_account.get_platform_display }})</option>{% endfor %}
-                        </select>
-                    </label>
-                    <label class="block">
-                        <span class="review-label">Feedback</span>
-                        <textarea name="body" rows="4" required class="review-input mt-1" placeholder="Say what to change"></textarea>
-                    </label>
-                    <label class="flex items-center gap-2 text-sm text-stone-700">
-                        <input type="checkbox" name="save_as_rule"> Also save this as a rule for every {{ type_label|lower }}{% if item %} from {{ item.producer }}{% endif %}
-                    </label>
-                    <button type="submit" class="review-btn primary">Send feedback</button>
-                </form>
-            </section>
-            {% endif %}
-
-            {% if item.sources %}
-            <section aria-labelledby="sources-heading" class="rounded-xl border border-stone-200 bg-white p-4">
-                <h3 id="sources-heading" class="text-sm font-semibold text-stone-800 mb-2">Sources</h3>
-                <ul class="space-y-3">
-                    {% for s in item.sources %}
-                    <li class="text-sm">
-                        {% if s.url %}<a href="{{ s.url }}" target="_blank" rel="noopener noreferrer" class="font-semibold text-orange-700 hover:underline">{{ s.label|default:s.url }}</a>{% else %}<span class="font-semibold text-stone-800">{{ s.label }}</span>{% endif %}
-                        {% if s.quote %}<blockquote class="mt-1 border-l-2 border-stone-200 pl-3 text-stone-600 text-[13px]">{{ s.quote }}</blockquote>{% endif %}
-                    </li>
-                    {% endfor %}
-                </ul>
-            </section>
-            {% endif %}
-
-            <section id="thread" aria-labelledby="thread-heading" class="rounded-xl border border-stone-200 bg-white p-4">
-                <h3 id="thread-heading" class="text-sm font-semibold text-stone-800 mb-2">Thread</h3>
-                <ol class="space-y-3 mb-4">
-                    {% for c in thread %}
-                    <li class="rounded-lg p-3 {% if c.is_producer %}bg-orange-50 border border-orange-100{% else %}bg-stone-50 border border-stone-100{% endif %} {% if c.parent_comment_id %}ml-6{% endif %}" data-comment="{{ c.id }}">
-                        <div class="flex items-center justify-between gap-2 mb-1">
-                            <span class="text-xs font-semibold text-stone-800">{{ c.author.display_name|default:"Unknown" }}</span>
-                            <span class="text-[11px] text-stone-400">{{ c.created_at|date:"j M, H:i" }}</span>
-                        </div>
-                        {% if c.revision %}
-                        <div class="flex flex-wrap gap-1 mb-1">
-                            <span class="review-chip accent">Feedback on {{ c.revision.target_label|lower }}</span><span class="review-chip">{{ c.revision.get_status_display }}</span>
-                        </div>
-                        {% endif %}
-                        <p class="text-sm text-stone-800 whitespace-pre-wrap">{{ c.body }}</p>
-                    </li>
-                    {% empty %}
-                    <li class="text-sm text-stone-500">No messages yet.</li>
-                    {% endfor %}
-                </ol>
-                <form method="post" action="{% url 'review:comment' workspace_id=workspace.id post_id=post.id %}" class="space-y-2">
-                    {% csrf_token %}
-                    <label class="review-label" for="thread-body">Ask a question or reply</label>
-                    <textarea id="thread-body" name="body" rows="3" required class="review-input" placeholder="This doesn't send the item back for rework"></textarea>
-                    <button type="submit" class="review-btn">Post to the thread</button>
-                </form>
-            </section>
-
-            {% if revisions %}
-            <section aria-labelledby="revisions-heading" class="rounded-xl border border-stone-200 bg-white p-4">
-                <h3 id="revisions-heading" class="text-sm font-semibold text-stone-800 mb-2">Revision requests</h3>
-                <ul class="space-y-2 text-sm">
-                    {% for r in revisions %}
-                    <li class="flex items-start justify-between gap-3" data-revision="{{ r.id }}" data-revision-status="{{ r.status }}">
-                        <span class="text-stone-700">{{ r.body|truncatechars:80 }}</span>
-                        <span class="review-chip {% if r.is_open %}accent{% endif %}">{{ r.get_status_display }}{% if r.result_version %} · version {{ r.result_version.version_number }}{% endif %}</span>
-                    </li>
-                    {% if r.failure_reason %}<li class="text-xs text-red-700 -mt-1">{{ r.failure_reason }}</li>{% endif %}
-                    {% endfor %}
-                </ul>
-            </section>
-            {% endif %}
-        </div>
+        </section>
     </div>
+    {% include "review/partials/live.html" %}
 </div>
 {% endblock %}
 
 {% block extra_js %}
 <script nonce="{{ request.csp_nonce }}">
-function reviewItem() {
-    return {
-        kind: 'whole',
-        excerpt: '',
-        mediaId: '',
-        page: '',
-        start: '',
-        end: '',
-        platformPostId: '',
-        _focusFeedback() {
-            const form = document.querySelector('[data-feedback-form]');
-            if (form) form.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        },
-        captureSelection() {
-            const sel = window.getSelection();
-            const text = sel ? sel.toString().trim() : '';
-            if (!text || !sel.anchorNode) return;
-            const holder = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
-            const box = holder && holder.closest('[data-selectable]');
-            if (!box) return;
-            this.kind = 'text';
-            this.excerpt = text;
-            if (box.dataset.platformPost) this.platformPostId = box.dataset.platformPost;
-        },
-        pickImage(id) { this.kind = 'image'; this.mediaId = id; this._focusFeedback(); },
-        pickPage(n, id) { this.kind = 'page'; this.page = n; this.mediaId = id || ''; this._focusFeedback(); },
-        pickPlatform(id) { this.kind = 'platform'; this.platformPostId = id; this._focusFeedback(); },
-        setRangeStart(id) {
-            const v = this.$refs.video; if (!v) return;
-            this.kind = 'video_range'; this.mediaId = id; this.start = v.currentTime.toFixed(1);
-        },
-        setRangeEnd(id) {
-            const v = this.$refs.video; if (!v) return;
-            this.kind = 'video_range'; this.mediaId = id; this.end = v.currentTime.toFixed(1);
-        },
-        async renderPdf(el, url, mediaId) {
-            const status = el.querySelector('[data-pdf-status]');
-            if (!window.pdfjsLib) { if (status) status.textContent = 'The page viewer did not load. Open the PDF instead.'; return; }
-            try {
-                window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
-                const pdf = await window.pdfjsLib.getDocument({ url: url, withCredentials: true }).promise;
-                if (status) status.textContent = pdf.numPages + (pdf.numPages === 1 ? ' page' : ' pages');
-                for (let n = 1; n <= pdf.numPages; n++) {
-                    const page = await pdf.getPage(n);
-                    const viewport = page.getViewport({ scale: 1.4 });
-                    const fig = document.createElement('figure');
-                    fig.className = 'border border-stone-200 rounded-lg p-3';
-                    const cap = document.createElement('figcaption');
-                    cap.className = 'flex items-center justify-between mb-2';
-                    const label = document.createElement('span');
-                    label.className = 'review-label';
-                    label.textContent = 'Page ' + n;
-                    cap.appendChild(label);
-                    {% if can_review and feedback_targets %}
-                    const btn = document.createElement('button');
-                    btn.type = 'button';
-                    btn.className = 'review-link';
-                    btn.textContent = 'Comment on this page';
-                    btn.addEventListener('click', () => this.pickPage(n, mediaId));
-                    cap.appendChild(btn);
-                    {% endif %}
-                    const canvas = document.createElement('canvas');
-                    canvas.width = viewport.width;
-                    canvas.height = viewport.height;
-                    canvas.style.width = '100%';
-                    canvas.setAttribute('aria-label', 'Page ' + n);
-                    fig.appendChild(cap);
-                    fig.appendChild(canvas);
-                    el.appendChild(fig);
-                    await page.render({ canvasContext: canvas.getContext('2d'), viewport: viewport }).promise;
-                }
-            } catch (e) {
-                if (status) status.textContent = 'The pages could not be shown here. Open the PDF instead.';
+(function () {
+    function scrollChat() {
+        var list = document.getElementById('review-messages');
+        if (list) list.scrollTop = list.scrollHeight;
+    }
+
+    async function renderPdf(el) {
+        el.setAttribute('data-rendered', '1');
+        var status = el.querySelector('[data-pdf-status]');
+        if (!window.pdfjsLib) { if (status) status.textContent = 'The pages could not be shown here.'; return; }
+        try {
+            window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+            var pdf = await window.pdfjsLib.getDocument({ url: el.getAttribute('data-pdf-url'), withCredentials: true }).promise;
+            if (status) status.remove();
+            for (var n = 1; n <= pdf.numPages; n++) {
+                var page = await pdf.getPage(n);
+                var viewport = page.getViewport({ scale: 1.4 });
+                var canvas = document.createElement('canvas');
+                canvas.width = viewport.width;
+                canvas.height = viewport.height;
+                canvas.style.width = '100%';
+                canvas.className = 'border border-stone-200 rounded-lg';
+                canvas.setAttribute('aria-label', 'Page ' + n);
+                el.appendChild(canvas);
+                await page.render({ canvasContext: canvas.getContext('2d'), viewport: viewport }).promise;
             }
-        },
-    };
-}
+        } catch (e) {
+            if (status) status.textContent = 'The pages could not be shown here.';
+        }
+    }
+    function renderPdfs() {
+        document.querySelectorAll('[data-pdf-url]:not([data-rendered])').forEach(renderPdf);
+    }
+
+    var form = document.getElementById('review-composer');
+    if (form) {
+        var box = form.querySelector('textarea');
+        // Enter sends. Shift+Enter starts a new line.
+        box.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+                e.preventDefault();
+                if (box.value.trim()) form.requestSubmit();
+            }
+        });
+        form.addEventListener('htmx:afterRequest', function (e) {
+            if (e.detail.elt === form && e.detail.successful) { box.value = ''; box.focus(); }
+        });
+    }
+    document.body.addEventListener('htmx:afterSettle', function () { scrollChat(); renderPdfs(); });
+    scrollChat();
+    renderPdfs();
+})();
 </script>
 {% endblock %}
