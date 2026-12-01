@@ -607,6 +607,12 @@ PLATFORM_CREDENTIALS_FROM_ENV = {
     # DEV.to - per-account API key (no OAuth). The key is supplied by the user
     # at connect time, so no app-level credentials apply (same as Bluesky).
     "devto": {},
+    # X - OAuth 2.0 with PKCE (providers/x.py). The X API is pay-per-use: each
+    # post and each health-check profile read spends the developer account's credits.
+    "x": {
+        "client_id": env("PLATFORM_X_CLIENT_ID", default=""),
+        "client_secret": env("PLATFORM_X_CLIENT_SECRET", default=""),
+    },
 }
 
 # Publishing engine

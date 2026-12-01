@@ -21,4 +21,7 @@ NO_ANALYTICS_PLATFORMS: dict[str, str] = {
     # AnalyticsPlatformConfig: a missing config row now reads as *enabled*, and
     # this is a capability gap, not an admin decision.
     "devto": ("Publishing to DEV.to is supported, but its analytics aren't wired up yet."),
+    # X's API is pay-per-use: every metrics read is billed to the developer
+    # account, so X is publish-only by design.
+    "x": ("X's API bills every read, so analytics aren't synced for X. Publishing is supported."),
 }

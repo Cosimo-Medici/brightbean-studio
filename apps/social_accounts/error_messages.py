@@ -33,6 +33,13 @@ RATE_LIMIT_MESSAGE = "Rate limit reached. We'll retry this check shortly."
 QUOTA_EXHAUSTED_MESSAGE = "The platform's daily API limit is used up."
 PLATFORM_UNAVAILABLE_MESSAGE = "The platform is temporarily unavailable. We'll retry shortly."
 GENERIC_MESSAGE = "Connection check failed. Please try reconnecting."
+# HTTP 402: the platform bills API use (X is pay-per-use) and the developer
+# account behind this site's app has run out of credits. Nothing about the
+# connection is wrong, so reconnecting can't help and the copy must not ask for it.
+PAYMENT_REQUIRED_MESSAGE = (
+    "The platform's developer account is out of API credits. "
+    "Whoever manages this site's app needs to add credits; the connection itself is fine."
+)
 
 FIRST_COMMENT_RECONNECT_MESSAGE = (
     "The account connection expired, so the first comment wasn't added. "
@@ -53,6 +60,10 @@ PUBLISH_TEMPORARY_MESSAGE = "The platform was temporarily unavailable. We'll ret
 PUBLISH_RATE_LIMIT_MESSAGE = "The platform's rate limit was reached. We'll retry shortly."
 PUBLISH_QUOTA_EXHAUSTED_MESSAGE = "The platform's daily API limit is used up, so the post couldn't be published."
 PUBLISH_REJECTED_MESSAGE = "The platform rejected this post."
+PUBLISH_PAYMENT_REQUIRED_MESSAGE = (
+    "The platform rejected this post because its developer account is out of API credits. "
+    "Add credits, then publish again."
+)
 PUBLISH_GENERIC_MESSAGE = "Publishing failed. Please try again."
 # The two messages above promise a retry, which is true only while attempts
 # remain. Once the budget is spent the post is permanently failed and the
@@ -105,6 +116,7 @@ _RATE_LIMITED = "rate_limited"
 _QUOTA_EXHAUSTED = "quota_exhausted"
 _UNAVAILABLE = "unavailable"
 _REJECTED = "rejected"
+_PAYMENT_REQUIRED = "payment_required"
 _UNKNOWN = "unknown"
 
 
@@ -143,6 +155,8 @@ def _classify(exc: Exception) -> str:
         return _RATE_LIMITED
 
     if isinstance(exc, APIError):
+        if exc.status_code == 402:
+            return _PAYMENT_REQUIRED
         if exc.status_code in (401, 403):
             return _RECONNECT
         if _has_expired_token_code(exc):
@@ -255,9 +269,18 @@ def friendly_health_check_error(exc: Exception) -> str:
             _RATE_LIMITED: RATE_LIMIT_MESSAGE,
             _QUOTA_EXHAUSTED: QUOTA_EXHAUSTED_MESSAGE,
             _UNAVAILABLE: PLATFORM_UNAVAILABLE_MESSAGE,
+            _PAYMENT_REQUIRED: PAYMENT_REQUIRED_MESSAGE,
         },
         GENERIC_MESSAGE,
     )
+
+
+def is_payment_required(exc: Exception) -> bool:
+    """Whether ``exc`` is the platform refusing for want of API credits (HTTP 402).
+
+    The account stays connected; the fix is on the developer console.
+    """
+    return _classify(exc) == _PAYMENT_REQUIRED
 
 
 def friendly_first_comment_error(exc: Exception) -> str:
@@ -365,6 +388,7 @@ def friendly_publish_error(exc: Exception) -> str:
             _QUOTA_EXHAUSTED: PUBLISH_QUOTA_EXHAUSTED_MESSAGE,
             _UNAVAILABLE: PUBLISH_TEMPORARY_MESSAGE,
             _REJECTED: PUBLISH_REJECTED_MESSAGE,
+            _PAYMENT_REQUIRED: PUBLISH_PAYMENT_REQUIRED_MESSAGE,
         },
         PUBLISH_GENERIC_MESSAGE,
     )
