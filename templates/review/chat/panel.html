@@ -1,0 +1,79 @@
+{% if show %}
+{% comment %}
+The workspace chat. One chat on every workspace page that creates, moves,
+edits, approves, and removes posts. The agent on the owner's Mac reads each
+message and acts on the hub. The open state is kept in localStorage, so the
+panel stays open across pages.
+{% endcomment %}
+<style>
+    .hub-chat-launch {
+        position: fixed; right: 16px; bottom: 16px; z-index: 56;
+        display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px;
+        border-radius: 999px; border: none; cursor: pointer; color: #fff; font-size: 14px; font-weight: 600;
+        background: var(--primary, #C2410C); box-shadow: 0 6px 20px rgba(28, 25, 23, 0.18);
+    }
+    .hub-chat {
+        position: fixed; top: 0; right: 0; bottom: 0; z-index: 60; width: min(440px, 100vw);
+        display: flex; flex-direction: column; background: #fff;
+        border-left: 1px solid #E7E5E4; box-shadow: -12px 0 32px rgba(28, 25, 23, 0.10);
+    }
+    .hub-chat-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid #E7E5E4; }
+    .hub-chat-head h2 { font-size: 15px; font-weight: 700; color: #1C1917; }
+    .hub-chat-head p { font-size: 12px; color: #78716C; }
+    .hub-chat-close { border: none; background: none; cursor: pointer; color: #78716C; padding: 4px; border-radius: 6px; }
+    .hub-chat-close:hover { background: #F5F5F4; }
+    .hub-chat-messages { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; margin: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+    .hub-chat-empty { font-size: 13px; color: #78716C; line-height: 1.5; }
+    .hub-bubble { max-width: 90%; padding: 10px 12px; border-radius: 12px; font-size: 14px; line-height: 1.5; color: #1C1917; overflow-wrap: anywhere; }
+    .hub-bubble a { color: #C2410C; text-decoration: underline; }
+    .hub-bubble.mine { align-self: flex-end; background: #FFF7ED; border: 1px solid #FED7AA; }
+    .hub-bubble.agent { align-self: flex-start; background: #F5F5F4; border: 1px solid #E7E5E4; }
+    .hub-bubble.working { color: #78716C; animation: hub-pulse 1.6s ease-in-out infinite; }
+    @keyframes hub-pulse { 50% { opacity: 0.55; } }
+    .hub-bubble-meta { margin-top: 4px; font-size: 11px; color: #A8A29E; }
+    .hub-chat-form { display: flex; align-items: flex-end; gap: 8px; padding: 12px; border-top: 1px solid #E7E5E4; }
+    .hub-chat-form textarea { flex: 1; resize: none; border: 1px solid #D6D3D1; border-radius: 10px; padding: 8px 10px; font-size: 14px; line-height: 1.45; }
+    .hub-chat-form textarea:focus { outline: 2px solid #FDBA74; border-color: #FDBA74; }
+    .hub-chat-form button { border: none; border-radius: 10px; padding: 9px 14px; font-size: 14px; font-weight: 600; color: #fff; background: var(--primary, #C2410C); cursor: pointer; }
+    .hub-chat-error { padding: 0 12px 8px; font-size: 12px; color: #B91C1C; }
+    .hub-chat-note { padding: 12px 16px; border-top: 1px solid #E7E5E4; font-size: 13px; color: #78716C; }
+</style>
+<div id="hub-chat-root"
+     x-data="{ open: localStorage.getItem('hubChatOpen') === '1' }"
+     x-effect="localStorage.setItem('hubChatOpen', open ? '1' : '0'); if (open) $nextTick(() => window.hubChatOpened && window.hubChatOpened())"
+     @open-hub-chat.window="open = true"
+     @keydown.escape.window="open = false">
+    <button type="button" class="hub-chat-launch" x-show="!open" x-cloak @click="open = true" aria-label="Open the chat">
+        <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        Chat
+    </button>
+    <aside class="hub-chat" x-show="open" x-cloak aria-label="Chat with the agent">
+        <div class="hub-chat-head">
+            <div>
+                <h2>Chat</h2>
+                <p>Create, move, change, approve, or remove posts.</p>
+            </div>
+            <button type="button" class="hub-chat-close" @click="open = false" aria-label="Close the chat">
+                <svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+        </div>
+        {% include "review/chat/messages.html" %}
+        {% if can_send %}
+        <form id="hub-chat-form" class="hub-chat-form"
+              method="post" action="{% url 'review:chat_send' workspace_id=workspace.id %}"
+              hx-post="{% url 'review:chat_send' workspace_id=workspace.id %}"
+              hx-target="#hub-chat-live" hx-swap="outerHTML"
+              data-inline-error="#hub-chat-error">
+            {% csrf_token %}
+            <input type="hidden" name="page" value="{{ request.path }}">
+            <textarea name="body" rows="3" required aria-label="Message to the agent" placeholder="Say what you want made or changed"></textarea>
+            <button type="submit">Send</button>
+        </form>
+        <p id="hub-chat-error" class="hub-chat-error" aria-live="polite"></p>
+        {% else %}
+        <p class="hub-chat-note">You can read this chat. Sending needs permission to approve posts.</p>
+        {% endif %}
+    </aside>
+    {% include "review/chat/live.html" %}
+</div>
+{% endif %}

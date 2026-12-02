@@ -225,3 +225,104 @@ class FeedbackRule(models.Model):
 
     def __str__(self):
         return f"FeedbackRule({self.content_type or 'any'}, {self.producer or 'any'})"
+
+
+class WorkspaceChatRequest(models.Model):
+    """One message in the workspace chat, queued until the Mac worker claims and answers it.
+
+    The workspace chat runs the whole hub: it creates, moves, edits, approves,
+    and removes posts. The worker on the owner's Mac reads the message and the
+    calendar, then calls the ``/api/v1/review/chat/`` actions as the person who
+    sent it.
+    """
+
+    class Status(models.TextChoices):
+        QUEUED = "queued", "Queued"
+        CLAIMED = "claimed", "Claimed"
+        DONE = "done", "Done"
+        FAILED = "failed", "Failed"
+
+    OPEN_STATUSES = (Status.QUEUED, Status.CLAIMED)
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey(
+        "workspaces.Workspace",
+        on_delete=models.CASCADE,
+        related_name="chat_requests",
+    )
+    body = models.TextField()
+    page_path = models.CharField(max_length=1024, blank=True, default="", help_text="The page it was sent from.")
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.QUEUED)
+    claim_token = models.UUIDField(null=True, blank=True)
+    claimed_at = models.DateTimeField(null=True, blank=True)
+    claim_expires_at = models.DateTimeField(null=True, blank=True)
+    claim_count = models.PositiveIntegerField(default=0)
+    failure_reason = models.TextField(blank=True, default="")
+    completed_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="chat_requests",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "review_chat_request"
+        ordering = ["created_at"]
+        indexes = [
+            models.Index(fields=["workspace", "status", "created_at"], name="idx_chat_request_ws_status"),
+        ]
+
+    def __str__(self):
+        return f"WorkspaceChatRequest({self.status})"
+
+    @property
+    def is_open(self):
+        return self.status in self.OPEN_STATUSES
+
+
+class WorkspaceChatMessage(models.Model):
+    """One bubble in the workspace chat: the owner's message or the agent's reply."""
+
+    class Role(models.TextChoices):
+        USER = "user", "You"
+        AGENT = "agent", "Agent"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey(
+        "workspaces.Workspace",
+        on_delete=models.CASCADE,
+        related_name="chat_messages",
+    )
+    role = models.CharField(max_length=8, choices=Role.choices)
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="chat_messages",
+    )
+    body = models.TextField()
+    request = models.ForeignKey(
+        WorkspaceChatRequest,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="messages",
+    )
+    # An agent message that changed posts. The calendar and the board reload when one arrives.
+    changed = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "review_chat_message"
+        ordering = ["created_at"]
+        indexes = [
+            models.Index(fields=["workspace", "created_at"], name="idx_chat_message_ws_created"),
+        ]
+
+    def __str__(self):
+        return f"WorkspaceChatMessage({self.role})"

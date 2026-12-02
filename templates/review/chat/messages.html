@@ -1,0 +1,20 @@
+{% comment %}The workspace chat's messages. Replaced in place when the poll finds something new.{% endcomment %}
+{% load tz %}{% timezone workspace.effective_timezone|default:"UTC" %}
+<ol id="hub-chat-messages" class="hub-chat-messages"{% if oob %} hx-swap-oob="true"{% endif %}>
+    {% for m in chat_messages %}
+    <li class="hub-bubble {% if m.role == 'agent' %}agent{% else %}mine{% endif %}">
+        <p class="whitespace-pre-wrap">{{ m.body|urlize }}</p>
+        <p class="hub-bubble-meta">{% if m.role == 'agent' %}Agent{% else %}{{ m.author.display_name|default:"You" }}{% endif %} · {{ m.created_at|date:"j M, H:i" }}</p>
+    </li>
+    {% empty %}
+    <li class="hub-chat-empty">
+        Say what you want made or changed. For example: "Write a post on Buffett's last letter for Thursday", "Move Tuesday's post to Friday", or "Approve the Tesla post".
+    </li>
+    {% endfor %}
+    {% if chat_working %}
+    <li class="hub-bubble agent working">
+        <p>{% if chat_working == "claimed" %}Working on it…{% else %}Sent. The agent on your Mac starts within a few seconds.{% endif %}</p>
+    </li>
+    {% endif %}
+</ol>
+{% endtimezone %}

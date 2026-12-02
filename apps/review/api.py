@@ -6,6 +6,11 @@ answer them. Scopes:
 * ``submit_content`` — ``POST /items``.
 * ``claim_revisions`` — ``POST /revisions/claim``, ``/complete``, ``/fail``.
 * Either scope — ``GET /rules``, ``GET`` and ``POST /items/{id}/thread``.
+* ``claim_revisions`` — the workspace chat: ``POST /chat/claim``, ``/complete``,
+  ``/fail``, ``POST /chat/messages``, ``GET /chat/calendar``, and the post
+  actions ``POST /chat/posts/{id}/move``, ``/revise``, ``/approve``, ``/remove``.
+  Each action names the chat request it carries out and runs as the person who
+  sent it, with that person's permissions.
 
 Every account an item touches must be in the key's allowlist, as with
 ``/posts``. Upload media first with ``POST /media/`` and pass the IDs.
@@ -25,8 +30,8 @@ from apps.api.middleware import log_audit_entry
 from apps.api.routers.posts import _resolve_account
 from apps.composer.models import Post
 
-from . import services
-from .models import ReviewItem, RevisionRequest
+from . import chat, services
+from .models import ReviewItem, RevisionRequest, WorkspaceChatRequest
 from .services import ItemContent, PlatformVersionInput, ReviewError
 
 router = Router(tags=["review"])
@@ -395,3 +400,204 @@ def reply(request, post_id: uuid.UUID, payload: ThreadIn):
         _raise(exc)
     log_audit_entry(request, action="review.thread.reply", target_id=post.id, status_code=201)
     return 201, {"id": str(comment.id), "thread": thread_payload(post)}
+
+
+# ---------------------------------------------------------------------------
+# Workspace chat
+# ---------------------------------------------------------------------------
+
+
+class ChatClaimIn(Schema):
+    claim_seconds: int | None = None
+
+
+class ChatCompleteIn(Schema):
+    claim_token: uuid.UUID
+    reply: str
+    changed: bool = False
+
+
+class ChatMessageIn(Schema):
+    request_id: uuid.UUID
+    body: str
+    changed: bool = False
+
+
+class ChatActionIn(Schema):
+    request_id: uuid.UUID
+
+
+class ChatMoveIn(ChatActionIn):
+    at: dt.datetime
+
+
+class ChatReviseIn(ChatActionIn):
+    body: str
+
+
+class ChatRemoveIn(ChatActionIn):
+    reason: str = ""
+
+
+def chat_request_payload(request) -> dict:
+    return {
+        "id": str(request.id),
+        "status": request.status,
+        "claim_token": str(request.claim_token) if request.claim_token else None,
+        "claim_expires_at": _iso(request.claim_expires_at),
+        "body": request.body,
+        "page_path": request.page_path,
+        "requested_by": request.created_by.display_name if request.created_by else None,
+        "created_at": _iso(request.created_at),
+        "failure_reason": request.failure_reason,
+    }
+
+
+def chat_history_payload(workspace) -> list[dict]:
+    return [
+        {
+            "role": m.role,
+            "author": "Agent" if m.role == "agent" else (m.author.display_name if m.author else "Owner"),
+            "body": m.body,
+            "request_id": str(m.request_id) if m.request_id else None,
+            "created_at": _iso(m.created_at),
+        }
+        for m in chat.history(workspace)
+    ]
+
+
+def _acting(request, request_id):
+    try:
+        return chat.acting_request(request.api_key.workspace, request_id)
+    except ReviewError as exc:
+        _raise(exc)
+
+
+@router.post("/chat/claim", response=dict, summary="Claim the oldest queued workspace chat message")
+def chat_claim(request, payload: ChatClaimIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    workspace = request.api_key.workspace
+    claimed = chat.claim_next(workspace, payload.claim_seconds)
+    if claimed is None:
+        return {"request": None}
+    log_audit_entry(request, action="review.chat.claim", target_id=claimed.id, status_code=200)
+    return {
+        "request": chat_request_payload(claimed),
+        "history": chat_history_payload(workspace),
+        "workspace": {"id": str(workspace.id), "name": workspace.name, "timezone": workspace.effective_timezone},
+    }
+
+
+@router.post("/chat/{request_id}/complete", response=dict, summary="Answer a claimed workspace chat message")
+def chat_complete(request, request_id: uuid.UUID, payload: ChatCompleteIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    try:
+        done = chat.complete(
+            request.api_key.workspace, request_id, payload.claim_token, payload.reply, changed=payload.changed
+        )
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.chat.complete", target_id=done.id, status_code=200)
+    return {"request": chat_request_payload(done)}
+
+
+@router.post(
+    "/chat/{request_id}/fail", response=dict, summary="Report that a workspace chat message couldn't be handled"
+)
+def chat_fail(request, request_id: uuid.UUID, payload: FailIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    try:
+        failed = chat.fail(request.api_key.workspace, request_id, payload.claim_token, payload.reason)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.chat.fail", target_id=failed.id, status_code=200)
+    return {"request": chat_request_payload(failed)}
+
+
+@router.post("/chat/messages", response={201: dict}, summary="Post a later agent message about a chat request")
+def chat_message(request, payload: ChatMessageIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    workspace = request.api_key.workspace
+    origin = WorkspaceChatRequest.objects.filter(id=payload.request_id, workspace=workspace).first()
+    if origin is None:
+        raise Http404()
+    try:
+        message = chat.agent_message(workspace, payload.body, request=origin, changed=payload.changed)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.chat.message", target_id=origin.id, status_code=201)
+    return 201, {"id": str(message.id)}
+
+
+@router.get("/chat/calendar", response=dict, summary="Read the calendar the workspace chat acts on")
+def chat_calendar(request, days_back: int = 7, days_ahead: int = 60):
+    enforce_http_rate_limits(request, is_write=False)
+    _require_any(request, "claim_revisions")
+    from django.utils import timezone
+
+    now = timezone.now()
+    start = now - dt.timedelta(days=max(0, min(days_back, 90)))
+    end = now + dt.timedelta(days=max(1, min(days_ahead, 365)))
+    data = chat.calendar(request.api_key.workspace, allowed_account_ids=_allowed_ids(request), start=start, end=end)
+    log_audit_entry(request, action="review.chat.calendar", target_id=None, status_code=200)
+    return data
+
+
+@router.post("/chat/posts/{post_id}/move", response=dict, summary="Move a post to another time")
+def chat_move(request, post_id: uuid.UUID, payload: ChatMoveIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    _acting(request, payload.request_id)
+    post = _get_post(request, post_id)
+    try:
+        outcome = chat.move_post(post, payload.at)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.chat.move", target_id=post.id, status_code=200)
+    return {"outcome": outcome, "item": item_payload(Post.objects.get(id=post.id))}
+
+
+@router.post("/chat/posts/{post_id}/revise", response=dict, summary="Send a change to a post's review chat")
+def chat_revise(request, post_id: uuid.UUID, payload: ChatReviseIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    _, user, _ = _acting(request, payload.request_id)
+    post = _get_post(request, post_id)
+    try:
+        revision, note = chat.revise_post(post, user=user, body=payload.body)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.chat.revise", target_id=post.id, status_code=200)
+    return {"revision": revision_payload(revision), "note": note, "item": item_payload(Post.objects.get(id=post.id))}
+
+
+@router.post("/chat/posts/{post_id}/approve", response=dict, summary="Approve a post and schedule it at its slot")
+def chat_approve(request, post_id: uuid.UUID, payload: ChatActionIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    _, user, perms = _acting(request, payload.request_id)
+    post = _get_post(request, post_id)
+    try:
+        outcomes = chat.approve_post(post, user=user, perms=perms)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.chat.approve", target_id=post.id, status_code=200)
+    return {"outcomes": outcomes, "item": item_payload(Post.objects.get(id=post.id))}
+
+
+@router.post("/chat/posts/{post_id}/remove", response=dict, summary="Take a post off the calendar")
+def chat_remove(request, post_id: uuid.UUID, payload: ChatRemoveIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    _, user, _ = _acting(request, payload.request_id)
+    post = _get_post(request, post_id)
+    try:
+        outcome = chat.remove_post(post, user=user, reason=payload.reason)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.chat.remove", target_id=post.id, status_code=200)
+    return {"outcome": outcome, "item": item_payload(Post.objects.get(id=post.id))}

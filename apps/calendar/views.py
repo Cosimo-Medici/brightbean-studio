@@ -52,6 +52,33 @@ COMMON_TIMEZONES = [
 # rather than merely re-timing. Because that promotion hands the row to the
 # publisher, it is gated on ``publish_directly`` — see ``reschedule_post``.
 _IMPLICIT_SCHEDULE_STATUSES = ("draft", "failed")
+# Statuses whose calendar time is a planned slot on the Review board.
+_PLANNED_STATUSES = ("draft", "pending_review", "pending_client")
+
+
+def _move_planned_slot(request, workspace, pp, new_datetime_str):
+    """Move a planned post's slot after a calendar drag. Nothing is scheduled."""
+    import zoneinfo
+
+    if not can_edit_post(request, pp.post):
+        return JsonResponse({"error": "Permission denied."}, status=403)
+    try:
+        new_dt = datetime.fromisoformat(new_datetime_str)
+    except (ValueError, TypeError) as e:
+        return JsonResponse({"error": f"Invalid datetime: {e}"}, status=400)
+    if new_dt.tzinfo is None:
+        new_dt = new_dt.replace(tzinfo=zoneinfo.ZoneInfo(workspace.effective_timezone or "UTC"))
+    pp.planned_at = new_dt
+    pp.save(update_fields=["planned_at", "updated_at"])
+    post = pp.post
+    planned = [p.planned_at for p in post.platform_posts.all() if p.planned_at]
+    if post.scheduled_at is None and planned:
+        post.proposed_publish_at = min(planned)
+        post.save(update_fields=["proposed_publish_at", "updated_at"])
+    return HttpResponse(
+        status=204,
+        headers={"HX-Trigger": json.dumps({"postRescheduled": {"platformPostId": str(pp.id), "postId": str(post.id)}})},
+    )
 
 
 def _slots_updated_response(account_id):
@@ -174,8 +201,12 @@ def _get_filtered_platform_posts(workspace, request):
     """Return a PlatformPost queryset filtered by calendar query params.
 
     Each row carries an ``effective_at`` annotation that falls back to
-    ``post.scheduled_at`` when the PlatformPost has no per-platform override.
+    ``post.scheduled_at`` when the PlatformPost has no per-platform override,
+    then to ``planned_at``: a post on the Review board shows at the slot it's
+    planned for, so the calendar has every post, scheduled or not. A rejected
+    post isn't planned for anything and stays off the calendar.
     """
+    from django.db.models import Case, F, When
     from django.db.models.functions import Coalesce
 
     qs = (
@@ -185,7 +216,13 @@ def _get_filtered_platform_posts(workspace, request):
         # would fire its own media_attachments + media_asset queries (N+1) on
         # every month/week/day render.
         .prefetch_related("post__media_attachments__media_asset")
-        .annotate(effective_at=Coalesce("scheduled_at", "post__scheduled_at"))
+        .annotate(
+            effective_at=Coalesce(
+                "scheduled_at",
+                "post__scheduled_at",
+                Case(When(status="rejected", then=None), default=F("planned_at")),
+            )
+        )
     )
 
     # Status filter — editorial status now lives on the PlatformPost itself,
@@ -1122,6 +1159,11 @@ def reschedule_post(request, workspace_id):
         post__workspace=workspace,
     )
     post = pp.post
+
+    # A post still in review or production has a planned slot, not a publish
+    # time. Dragging it moves the slot, and approval schedules it there.
+    if pp.scheduled_at is None and pp.planned_at is not None and pp.status in _PLANNED_STATUSES:
+        return _move_planned_slot(request, workspace, pp, new_datetime_str)
 
     # Only draggable statuses can be rescheduled (published/publishing can't).
     if not pp.is_reschedulable:

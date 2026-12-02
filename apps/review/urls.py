@@ -11,4 +11,6 @@ urlpatterns = [
     path("items/<uuid:post_id>/captions.vtt", views.captions, name="captions"),
     path("items/<uuid:post_id>/message/", views.message, name="message"),
     path("items/<uuid:post_id>/approve/", views.approve, name="approve"),
+    path("chat/live/", views.chat_live, name="chat_live"),
+    path("chat/send/", views.chat_send, name="chat_send"),
 ]

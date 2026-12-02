@@ -1,0 +1,12 @@
+{% comment %}
+Polls the workspace chat. An unchanged chat answers 204. A changed chat answers
+with this element and the messages. The message box is never replaced, so a
+half-written message stays. When an agent message changed posts, the response
+carries the hubChanged event and the calendar and the Review board reload.
+{% endcomment %}
+<div id="hub-chat-live"
+     hx-get="{% url 'review:chat_live' workspace_id=workspace.id %}?since={{ chat_token }}&change={{ chat_change }}"
+     hx-trigger="every {% if chat_working %}2s{% else %}10s{% endif %}"
+     hx-swap="outerHTML"
+     data-no-error-toast></div>
+{% if oob %}{% include "review/chat/messages.html" %}{% endif %}

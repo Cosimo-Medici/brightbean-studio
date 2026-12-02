@@ -209,6 +209,13 @@ class ActionBarGatingTests(ReadonlyComposerTestsBase):
         body = self._compose(self._make_post(PlatformPost.Status.PUBLISHED)).content.decode("utf-8")
         # Bare attribute uses only — base.html's own handler mentions the name
         # as a quoted string, which is not an opt-out.
+        # The workspace chat's poll element also opts out. It's an empty element, so
+        # nothing nested inside it loses the toast, and a failed background poll
+        # repeats on its own instead of raising a toast every few seconds.
+        poll = re.search(r'<div id="hub-chat-live"[^>]*></div>', body)
+        self.assertIsNotNone(poll)
+        self.assertIn("data-no-error-toast", poll.group(0))
+        body = body.replace(poll.group(0), "")
         attribute_uses = re.findall(r"""(?<!['"])data-no-error-toast(?!['"])""", body)
         self.assertEqual(len(attribute_uses), 1)
         form_tag = body[body.index('<form id="composer-form"') :]

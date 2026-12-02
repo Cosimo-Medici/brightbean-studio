@@ -15,7 +15,7 @@ from apps.members.decorators import membership_permissions, require_permission
 from apps.members.models import WorkspaceMembership
 from apps.workspaces.models import Workspace
 
-from . import services
+from . import chat, services
 from .models import ReviewItem, RevisionRequest, content_type_label
 from .services import ReviewError
 
@@ -199,3 +199,52 @@ def approve(request, workspace_id, post_id):
         for line in outcomes:
             messages.success(request, line)
     return redirect(_item_url(workspace, post))
+
+
+# ---------------------------------------------------------------------------
+# Workspace chat: the panel on every workspace page
+# ---------------------------------------------------------------------------
+
+
+def _chat_live(request, workspace, *, seen_change=None):
+    from .templatetags.hub_chat import panel_context
+
+    context = panel_context(request, workspace, oob=True)
+    response = render(request, "review/chat/live.html", context)
+    if seen_change is not None and context["chat_change"] and context["chat_change"] != seen_change:
+        response["HX-Trigger"] = "hubChanged"
+    return response
+
+
+@login_required
+@require_permission("create_posts")
+@require_GET
+def chat_live(request, workspace_id):
+    """HTMX poll target for the chat panel. Answers 204 until the chat changes."""
+    workspace = _workspace(request, workspace_id)
+    if request.GET.get("since") == chat.state_token(workspace):
+        return HttpResponse(status=204)
+    return _chat_live(request, workspace, seen_change=request.GET.get("change", ""))
+
+
+@login_required
+@require_permission("approve_posts")
+@require_POST
+def chat_send(request, workspace_id):
+    """One message to the agent on the Mac, which creates, moves, changes, approves, or removes posts."""
+    workspace = _workspace(request, workspace_id)
+    is_htmx = request.headers.get("HX-Request") == "true"
+    page = request.POST.get("page", "")
+    try:
+        chat.send(workspace, request.user, request.POST.get("body", ""), page if page.startswith("/") else "")
+    except ReviewError as exc:
+        if is_htmx:
+            return HttpResponse(str(exc), status=exc.status, content_type="text/plain; charset=utf-8")
+        messages.error(request, str(exc))
+    if is_htmx:
+        return _chat_live(request, workspace)
+    return redirect(
+        page
+        if page.startswith("/") and not page.startswith("//")
+        else reverse("review:board", kwargs={"workspace_id": workspace.id})
+    )
