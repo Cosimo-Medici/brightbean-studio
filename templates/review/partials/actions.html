@@ -13,7 +13,7 @@
     <p class="text-sm font-semibold text-stone-700" data-state="production">The post is being written. Nothing is scheduled, and you approve it before anything goes out.</p>
     {% else %}
     <p class="text-sm font-semibold text-stone-700" data-state="{{ column }}">
-        {% for pp in platform_posts %}{% if pp.status == "scheduled" %}Scheduled for {{ pp.scheduled_at|date:"D j M \a\t H:i" }} on {{ pp.social_account.get_platform_display }}{% elif pp.status == "published" %}Posted on {{ pp.social_account.get_platform_display }}{% elif pp.status == "draft" %}Draft on {{ pp.social_account.get_platform_display }}. <a class="review-link" href="{% url 'composer:compose_edit' workspace_id=workspace.id post_id=post.id %}">Pick a time in the composer</a>{% else %}{{ pp.get_status_display }} on {{ pp.social_account.get_platform_display }}{% endif %}{% if not forloop.last %}<br>{% endif %}{% endfor %}
+        {% for pp in platform_posts %}{% if pp.status == "scheduled" %}Scheduled for {{ pp.scheduled_at|date:"D j M \a\t H:i" }} on {{ pp.social_account.get_platform_display }}{% elif pp.status == "published" %}Posted on {{ pp.social_account.get_platform_display }}{% elif pp.status == "draft" %}Draft on {{ pp.social_account.get_platform_display }}. <a class="review-link" href="{% url 'composer:compose_edit' workspace_id=workspace.id post_id=post.id %}?editor=1">Pick a time in the composer</a>{% else %}{{ pp.get_status_display }} on {{ pp.social_account.get_platform_display }}{% endif %}{% if not forloop.last %}<br>{% endif %}{% endfor %}
     </p>
     {% endif %}
 </div>
