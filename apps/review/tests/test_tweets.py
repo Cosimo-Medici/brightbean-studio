@@ -343,3 +343,19 @@ def test_the_page_script_passes_the_production_script_policy(api, owner_client, 
     body = page[page.index("tweet-card") :]
     assert not re.search(r"<script(?![^>]*\bnonce=)(?![^>]*\bsrc=)", page)
     assert not re.search(r"\son[a-z]+=\"", body)
+
+
+def test_the_left_navigation_links_the_tweets_page_with_the_waiting_count(api, owner_client, workspace):
+    """Every hub page links the Tweets page from the left navigation, with the number of tweets to review."""
+    import re
+
+    _send(api, [_row(1), _row(2)])
+    link = reverse("review:tweets", kwargs={"workspace_id": workspace.id})
+    page = owner_client.get(reverse("calendar:calendar", kwargs={"workspace_id": workspace.id})).content.decode()
+    item = re.search(rf'<a href="{re.escape(link)}" class="mb-1 sidebar-nav-item\s*">(.*?)</a>', page, re.S)
+    assert item, "the left navigation has no Tweets link"
+    assert "Tweets" in item.group(1)
+    assert '<span class="sidebar-badge">2</span>' in item.group(1)
+
+    tweets_page = owner_client.get(link).content.decode()
+    assert re.search(rf'<a href="{re.escape(link)}" class="mb-1 sidebar-nav-item active">', tweets_page)

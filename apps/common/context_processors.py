@@ -84,6 +84,13 @@ def sidebar_context(request):
             InboxMessage.objects.for_workspace(workspace.id).filter(status=InboxMessage.Status.UNREAD).count()
         )
 
+    # Tweets waiting for the owner's review, for the sidebar badge
+    sidebar_tweets_waiting = 0
+    if workspace:
+        from apps.review.models import Tweet
+
+        sidebar_tweets_waiting = Tweet.objects.filter(workspace_id=workspace.id, status=Tweet.Status.REVIEW).count()
+
     # Pending approval count for badge
     sidebar_pending_approvals = 0
     if workspace:
@@ -138,6 +145,7 @@ def sidebar_context(request):
         "sidebar_connectable_platforms": sidebar_connectable_platforms,
         "sidebar_unread_inbox_count": sidebar_unread_inbox_count,
         "sidebar_pending_approvals": sidebar_pending_approvals,
+        "sidebar_tweets_waiting": sidebar_tweets_waiting,
         "sidebar_idea_columns": sidebar_idea_columns,
         "sidebar_idea_tags": sidebar_idea_tags,
         "analytics_enabled_platforms": analytics_enabled_platforms,
