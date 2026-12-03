@@ -1,17 +1,17 @@
-"""Post ideas: the weekly research batch, the owner's pick, and the back burner.
+"""Post ideas: the weekly research batch and the owner's pick.
 
 The Ideas board on the Create page is a Kanban board of ``composer.Idea`` cards
-in ``composer.IdeaGroup`` columns. This module gives seven of those columns a job:
+in ``composer.IdeaGroup`` columns. This module gives five of those columns a job:
 
-* **This week** holds the ideas the Sunday research found. A new batch moves
-  the ideas still here to the back burner.
+* **Ideas** holds every idea that is neither written nor discarded. The Sunday
+  research adds its batch at the top.
 * **Write these** is the pick. Moving a card here queues a request for the
   worker on the owner's Mac, which writes the post and sends it to the Review
   board.
-* **Maybe**, **Back burner**, and **Discarded** hold the rest. A card in any of
-  them can move to **Write these** later.
 * **Writing** holds each idea while the Mac writes its post. The card links to
   the post's place on the Review board.
+* **Discarded** holds the ideas the owner rejected. A card here can move to
+  **Write these** later.
 * **Written** holds each idea whose post is ready to review, linked to that post.
 
 The owner moves cards by dragging them, by picking a column in the card's
@@ -29,22 +29,23 @@ from . import chat
 from .models import ReviewIdea, WorkspaceChatRequest
 from .services import ReviewError
 
-THIS_WEEK = "This week"
+IDEAS = "Ideas"
 WRITE = "Write these"
-MAYBE = "Maybe"
-BACK_BURNER = "Back burner"
 DISCARDED = "Discarded"
 WRITING = "Writing"
 WRITTEN = "Written"
-COLUMNS = (THIS_WEEK, WRITE, WRITING, MAYBE, BACK_BURNER, DISCARDED, WRITTEN)
+COLUMNS = (IDEAS, WRITE, WRITING, DISCARDED, WRITTEN)
+# Columns from the first design. Their cards move to "Ideas", and the columns are removed.
+RETIRED = ("This week", "Maybe", "Back burner")
 # Columns the owner or the chat can move an idea to. The post's progress sets "Writing" and "Written".
-MOVE_TO = (THIS_WEEK, WRITE, MAYBE, BACK_BURNER, DISCARDED)
+MOVE_TO = (IDEAS, WRITE, DISCARDED)
 
 MAX_BATCH = 20
 
 
 def ensure_columns(workspace) -> dict[str, IdeaGroup]:
-    """The seven columns by name, created at the left of the board when missing."""
+    """The five columns by name, created at the left of the board when missing."""
+    _retire_columns(workspace)
     found = {}
     for group in IdeaGroup.objects.filter(workspace=workspace, name__in=COLUMNS).order_by("position", "created_at"):
         found.setdefault(group.name, group)
@@ -61,6 +62,23 @@ def ensure_columns(workspace) -> dict[str, IdeaGroup]:
                     found[name].position = COLUMNS.index(name)
                     found[name].save(update_fields=["position", "updated_at"])
     return found
+
+
+def _retire_columns(workspace) -> None:
+    """Fold the retired columns into **Ideas**: "This week" is renamed, and the others give it their cards."""
+    retired = list(IdeaGroup.objects.filter(workspace=workspace, name__in=RETIRED).order_by("position", "created_at"))
+    if not retired:
+        return
+    with transaction.atomic():
+        target = IdeaGroup.objects.filter(workspace=workspace, name=IDEAS).order_by("position", "created_at").first()
+        for group in retired:
+            if target is None:
+                group.name = IDEAS
+                group.save(update_fields=["name", "updated_at"])
+                target = group
+                continue
+            Idea.objects.filter(group=group).update(group=target)
+            group.delete()
 
 
 def column_of(idea) -> str:
@@ -94,23 +112,22 @@ def _tags(topic: dict) -> list[str]:
 
 def digest(batch: str, rows: list[Idea]) -> str:
     """The chat message that lists a new batch, numbered, so the owner can pick by number."""
-    lines = [f"{len(rows)} post ideas for the week of {batch} are on the Ideas board, in This week."]
+    lines = [f"{len(rows)} post ideas for the week of {batch} are on the Ideas board, at the top of Ideas."]
     for n, idea in enumerate(rows, start=1):
         take = (idea.review_idea.research or {}).get("angle") or ""
         lines.append(f"{n}. {idea.title}" + (f"\nYour take: {' '.join(take.split())}" if take else ""))
     lines.append(
         'Tell me which to write, for example "write 1, 4, and 7", or drag those cards to Write these. '
-        "The others stay on the board: move each to Maybe, Back burner, or Discarded, or leave it, "
-        "and next Sunday's batch moves what's left to Back burner."
+        "The others stay in Ideas until you write or discard them."
     )
     return "\n\n".join(lines)
 
 
 def submit_batch(workspace, batch: str, topics: list[dict], *, announce=True) -> dict:
-    """Put a research batch on the board. Returns ``{"ideas": [...], "created": n, "moved_back": n}``.
+    """Put a research batch on the board. Returns ``{"ideas": [...], "created": n}``.
 
     A repeat submit of the same batch updates the cards that are still in
-    **This week** and leaves alone any card the owner already moved.
+    **Ideas** and leaves alone any card the owner already moved.
     """
     batch = (batch or "").strip()
     if not batch:
@@ -125,9 +142,10 @@ def submit_batch(workspace, batch: str, topics: list[dict], *, announce=True) ->
 
     with transaction.atomic():
         columns = ensure_columns(workspace)
-        this_week = columns[THIS_WEEK]
-        stale = Idea.objects.filter(workspace=workspace, group=this_week).exclude(review_idea__batch=batch)
-        moved_back = stale.update(group=columns[BACK_BURNER])
+        ideas_column = columns[IDEAS]
+        # A new batch goes at the top of the column, above the ideas already there.
+        if not ReviewIdea.objects.filter(workspace=workspace, batch=batch).exists():
+            Idea.objects.filter(workspace=workspace, group=ideas_column).update(position=F("position") + len(topics))
         created = 0
         rows = []
         for n, topic in enumerate(topics, start=1):
@@ -137,7 +155,7 @@ def submit_batch(workspace, batch: str, topics: list[dict], *, announce=True) ->
             if row is None:
                 idea = Idea.objects.create(
                     workspace=workspace,
-                    group=this_week,
+                    group=ideas_column,
                     title=title,
                     description=card_text(topic),
                     tags=_tags(topic),
@@ -149,7 +167,7 @@ def submit_batch(workspace, batch: str, topics: list[dict], *, announce=True) ->
                 created += 1
             else:
                 idea = row.idea
-                if idea.group_id == this_week.id:
+                if idea.group_id == ideas_column.id:
                     idea.title, idea.description, idea.tags, idea.position = title, card_text(topic), _tags(topic), n
                     idea.save(update_fields=["title", "description", "tags", "position", "updated_at"])
                     row.research = topic
@@ -157,7 +175,7 @@ def submit_batch(workspace, batch: str, topics: list[dict], *, announce=True) ->
             rows.append(Idea.objects.select_related("group", "review_idea").get(id=idea.id))
         if announce and created:
             chat.agent_message(workspace, digest(batch, rows), changed=True)
-    return {"ideas": rows, "created": created, "moved_back": moved_back}
+    return {"ideas": rows, "created": created}
 
 
 def open_write_request(idea):
@@ -237,7 +255,7 @@ def payload(idea) -> dict:
 
 
 def listing(workspace, *, research=True) -> list[dict]:
-    """Every idea in the seven columns, newest batch first. The researcher reads it to avoid repeats."""
+    """Every idea in the five columns, newest batch first. The researcher reads it to avoid repeats."""
     ideas = (
         Idea.objects.filter(workspace=workspace, group__name__in=COLUMNS)
         .select_related("group", "review_idea")
