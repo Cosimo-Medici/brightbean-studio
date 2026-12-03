@@ -12,7 +12,7 @@ answer them. Scopes:
   Each action names the chat request it carries out and runs as the person who
   sent it, with that person's permissions.
 * ``submit_content`` — ``POST /ideas`` puts a research batch on the Ideas board.
-* Either scope — ``GET /ideas`` lists the ideas in the board's six columns.
+* Either scope — ``GET /ideas`` lists the ideas in the board's seven columns.
 * ``claim_revisions`` — ``POST /chat/ideas/{id}/move`` moves an idea to a
   column, or links the post written from it.
 
@@ -284,6 +284,7 @@ def submit(request, payload: SubmitItemIn):
         )
     except ReviewError as exc:
         _raise(exc)
+    ideas.post_submitted(post)
     status = 201 if created else 200
     log_audit_entry(request, action="review.item.submit", target_id=post.id, status_code=status)
     return status, {"created": created, "version": version.version_number, "item": item_payload(post)}

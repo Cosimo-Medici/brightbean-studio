@@ -59,11 +59,11 @@ def _move(owner_client, workspace, idea_id, column):
 
 @pytest.mark.django_db
 class TestBatch:
-    def test_a_batch_lands_in_this_week_with_the_six_columns_and_a_chat_message(self, api, workspace):
+    def test_a_batch_lands_in_this_week_with_the_seven_columns_and_a_chat_message(self, api, workspace):
         body = _batch(api)
         assert body["created"] == 3 and body["moved_back"] == 0
         names = list(IdeaGroup.objects.filter(workspace=workspace).order_by("position").values_list("name", flat=True))
-        assert names[:6] == list(ideas.COLUMNS)
+        assert names[:7] == list(ideas.COLUMNS)
         cards = Idea.objects.filter(workspace=workspace, group__name="This week").order_by("position")
         assert [c.title for c in cards] == [f"Anthropic story {n}, December 2026" for n in (1, 2, 3)]
         assert cards[0].description.startswith("Your take: Amazon gains either way, 1.")
@@ -95,6 +95,7 @@ class TestBatch:
         assert by_column == {
             "This week": 2,
             "Write these": 0,
+            "Writing": 0,
             "Maybe": 0,
             "Back burner": 2,
             "Discarded": 1,
@@ -142,7 +143,7 @@ class TestPick:
         _move(owner_client, workspace, idea_id, "Write these")
         assert WorkspaceChatRequest.objects.filter(workspace=workspace, idea_id=idea_id).count() == 1
 
-    def test_the_worker_links_the_post_and_the_idea_moves_to_written(self, api, owner_client, workspace, linkedin):
+    def test_the_idea_shows_writing_until_the_post_is_ready_then_written(self, api, owner_client, workspace, linkedin):
         idea_id = _batch(api)["ideas"][0]["id"]
         _move(owner_client, workspace, idea_id, "Write these")
         claimed = _post_json(api, "/api/v1/review/chat/claim", {}).json()
@@ -153,9 +154,16 @@ class TestPick:
             {"request_id": claimed["request"]["id"], "post_id": str(post.id)},
         )
         assert r.status_code == 200, r.content
-        assert r.json()["idea"]["column"] == "Written" and r.json()["idea"]["post_id"] == str(post.id)
+        # The post is a placeholder in production, so the card says the Mac is writing it.
+        assert r.json()["idea"]["column"] == "Writing" and r.json()["idea"]["post_id"] == str(post.id)
         idea = Idea.objects.get(id=idea_id)
         assert idea.post_id == post.id
+        board_url = reverse("composer:idea_board", kwargs={"workspace_id": workspace.id})
+        assert "Your Mac is writing this post" in owner_client.get(board_url).content.decode()
+        # The writer submits the finished post: the idea moves to Written.
+        _submit(api, linkedin, source_id=f"idea:{idea_id}", ready=True)
+        assert Idea.objects.get(id=idea_id).group.name == "Written"
+        assert "Your Mac is writing this post" not in owner_client.get(board_url).content.decode()
         # The card links to the post, and a later move back to Write these doesn't write it twice.
         board = owner_client.get(reverse("composer:idea_board", kwargs={"workspace_id": workspace.id}))
         assert (

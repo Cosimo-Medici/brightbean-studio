@@ -1,7 +1,7 @@
 """Post ideas: the weekly research batch, the owner's pick, and the back burner.
 
 The Ideas board on the Create page is a Kanban board of ``composer.Idea`` cards
-in ``composer.IdeaGroup`` columns. This module gives six of those columns a job:
+in ``composer.IdeaGroup`` columns. This module gives seven of those columns a job:
 
 * **This week** holds the ideas the Sunday research found. A new batch moves
   the ideas still here to the back burner.
@@ -10,7 +10,9 @@ in ``composer.IdeaGroup`` columns. This module gives six of those columns a job:
   board.
 * **Maybe**, **Back burner**, and **Discarded** hold the rest. A card in any of
   them can move to **Write these** later.
-* **Written** holds each idea that became a post, linked to that post.
+* **Writing** holds each idea while the Mac writes its post. The card links to
+  the post's place on the Review board.
+* **Written** holds each idea whose post is ready to review, linked to that post.
 
 The owner moves cards by dragging them, by picking a column in the card's
 editor, or by saying so in the workspace chat.
@@ -32,16 +34,17 @@ WRITE = "Write these"
 MAYBE = "Maybe"
 BACK_BURNER = "Back burner"
 DISCARDED = "Discarded"
+WRITING = "Writing"
 WRITTEN = "Written"
-COLUMNS = (THIS_WEEK, WRITE, MAYBE, BACK_BURNER, DISCARDED, WRITTEN)
-# Columns the owner or the chat can move an idea to. "Written" is set when the post exists.
+COLUMNS = (THIS_WEEK, WRITE, WRITING, MAYBE, BACK_BURNER, DISCARDED, WRITTEN)
+# Columns the owner or the chat can move an idea to. The post's progress sets "Writing" and "Written".
 MOVE_TO = (THIS_WEEK, WRITE, MAYBE, BACK_BURNER, DISCARDED)
 
 MAX_BATCH = 20
 
 
 def ensure_columns(workspace) -> dict[str, IdeaGroup]:
-    """The six columns by name, created at the left of the board when missing."""
+    """The seven columns by name, created at the left of the board when missing."""
     found = {}
     for group in IdeaGroup.objects.filter(workspace=workspace, name__in=COLUMNS).order_by("position", "created_at"):
         found.setdefault(group.name, group)
@@ -181,18 +184,38 @@ def moved(idea, user, previous_group_id, *, can_write: bool, page_path: str = ""
 
 
 def move(idea, column: str, *, post: Post | None = None) -> Idea:
-    """Move *idea* to the named column. With *post*, link the post written from it and file it under Written."""
+    """Move *idea* to the named column.
+
+    With *post*, link the post written from it. The idea goes to **Writing**
+    while the post is still in production, and to **Written** once it is ready.
+    """
     columns = ensure_columns(idea.workspace)
     if post is not None:
         taken = Idea.objects.filter(post=post).exclude(id=idea.id).exists()
         if taken:
             raise ReviewError("That post was written from another idea.", status=409)
         idea.post = post
-        column = WRITTEN
+        column = WRITING if in_production(post) else WRITTEN
     elif column not in MOVE_TO:
         raise ReviewError(f"Move an idea to one of: {', '.join(MOVE_TO)}.")
     idea.group = columns[column]
     idea.save(update_fields=["group", "post", "updated_at"])
+    return idea
+
+
+def in_production(post) -> bool:
+    """True until the producer submits the finished post for review."""
+    statuses = set(post.platform_posts.values_list("status", flat=True))
+    return not statuses or statuses == {"draft"}
+
+
+def post_submitted(post) -> Idea | None:
+    """Call after a producer submits *post*. Its idea moves from **Writing** to **Written** once the post is ready."""
+    idea = Idea.objects.select_related("group").filter(post=post, group__name=WRITING).first()
+    if idea is None or in_production(post):
+        return None
+    idea.group = ensure_columns(idea.workspace)[WRITTEN]
+    idea.save(update_fields=["group", "updated_at"])
     return idea
 
 
@@ -214,7 +237,7 @@ def payload(idea) -> dict:
 
 
 def listing(workspace, *, research=True) -> list[dict]:
-    """Every idea in the six columns, newest batch first. The researcher reads it to avoid repeats."""
+    """Every idea in the seven columns, newest batch first. The researcher reads it to avoid repeats."""
     ideas = (
         Idea.objects.filter(workspace=workspace, group__name__in=COLUMNS)
         .select_related("group", "review_idea")

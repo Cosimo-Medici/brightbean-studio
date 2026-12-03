@@ -24,9 +24,15 @@
     {% if idea.description %}
     <p class="text-xs text-stone-500" style="display: -webkit-box; -webkit-line-clamp: 7; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line;">{{ idea.description|truncatechars:340 }}</p>
     {% endif %}
-    {% if idea.post_id %}
+    {% if idea.post_id and idea.group.name == "Writing" %}
+    <p class="mt-2 text-xs font-semibold text-stone-700">Your Mac is writing this post. It takes a few hours, and the chat says when it's ready.</p>
+    <a href="{% url 'review:item' workspace_id=idea.workspace_id post_id=idea.post_id %}" @click.stop
+       class="inline-block mt-1 text-xs font-semibold text-orange-700 hover:underline">Open its place on the Review board</a>
+    {% elif idea.post_id %}
     <a href="{% url 'review:item' workspace_id=idea.workspace_id post_id=idea.post_id %}" @click.stop
        class="inline-block mt-2 text-xs font-semibold text-orange-700 hover:underline">Open the post</a>
+    {% elif idea.group.name == "Write these" %}
+    <p class="mt-2 text-xs font-semibold text-stone-700">Queued. Your Mac starts writing it within a minute when it's on.</p>
     {% endif %}
     {% if idea.tags %}
     <div class="flex flex-wrap gap-1 mt-2">
