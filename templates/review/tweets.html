@@ -9,7 +9,8 @@
     .tweet-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
     @media (min-width: 1000px) { .tweet-grid { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); } }
     .tweet-text {
-        width: 100%; min-height: 120px; resize: none; overflow: hidden;
+        /* The box is as tall as its text with no script (field-sizing), scrolls if it ever isn't, and drags taller. */
+        width: 100%; min-height: 190px; field-sizing: content; resize: vertical; overflow: auto;
         border: 1px solid #D6D3D1; border-radius: 10px; padding: 12px 14px;
         font-size: 16px; line-height: 1.5; color: #1C1917; background: #fff;
     }
@@ -65,7 +66,7 @@
         {% endif %}
     </div>
 </div>
-<script>
+<script nonce="{{ request.csp_nonce }}">
     // The character count as X counts it: every link is 23, and a character outside the Latin ranges is 2.
     (function () {
         function weighted(text) {
@@ -79,8 +80,10 @@
         }
         function count(box) {
             // The box grows to show the whole tweet.
-            box.style.height = 'auto';
-            box.style.height = (box.scrollHeight + 2) + 'px';
+            if (!(window.CSS && CSS.supports('field-sizing', 'content'))) {
+                box.style.height = 'auto';
+                box.style.height = (box.scrollHeight + 2) + 'px';
+            }
             var card = box.closest('.tweet-card');
             var out = card && card.querySelector('[data-count]');
             if (!out) return;
@@ -91,6 +94,9 @@
             var approve = card.querySelector('[data-approve]');
             if (approve) approve.disabled = n > max || n === 0;
         }
+        // The card's buttons send every action, so the form itself never submits. The production script policy blocks
+        // inline handlers, so this is here and not on the form.
+        document.addEventListener('submit', function (e) { if (e.target.matches('[data-tweet-form]')) e.preventDefault(); });
         document.addEventListener('input', function (e) { if (e.target.matches('[data-tweet-text]')) count(e.target); });
         document.body.addEventListener('htmx:afterSwap', function () { document.querySelectorAll('[data-tweet-text]').forEach(count); });
         var all = function () { document.querySelectorAll('[data-tweet-text]').forEach(count); };

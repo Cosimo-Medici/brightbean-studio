@@ -12,7 +12,7 @@
             </div>
 
             {% if editable and can_review %}
-            <form onsubmit="return false">
+            <form data-tweet-form>
                 <label class="sr-only" for="tweet-text-{{ t.id }}">Tweet text</label>
                 <textarea id="tweet-text-{{ t.id }}" name="text" class="tweet-text" data-tweet-text data-max="{{ t.max_chars }}">{{ t.text }}</textarea>
                 <div class="mt-2 flex flex-wrap items-center gap-2">

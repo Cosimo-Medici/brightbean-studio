@@ -331,3 +331,15 @@ class TestPictureAndVoice:
         assert done.status_code == 200, done.content
         tweet = Tweet.objects.get(id=tweet_id)
         assert tweet.text == "Shorter." and not tweet.image
+
+
+@pytest.mark.django_db
+def test_the_page_script_passes_the_production_script_policy(api, owner_client, workspace):
+    """The hosted hub blocks an inline script with no nonce and every inline handler."""
+    import re
+
+    _send(api, [_row(1)])
+    page = owner_client.get(reverse("review:tweets", kwargs={"workspace_id": workspace.id})).content.decode()
+    body = page[page.index("tweet-card") :]
+    assert not re.search(r"<script(?![^>]*\bnonce=)(?![^>]*\bsrc=)", page)
+    assert not re.search(r"\son[a-z]+=\"", body)
