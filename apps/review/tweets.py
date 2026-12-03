@@ -11,6 +11,8 @@ owner's own browser, and reports the outcome. The hub never calls X.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import datetime as dt
 import re
 import uuid
@@ -25,6 +27,8 @@ from .services import ReviewError
 S = Tweet.Status
 CLAIM_SECONDS = 15 * 60
 MAX_BATCH = 10
+MAX_IMAGE_BYTES = 3 * 1024 * 1024
+PNG = b"\x89PNG\r\n\x1a\n"
 LINK = re.compile(r"https?://\S+")
 # The owner can edit, change, approve, and discard a tweet in these states.
 EDITABLE = (S.REVIEW, S.FAILED)
@@ -55,6 +59,21 @@ def _check_text(text: str, max_chars: int) -> str:
     return text
 
 
+def _image(encoded) -> bytes | None:
+    """The picture sent with a tweet, from base64. Only a PNG up to 3 MB is kept."""
+    if not encoded:
+        return None
+    try:
+        data = base64.b64decode(str(encoded), validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ReviewError("The tweet's picture isn't valid base64.") from exc
+    if not data.startswith(PNG):
+        raise ReviewError("The tweet's picture must be a PNG.")
+    if len(data) > MAX_IMAGE_BYTES:
+        raise ReviewError("The tweet's picture is over 3 MB.")
+    return data
+
+
 def submit(workspace, rows: list[dict]) -> dict:
     """Add tweets for review. Returns ``{"tweets": [...], "created": n}``.
 
@@ -74,6 +93,7 @@ def submit(workspace, rows: list[dict]) -> dict:
             max_chars = int(row.get("max_chars") or 280)
             text = _check_text(row.get("text"), max_chars)
             context = row.get("context") if isinstance(row.get("context"), dict) else {}
+            image = _image(row.get("image_base64"))
             tweet = Tweet.objects.select_for_update().filter(workspace=workspace, source_id=source_id).first()
             if tweet is None:
                 tweet = Tweet.objects.create(
@@ -85,12 +105,13 @@ def submit(workspace, rows: list[dict]) -> dict:
                     written_text=text,
                     context=context,
                     max_chars=max_chars,
+                    image=image,
                 )
                 created += 1
             elif tweet.status == S.REVIEW and tweet.text == tweet.written_text and not tweet.change_request:
                 tweet.text = tweet.written_text = text
-                tweet.context, tweet.max_chars = context, max_chars
-                tweet.save(update_fields=["text", "written_text", "context", "max_chars", "updated_at"])
+                tweet.context, tweet.max_chars, tweet.image = context, max_chars, image
+                tweet.save(update_fields=["text", "written_text", "context", "max_chars", "image", "updated_at"])
             out.append(tweet)
     return {"tweets": out, "created": created}
 
@@ -161,14 +182,28 @@ def post_failed(workspace, tweet_id, claim_token, reason: str) -> Tweet:
 
 
 @transaction.atomic
-def rewritten(workspace, tweet_id, claim_token, text: str, context: dict | None = None) -> Tweet:
+def rewritten(
+    workspace, tweet_id, claim_token, text: str, context: dict | None = None, image_base64: str | None = None
+) -> Tweet:
+    """Store the rewrite. The rewrite's picture replaces the old one; a rewrite with no picture leaves the tweet with none."""
     tweet = _claimed(workspace, tweet_id, claim_token)
     tweet.text = tweet.written_text = _check_text(text, tweet.max_chars)
     if isinstance(context, dict) and context:
         tweet.context = context
+    tweet.image, tweet.image_on = _image(image_base64), True
     tweet.change_request, tweet.change_note, tweet.claim_token = "", "", None
     tweet.save(
-        update_fields=["text", "written_text", "context", "change_request", "change_note", "claim_token", "updated_at"]
+        update_fields=[
+            "text",
+            "written_text",
+            "context",
+            "image",
+            "image_on",
+            "change_request",
+            "change_note",
+            "claim_token",
+            "updated_at",
+        ]
     )
     return tweet
 
@@ -221,6 +256,18 @@ def approve(tweet: Tweet, user, text: str | None = None) -> Tweet:
 
 
 @transaction.atomic
+def set_picture(tweet: Tweet, on: bool) -> Tweet:
+    """Leave the picture out of the post, or put it back."""
+    tweet = Tweet.objects.select_for_update().get(id=tweet.id)
+    _editable(tweet)
+    if not tweet.image:
+        raise ReviewError("This tweet has no picture.", status=409)
+    tweet.image_on = on
+    tweet.save(update_fields=["image_on", "updated_at"])
+    return tweet
+
+
+@transaction.atomic
 def discard(tweet: Tweet, user) -> Tweet:
     tweet = Tweet.objects.select_for_update().get(id=tweet.id)
     if tweet.status not in (*EDITABLE, S.APPROVED):
@@ -255,6 +302,16 @@ def request_change(tweet: Tweet, body: str, text: str | None = None) -> Tweet:
     return tweet
 
 
+def has_picture(tweet: Tweet) -> bool:
+    return bool(tweet.image) and tweet.image_on
+
+
+def claim_payload(tweet: Tweet) -> dict:
+    """The tweet as the Mac needs it for a job: the listing fields, plus the picture to post."""
+    image = base64.b64encode(bytes(tweet.image)).decode("ascii") if has_picture(tweet) else ""
+    return {**payload(tweet), "image_base64": image}
+
+
 def payload(tweet: Tweet) -> dict:
     return {
         "id": str(tweet.id),
@@ -265,6 +322,7 @@ def payload(tweet: Tweet) -> dict:
         "written_text": tweet.written_text,
         "edited_by_owner": tweet.text != tweet.written_text,
         "context": tweet.context,
+        "has_picture": has_picture(tweet),
         "max_chars": tweet.max_chars,
         "status": tweet.status,
         "change_request": tweet.change_request,
@@ -277,4 +335,5 @@ def payload(tweet: Tweet) -> dict:
 
 def listing(workspace, days: int = 14) -> list[Tweet]:
     since = timezone.now() - dt.timedelta(days=days)
-    return list(Tweet.objects.filter(workspace=workspace, created_at__gte=since).order_by("-created_at", "number"))
+    rows = Tweet.objects.filter(workspace=workspace, created_at__gte=since)
+    return list(rows.order_by("-created_at", "number"))

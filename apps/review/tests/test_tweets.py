@@ -6,6 +6,7 @@ Runs against the real PostgreSQL test database, through the real API with a real
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
 
 import pytest
@@ -270,3 +271,63 @@ class TestRewrite:
             reverse("review:tweet_card", kwargs={"workspace_id": workspace.id, "tweet_id": tweet_id})
         ).content.decode()
         assert "The change wasn&#x27;t made: The filing has no 2019 figure." in card and "Approve and post" in card
+
+
+PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"chart-bytes"
+PNG_B64 = base64.b64encode(PNG_BYTES).decode()
+
+
+@pytest.mark.django_db
+class TestPictureAndVoice:
+    def test_the_card_shows_the_picture_and_the_voice_verdict(self, api, owner_client, workspace):
+        context = {
+            **CONTEXT,
+            "voice": {"pass": True, "verdict": "It states a view in his plain commercial terms."},
+            "visual": {"kind": "chart", "why": "Two numbers compare faster as bars.", "title": "Backlog"},
+        }
+        tweet_id = _send(api, [_row(1, context=context, image_base64=PNG_B64)])["tweets"][0]["id"]
+        page = owner_client.get(reverse("review:tweets", kwargs={"workspace_id": workspace.id})).content.decode()
+        assert "It states a view in his plain commercial terms." in page
+        assert "Two numbers compare faster as bars." in page and "This picture posts with the tweet." in page
+        image = owner_client.get(
+            reverse("review:tweet_image", kwargs={"workspace_id": workspace.id, "tweet_id": tweet_id})
+        )
+        assert image.status_code == 200 and image["Content-Type"] == "image/png" and image.content == PNG_BYTES
+
+    def test_a_tweet_with_no_picture_has_no_image_and_cannot_toggle_one(self, api, owner_client, workspace):
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        url = reverse("review:tweet_image", kwargs={"workspace_id": workspace.id, "tweet_id": tweet_id})
+        assert owner_client.get(url).status_code == 404
+        assert _act(owner_client, workspace, tweet_id, "picture-off").status_code == 409
+
+    def test_a_picture_that_is_not_a_png_is_refused(self, api):
+        bad = base64.b64encode(b"<svg onload=alert(1)>").decode()
+        r = _post_json(api, "/api/v1/review/tweets", {"tweets": [_row(1, image_base64=bad)]})
+        assert r.status_code == 422 and Tweet.objects.count() == 0
+
+    def test_the_mac_gets_the_picture_only_while_the_owner_keeps_it(self, api, owner_client, workspace):
+        first, second = (
+            t["id"] for t in _send(api, [_row(1, image_base64=PNG_B64), _row(2, image_base64=PNG_B64)])["tweets"]
+        )
+        off = _act(owner_client, workspace, first, "picture-off")
+        assert off.status_code == 200 and "The tweet posts with no picture." in off.content.decode()
+        assert _act(owner_client, workspace, first, "approve").status_code == 200
+        job = _claim(api)
+        assert (
+            job["tweet"]["id"] == first and job["tweet"]["image_base64"] == "" and job["tweet"]["has_picture"] is False
+        )
+        assert _act(owner_client, workspace, second, "approve").status_code == 200
+        job = _claim(api)
+        assert job["tweet"]["id"] == second and base64.b64decode(job["tweet"]["image_base64"]) == PNG_BYTES
+
+    def test_a_rewrite_replaces_the_picture(self, api, owner_client, workspace):
+        tweet_id = _send(api, [_row(1, image_base64=PNG_B64)])["tweets"][0]["id"]
+        assert _act(owner_client, workspace, tweet_id, "change", body="No chart, shorter.").status_code == 200
+        job = _claim(api)
+        assert job["kind"] == "rewrite"
+        done = _post_json(
+            api, f"/api/v1/review/tweets/{tweet_id}/rewritten", {"claim_token": job["claim_token"], "text": "Shorter."}
+        )
+        assert done.status_code == 200, done.content
+        tweet = Tweet.objects.get(id=tweet_id)
+        assert tweet.text == "Shorter." and not tweet.image

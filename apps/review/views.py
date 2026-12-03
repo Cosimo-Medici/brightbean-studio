@@ -254,7 +254,7 @@ def chat_send(request, workspace_id):
 # Tweets: read each tweet beside its background, edit it, then approve or discard it
 # ---------------------------------------------------------------------------
 
-TWEET_ACTIONS = ("save", "approve", "discard", "restore", "change")
+TWEET_ACTIONS = ("save", "approve", "discard", "restore", "change", "picture-off", "picture-on")
 TWEET_HISTORY = 30
 
 
@@ -283,6 +283,13 @@ def _tweet_view(tweet: Tweet) -> dict:
         "length": tweets.weighted_length(tweet.text),
         "edited": tweet.text != tweet.written_text,
         "editable": tweet.status in tweets.EDITABLE and not tweet.change_request,
+        "voice": c.get("voice") if isinstance(c.get("voice"), dict) else {},
+        "visual": c.get("visual") if isinstance(c.get("visual"), dict) else {},
+        "has_image": bool(tweet.image),
+        "image_alt": str((c.get("visual") or {}).get("title") or (c.get("visual") or {}).get("quote") or "")
+        if isinstance(c.get("visual"), dict)
+        else "",
+        "image_version": int(tweet.updated_at.timestamp()),
         "working": working,
     }
 
@@ -338,6 +345,20 @@ def tweet_card(request, workspace_id, tweet_id):
 @login_required
 @require_permission("create_posts")
 @require_GET
+def tweet_image(request, workspace_id, tweet_id):
+    """The tweet's picture, for the page."""
+    tweet = _tweet(_workspace(request, workspace_id), tweet_id)
+    if not tweet.image:
+        raise Http404()
+    response = HttpResponse(bytes(tweet.image), content_type="image/png")
+    response["Cache-Control"] = "private, max-age=86400"
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@login_required
+@require_permission("create_posts")
+@require_GET
 def tweets_new(request, workspace_id):
     """HTMX poll target for the page: the tweets that arrived after the newest one shown. Answers 204 when there are none."""
     from django.utils.dateparse import parse_datetime
@@ -376,6 +397,8 @@ def tweet_action(request, workspace_id, tweet_id, action):
             tweet = tweets.discard(tweet, request.user)
         elif action == "restore":
             tweet = tweets.restore(tweet)
+        elif action in ("picture-off", "picture-on"):
+            tweet = tweets.set_picture(tweet, action == "picture-on")
         else:
             tweet = tweets.request_change(tweet, request.POST.get("body", ""), text)
     except ReviewError as exc:

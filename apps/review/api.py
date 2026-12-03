@@ -706,6 +706,7 @@ class TweetRewrittenIn(Schema):
     claim_token: uuid.UUID
     text: str
     context: dict | None = None
+    image_base64: str | None = None
 
 
 @router.post("/tweets", response=dict, summary="Add written tweets to the Tweets page")
@@ -739,7 +740,7 @@ def tweets_claim(request):
         return {"job": None}
     kind, tweet = claimed
     log_audit_entry(request, action=f"review.tweets.claim_{kind}", target_id=tweet.id, status_code=200)
-    return {"job": {"kind": kind, "claim_token": str(tweet.claim_token), "tweet": tweets.payload(tweet)}}
+    return {"job": {"kind": kind, "claim_token": str(tweet.claim_token), "tweet": tweets.claim_payload(tweet)}}
 
 
 def _tweet_outcome(request, action, fn, *args):
@@ -766,7 +767,14 @@ def tweets_post_failed(request, tweet_id: uuid.UUID, payload: FailIn):
 @router.post("/tweets/{tweet_id}/rewritten", response=dict, summary="Answer a requested change with the new tweet")
 def tweets_rewritten(request, tweet_id: uuid.UUID, payload: TweetRewrittenIn):
     return _tweet_outcome(
-        request, "rewritten", tweets.rewritten, tweet_id, payload.claim_token, payload.text, payload.context
+        request,
+        "rewritten",
+        tweets.rewritten,
+        tweet_id,
+        payload.claim_token,
+        payload.text,
+        payload.context,
+        payload.image_base64,
     )
 
 

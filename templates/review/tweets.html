@@ -24,6 +24,10 @@
     .tweet-context p, .tweet-context li { font-size: 14px; line-height: 1.5; color: #292524; overflow-wrap: anywhere; }
     .tweet-context blockquote { margin: 6px 0 0; padding: 6px 12px; border-left: 3px solid #FDBA74; background: #FFFBF5; font-size: 13px; line-height: 1.5; color: #44403C; }
     .tweet-note { font-size: 13px; color: #78716C; }
+    .tweet-picture { margin-top: 16px; }
+    .tweet-picture img { width: 100%; border: 1px solid #E7E5E4; border-radius: 8px; display: block; }
+    .tweet-picture.off img { opacity: 0.35; }
+    .tweet-picture figcaption { margin-top: 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: #78716C; }
     .tweet-note.error { color: #B91C1C; }
     .tweet-working { animation: review-pulse 1.6s ease-in-out infinite; }
 </style>
@@ -34,12 +38,12 @@
     {% include "review/partials/tabs.html" with active_tab="tweets" %}
 
     <div class="px-6 pt-4 pb-10 max-w-6xl">
-        <p class="text-sm text-stone-600">Each tweet arrives written, with the story and the checked facts beside it. Edit the text, ask for a change, then approve or discard. An approved tweet posts on X from your account within a minute.</p>
+        <p class="text-sm text-stone-600">Each tweet arrives written and checked against your voice, with the story and the checked facts beside it. Edit the text, ask for a change, then approve or discard. Nothing posts until you approve it; an approved tweet posts on X from your account within a minute.</p>
 
         {% include "review/partials/tweets_poll.html" %}
 
         <div id="tweets-open" class="mt-4 flex flex-col gap-4">
-            {% for card in open %}{% include "review/partials/tweet_card.html" with t=card.t c=card.c fact_url=card.fact_url posted_url=card.posted_url checks=card.checks sources=card.sources length=card.length edited=card.edited editable=card.editable working=card.working %}{% endfor %}
+            {% for card in open %}{% include "review/partials/tweet_card.html" with t=card.t c=card.c fact_url=card.fact_url posted_url=card.posted_url checks=card.checks sources=card.sources length=card.length edited=card.edited editable=card.editable working=card.working voice=card.voice visual=card.visual has_image=card.has_image image_alt=card.image_alt image_version=card.image_version %}{% endfor %}
         </div>
         {% if not open %}<p id="tweets-empty" class="mt-6 text-sm text-stone-500">No tweets are waiting. The next ones arrive at 7:30 a.m. and 1:00 p.m. New York time, when there is a story worth one.</p>{% endif %}
 
@@ -47,7 +51,7 @@
         <details class="mt-8">
             <summary class="text-sm font-semibold text-stone-700 cursor-pointer">Posted ({{ posted|length }})</summary>
             <div class="mt-3 flex flex-col gap-4">
-                {% for card in posted %}{% include "review/partials/tweet_card.html" with t=card.t c=card.c fact_url=card.fact_url posted_url=card.posted_url checks=card.checks sources=card.sources length=card.length edited=card.edited editable=card.editable working=card.working %}{% endfor %}
+                {% for card in posted %}{% include "review/partials/tweet_card.html" with t=card.t c=card.c fact_url=card.fact_url posted_url=card.posted_url checks=card.checks sources=card.sources length=card.length edited=card.edited editable=card.editable working=card.working voice=card.voice visual=card.visual has_image=card.has_image image_alt=card.image_alt image_version=card.image_version %}{% endfor %}
             </div>
         </details>
         {% endif %}
@@ -55,7 +59,7 @@
         <details class="mt-4">
             <summary class="text-sm font-semibold text-stone-700 cursor-pointer">Discarded ({{ discarded|length }})</summary>
             <div class="mt-3 flex flex-col gap-4">
-                {% for card in discarded %}{% include "review/partials/tweet_card.html" with t=card.t c=card.c fact_url=card.fact_url posted_url=card.posted_url checks=card.checks sources=card.sources length=card.length edited=card.edited editable=card.editable working=card.working %}{% endfor %}
+                {% for card in discarded %}{% include "review/partials/tweet_card.html" with t=card.t c=card.c fact_url=card.fact_url posted_url=card.posted_url checks=card.checks sources=card.sources length=card.length edited=card.edited editable=card.editable working=card.working voice=card.voice visual=card.visual has_image=card.has_image image_alt=card.image_alt image_version=card.image_version %}{% endfor %}
             </div>
         </details>
         {% endif %}

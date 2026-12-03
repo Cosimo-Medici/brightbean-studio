@@ -404,6 +404,9 @@ class Tweet(models.Model):
         default=dict, blank=True, help_text="The story, the fact and its source, and the checks."
     )
     max_chars = models.PositiveIntegerField(default=280)
+    # The chart or document excerpt the Mac drew for the tweet, as a PNG. The owner can leave it out.
+    image = models.BinaryField(null=True, blank=True, editable=False)
+    image_on = models.BooleanField(default=True, help_text="False when the owner posts the tweet with no picture.")
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.REVIEW)
     # What the owner asked the agent to change. Not empty while the Mac has a rewrite to make.
     change_request = models.TextField(blank=True, default="")
