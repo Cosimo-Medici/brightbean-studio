@@ -1,5 +1,5 @@
 # ruff: noqa: F811 - the fixtures imported from test_review are used as argument names
-"""Post ideas: the weekly batch on the Ideas board, the pick, and the back burner.
+"""Post ideas: the weekly batch on the Ideas board, and the pick.
 
 Runs against the real PostgreSQL test database, through the real API with a real key.
 """
@@ -59,12 +59,12 @@ def _move(owner_client, workspace, idea_id, column):
 
 @pytest.mark.django_db
 class TestBatch:
-    def test_a_batch_lands_in_this_week_with_the_seven_columns_and_a_chat_message(self, api, workspace):
+    def test_a_batch_lands_in_ideas_with_the_five_columns_and_a_chat_message(self, api, workspace):
         body = _batch(api)
-        assert body["created"] == 3 and body["moved_back"] == 0
+        assert body["created"] == 3
         names = list(IdeaGroup.objects.filter(workspace=workspace).order_by("position").values_list("name", flat=True))
-        assert names[:7] == list(ideas.COLUMNS)
-        cards = Idea.objects.filter(workspace=workspace, group__name="This week").order_by("position")
+        assert names[:5] == list(ideas.COLUMNS)
+        cards = Idea.objects.filter(workspace=workspace, group__name="Ideas").order_by("position")
         assert [c.title for c in cards] == [f"Anthropic story {n}, December 2026" for n in (1, 2, 3)]
         assert cards[0].description.startswith("Your take: Amazon gains either way, 1.")
         assert "What everyone says: Everyone says thing 1." in cards[0].description
@@ -78,29 +78,34 @@ class TestBatch:
     def test_a_repeat_submit_makes_no_second_card_and_keeps_a_card_the_owner_moved(self, api, owner_client, workspace):
         first = _batch(api)
         moved_id = first["ideas"][1]["id"]
-        assert _move(owner_client, workspace, moved_id, "Maybe").status_code == 204
+        assert _move(owner_client, workspace, moved_id, "Discarded").status_code == 204
         again = _batch(api)
         assert again["created"] == 0
         assert Idea.objects.filter(workspace=workspace).count() == 3
         assert ReviewIdea.objects.filter(workspace=workspace).count() == 3
-        assert Idea.objects.get(id=moved_id).group.name == "Maybe"
+        assert Idea.objects.get(id=moved_id).group.name == "Discarded"
         assert WorkspaceChatMessage.objects.filter(workspace=workspace, role="agent").count() == 1
 
-    def test_the_next_batch_moves_what_is_left_in_this_week_to_the_back_burner(self, api, owner_client, workspace):
+    def test_the_next_batch_goes_on_top_and_earlier_ideas_stay_in_ideas(self, api, owner_client, workspace):
         first = _batch(api)
         _move(owner_client, workspace, first["ideas"][0]["id"], "Discarded")
         second = _batch(api, batch="2026-12-14", count=2)
-        assert second["moved_back"] == 2
         by_column = {name: Idea.objects.filter(workspace=workspace, group__name=name).count() for name in ideas.COLUMNS}
-        assert by_column == {
-            "This week": 2,
-            "Write these": 0,
-            "Writing": 0,
-            "Maybe": 0,
-            "Back burner": 2,
-            "Discarded": 1,
-            "Written": 0,
-        }
+        assert by_column == {"Ideas": 4, "Write these": 0, "Writing": 0, "Discarded": 1, "Written": 0}
+        cards = Idea.objects.filter(workspace=workspace, group__name="Ideas").order_by("position")
+        assert [str(c.id) for c in cards[:2]] == [i["id"] for i in second["ideas"]]
+
+    def test_the_retired_columns_fold_into_ideas(self, workspace):
+        this_week = IdeaGroup.objects.create(workspace=workspace, name="This week", position=0)
+        maybe = IdeaGroup.objects.create(workspace=workspace, name="Maybe", position=1)
+        burner = IdeaGroup.objects.create(workspace=workspace, name="Back burner", position=2)
+        for group in (this_week, maybe, burner):
+            Idea.objects.create(workspace=workspace, group=group, title=f"From {group.name}")
+        columns = ideas.ensure_columns(workspace)
+        names = list(IdeaGroup.objects.filter(workspace=workspace).order_by("position").values_list("name", flat=True))
+        assert names == list(ideas.COLUMNS)
+        assert columns["Ideas"].id == this_week.id
+        assert Idea.objects.filter(workspace=workspace, group=columns["Ideas"]).count() == 3
 
     def test_the_list_carries_every_column_for_the_researcher(self, api, owner_client, workspace):
         first = _batch(api)
@@ -109,7 +114,7 @@ class TestBatch:
         assert r.status_code == 200
         rows = {row["title"]: row["column"] for row in r.json()["ideas"]}
         assert rows["Anthropic story 3, December 2026"] == "Discarded"
-        assert rows["Anthropic story 1, December 2026"] == "This week"
+        assert rows["Anthropic story 1, December 2026"] == "Ideas"
 
     def test_a_batch_without_a_headline_is_refused(self, api, workspace):
         r = _post_json(api, "/api/v1/review/ideas", {"batch": "2026-12-07", "ideas": [{"angle": "x"}]})
@@ -134,10 +139,10 @@ class TestPick:
         assert claimed["request"]["idea"]["research"]["angle"].startswith("Amazon gains either way, 1.")
         assert claimed["request"]["idea"]["column"] == "Write these"
 
-    def test_moving_to_maybe_or_the_back_burner_queues_nothing(self, api, owner_client, workspace):
+    def test_moving_to_discarded_and_back_to_ideas_queues_nothing(self, api, owner_client, workspace):
         idea_id = _batch(api)["ideas"][0]["id"]
-        _move(owner_client, workspace, idea_id, "Maybe")
-        _move(owner_client, workspace, idea_id, "Back burner")
+        _move(owner_client, workspace, idea_id, "Discarded")
+        _move(owner_client, workspace, idea_id, "Ideas")
         assert not WorkspaceChatRequest.objects.filter(workspace=workspace).exists()
         # Brought forward later, it starts the writer.
         _move(owner_client, workspace, idea_id, "Write these")
@@ -180,7 +185,7 @@ class TestPick:
     def test_the_chat_moves_an_idea_between_columns_and_shows_ideas_on_the_calendar(self, api, owner_client, workspace):
         idea_id = _batch(api)["ideas"][1]["id"]
         url = reverse("review:chat_send", kwargs={"workspace_id": workspace.id})
-        owner_client.post(url, {"body": "Put idea 2 on maybe", "page": "/x/"}, HTTP_HX_REQUEST="true")
+        owner_client.post(url, {"body": "Discard idea 2", "page": "/x/"}, HTTP_HX_REQUEST="true")
         claimed = _post_json(api, "/api/v1/review/chat/claim", {}).json()
         assert claimed["request"]["idea"] is None
         calendar = api.get("/api/v1/review/chat/calendar").json()
@@ -188,10 +193,10 @@ class TestPick:
         r = _post_json(
             api,
             f"/api/v1/review/chat/ideas/{idea_id}/move",
-            {"request_id": claimed["request"]["id"], "column": "Maybe"},
+            {"request_id": claimed["request"]["id"], "column": "Discarded"},
         )
-        assert r.status_code == 200 and r.json()["outcome"] == "Moved to Maybe."
-        assert Idea.objects.get(id=idea_id).group.name == "Maybe"
+        assert r.status_code == 200 and r.json()["outcome"] == "Moved to Discarded."
+        assert Idea.objects.get(id=idea_id).group.name == "Discarded"
         bad = _post_json(
             api,
             f"/api/v1/review/chat/ideas/{idea_id}/move",
@@ -201,7 +206,7 @@ class TestPick:
 
     def test_an_idea_written_by_hand_can_be_picked_too(self, api, owner_client, workspace):
         ideas.ensure_columns(workspace)
-        group = IdeaGroup.objects.get(workspace=workspace, name="Back burner")
+        group = IdeaGroup.objects.get(workspace=workspace, name="Ideas")
         idea = Idea.objects.create(
             workspace=workspace, group=group, title="Buffett's last letter", description="Why it matters."
         )

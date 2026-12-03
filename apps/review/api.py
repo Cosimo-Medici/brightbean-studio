@@ -12,7 +12,7 @@ answer them. Scopes:
   Each action names the chat request it carries out and runs as the person who
   sent it, with that person's permissions.
 * ``submit_content`` — ``POST /ideas`` puts a research batch on the Ideas board.
-* Either scope — ``GET /ideas`` lists the ideas in the board's seven columns.
+* Either scope — ``GET /ideas`` lists the ideas in the board's five columns.
 * ``claim_revisions`` — ``POST /chat/ideas/{id}/move`` moves an idea to a
   column, or links the post written from it.
 
@@ -653,7 +653,6 @@ def ideas_submit(request, payload: IdeaBatchIn):
     log_audit_entry(request, action="review.ideas.submit", target_id=None, status_code=200)
     return {
         "created": result["created"],
-        "moved_back": result["moved_back"],
         "ideas": [ideas.payload(i) for i in result["ideas"]],
     }
 
