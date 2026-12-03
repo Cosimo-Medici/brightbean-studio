@@ -2769,6 +2769,20 @@ def _idea_columns(workspace, tag=None):
     return columns, all_tags
 
 
+def _idea_moved(request, idea, previous_group_id):
+    """Tell the review app an idea changed column. A move into "Write these" starts the writer on the Mac."""
+    from apps.review import ideas as review_ideas
+
+    idea = Idea.objects.select_related("group", "workspace").get(id=idea.id)
+    return review_ideas.moved(
+        idea,
+        request.user,
+        previous_group_id,
+        can_write=membership_permissions(request).get("approve_posts", False),
+        page_path=request.path,
+    )
+
+
 def _parse_media_asset_ids(raw_ids):
     """Parse ordered media ids from CSV, preserving order and removing duplicates."""
     ordered = []
@@ -3046,6 +3060,7 @@ def idea_create(request, workspace_id):
 
     # Sync any new tags to the Tag model
     _sync_tags_to_model(workspace, tags)
+    _idea_moved(request, idea, None)
 
     if _wants_json_response(request):
         idea = (
@@ -3126,6 +3141,7 @@ def idea_edit(request, workspace_id, idea_id):
 
     # Sync any new tags to the Tag model
     _sync_tags_to_model(workspace, idea.tags)
+    _idea_moved(request, idea, previous_group_id)
 
     if _wants_json_response(request):
         idea = (
@@ -3268,6 +3284,7 @@ def idea_move(request, workspace_id, idea_id):
     """Move an idea to a new column/position via HTMX (drag-and-drop)."""
     workspace = _get_workspace(request, workspace_id)
     idea = get_object_or_404(Idea, id=idea_id, workspace=workspace)
+    previous_group_id = idea.group_id
     new_group_id = request.POST.get("group")
     new_position = request.POST.get("position")
 
@@ -3284,6 +3301,7 @@ def idea_move(request, workspace_id, idea_id):
         with contextlib.suppress(ValueError, TypeError):
             idea.position = int(new_position)
     idea.save()
+    _idea_moved(request, idea, previous_group_id)
 
     # No HX-Trigger here - the frontend handles the move optimistically
     return HttpResponse(status=204)

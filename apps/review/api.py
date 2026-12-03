@@ -11,6 +11,10 @@ answer them. Scopes:
   actions ``POST /chat/posts/{id}/move``, ``/revise``, ``/approve``, ``/remove``.
   Each action names the chat request it carries out and runs as the person who
   sent it, with that person's permissions.
+* ``submit_content`` — ``POST /ideas`` puts a research batch on the Ideas board.
+* Either scope — ``GET /ideas`` lists the ideas in the board's six columns.
+* ``claim_revisions`` — ``POST /chat/ideas/{id}/move`` moves an idea to a
+  column, or links the post written from it.
 
 Every account an item touches must be in the key's allowlist, as with
 ``/posts``. Upload media first with ``POST /media/`` and pass the IDs.
@@ -28,9 +32,9 @@ from ninja.errors import HttpError
 from apps.api.limits import enforce_http_rate_limits
 from apps.api.middleware import log_audit_entry
 from apps.api.routers.posts import _resolve_account
-from apps.composer.models import Post
+from apps.composer.models import Idea, Post
 
-from . import chat, services
+from . import chat, ideas, services
 from .models import ReviewItem, RevisionRequest, WorkspaceChatRequest
 from .services import ItemContent, PlatformVersionInput, ReviewError
 
@@ -418,7 +422,9 @@ class ChatCompleteIn(Schema):
 
 
 class ChatMessageIn(Schema):
-    request_id: uuid.UUID
+    # The chat request the message is about. Leave it out for a message no request
+    # started, such as the Sunday research reporting that it found no ideas.
+    request_id: uuid.UUID | None = None
     body: str
     changed: bool = False
 
@@ -450,6 +456,8 @@ def chat_request_payload(request) -> dict:
         "requested_by": request.created_by.display_name if request.created_by else None,
         "created_at": _iso(request.created_at),
         "failure_reason": request.failure_reason,
+        # Set when the owner moved this idea to "Write these": write a post from it.
+        "idea": ideas.payload(request.idea) if request.idea_id else None,
     }
 
 
@@ -522,14 +530,16 @@ def chat_message(request, payload: ChatMessageIn):
     enforce_http_rate_limits(request, is_write=True)
     _require_any(request, "claim_revisions")
     workspace = request.api_key.workspace
-    origin = WorkspaceChatRequest.objects.filter(id=payload.request_id, workspace=workspace).first()
-    if origin is None:
-        raise Http404()
+    origin = None
+    if payload.request_id is not None:
+        origin = WorkspaceChatRequest.objects.filter(id=payload.request_id, workspace=workspace).first()
+        if origin is None:
+            raise Http404()
     try:
         message = chat.agent_message(workspace, payload.body, request=origin, changed=payload.changed)
     except ReviewError as exc:
         _raise(exc)
-    log_audit_entry(request, action="review.chat.message", target_id=origin.id, status_code=201)
+    log_audit_entry(request, action="review.chat.message", target_id=origin.id if origin else None, status_code=201)
     return 201, {"id": str(message.id)}
 
 
@@ -543,6 +553,7 @@ def chat_calendar(request, days_back: int = 7, days_ahead: int = 60):
     start = now - dt.timedelta(days=max(0, min(days_back, 90)))
     end = now + dt.timedelta(days=max(1, min(days_ahead, 365)))
     data = chat.calendar(request.api_key.workspace, allowed_account_ids=_allowed_ids(request), start=start, end=end)
+    data["ideas"] = ideas.listing(request.api_key.workspace)
     log_audit_entry(request, action="review.chat.calendar", target_id=None, status_code=200)
     return data
 
@@ -601,3 +612,69 @@ def chat_remove(request, post_id: uuid.UUID, payload: ChatRemoveIn):
         _raise(exc)
     log_audit_entry(request, action="review.chat.remove", target_id=post.id, status_code=200)
     return {"outcome": outcome, "item": item_payload(Post.objects.get(id=post.id))}
+
+
+# ---------------------------------------------------------------------------
+# Post ideas
+# ---------------------------------------------------------------------------
+
+
+class IdeaBatchIn(Schema):
+    batch: str
+    ideas: list[dict]
+    announce: bool = True
+
+
+class ChatIdeaMoveIn(ChatActionIn):
+    column: str = ""
+    post_id: uuid.UUID | None = None
+
+
+def _get_idea(request, idea_id) -> Idea:
+    idea = (
+        Idea.objects.select_related("group", "workspace", "review_idea")
+        .filter(id=idea_id, workspace_id=request.api_key.workspace_id)
+        .first()
+    )
+    if idea is None:
+        raise Http404()
+    return idea
+
+
+@router.post("/ideas", response=dict, summary="Put a research batch on the Ideas board")
+def ideas_submit(request, payload: IdeaBatchIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "submit_content")
+    try:
+        result = ideas.submit_batch(request.api_key.workspace, payload.batch, payload.ideas, announce=payload.announce)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.ideas.submit", target_id=None, status_code=200)
+    return {
+        "created": result["created"],
+        "moved_back": result["moved_back"],
+        "ideas": [ideas.payload(i) for i in result["ideas"]],
+    }
+
+
+@router.get("/ideas", response=dict, summary="List the ideas on the board")
+def ideas_list(request):
+    enforce_http_rate_limits(request, is_write=False)
+    _require_any(request, "submit_content", "claim_revisions")
+    return {"ideas": ideas.listing(request.api_key.workspace)}
+
+
+@router.post("/chat/ideas/{idea_id}/move", response=dict, summary="Move an idea to a column, or link its post")
+def chat_idea_move(request, idea_id: uuid.UUID, payload: ChatIdeaMoveIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    origin, user, _perms_ = _acting(request, payload.request_id)
+    idea = _get_idea(request, idea_id)
+    post = _get_post(request, payload.post_id) if payload.post_id else None
+    try:
+        ideas.move(idea, payload.column, post=post)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.chat.idea_move", target_id=idea.id, status_code=200)
+    idea = _get_idea(request, idea_id)
+    return {"idea": ideas.payload(idea), "outcome": f"Moved to {ideas.column_of(idea)}."}

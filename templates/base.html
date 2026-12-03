@@ -937,6 +937,8 @@
             var active = document.activeElement;
             var typing = active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName) && !active.closest('#hub-chat-root') && active.value;
             if (listing && !typing) window.location.reload();
+            // The Ideas board reloads its cards in place: an idea moved, or a post was written from one.
+            if (window.refreshIdeasBoard) window.refreshIdeasBoard();
         });
     })();
     </script>

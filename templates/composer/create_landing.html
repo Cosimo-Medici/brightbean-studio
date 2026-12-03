@@ -1430,6 +1430,11 @@ function kanbanBoard() {
 
         init() {
             this._refreshColumnMeta();
+            // The workspace chat calls this when an agent moved an idea or wrote a post from one.
+            window.refreshIdeasBoard = () => {
+                if (this.editingIdea || this.draggedIdeaId || this.showCreateModal) return;
+                this.refreshBoardHard().catch(function() {});
+            };
         },
 
         _getCsrfToken() {

@@ -8,6 +8,7 @@ Models:
     ReviewItem - Producer details for one Post (type, producer, source ID, sources).
     RevisionRequest - One piece of targeted feedback, queued for a producer to claim.
     FeedbackRule - Standing feedback that every claim for a type and producer receives.
+    ReviewIdea - Research details for one researched ``composer.Idea`` on the Ideas board.
 """
 
 import uuid
@@ -259,6 +260,15 @@ class WorkspaceChatRequest(models.Model):
     claim_count = models.PositiveIntegerField(default=0)
     failure_reason = models.TextField(blank=True, default="")
     completed_at = models.DateTimeField(null=True, blank=True)
+    # Set when the owner moved an idea to the "Write these" column. The worker
+    # writes a post from that idea without planning the message first.
+    idea = models.ForeignKey(
+        "composer.Idea",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="write_requests",
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -326,3 +336,39 @@ class WorkspaceChatMessage(models.Model):
 
     def __str__(self):
         return f"WorkspaceChatMessage({self.role})"
+
+
+class ReviewIdea(models.Model):
+    """Research details for one idea that an agent on the Mac put on the Ideas board.
+
+    The ``composer.Idea`` holds the card: its title, its text, and its column.
+    This row holds what the writer needs: the research behind the idea, and the
+    source ID that keeps a repeat submit from making a second card.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey(
+        "workspaces.Workspace",
+        on_delete=models.CASCADE,
+        related_name="review_ideas",
+    )
+    idea = models.OneToOneField(
+        "composer.Idea",
+        on_delete=models.CASCADE,
+        related_name="review_idea",
+    )
+    source_id = models.CharField(max_length=255)
+    batch = models.CharField(max_length=64, db_index=True, help_text="The run that found it, such as 2026-12-07.")
+    number = models.PositiveIntegerField(default=0, help_text="Its place in the batch, from 1.")
+    research = models.JSONField(default=dict, blank=True, help_text="The topic as the researcher returned it.")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "review_idea"
+        constraints = [
+            models.UniqueConstraint(fields=["workspace", "source_id"], name="uniq_review_idea_ws_source"),
+        ]
+
+    def __str__(self):
+        return f"ReviewIdea({self.batch} #{self.number}): {self.source_id}"
