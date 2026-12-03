@@ -593,6 +593,10 @@ def compose(request, workspace_id, post_id=None):
         perms = membership.effective_permissions if membership else {}
         if post.author != request.user and not perms.get("edit_others_posts", False):
             raise PermissionDenied("You do not have permission to edit this post.")
+        # A post an agent wrote is reviewed, changed, and approved on its review
+        # page. Every calendar and queue link to it lands there, not in this editor.
+        if request.method == "GET" and "editor" not in request.GET and hasattr(post, "review_item"):
+            return redirect("review:item", workspace_id=workspace.id, post_id=post.id)
         form = PostForm(instance=post)
         # Prefer a committed schedule; fall back to a draft-stage proposal so
         # the Schedule Post panel shows whichever time the post carries.

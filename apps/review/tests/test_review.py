@@ -542,6 +542,16 @@ def _url(name, workspace, post=None, **kw):
 
 @pytest.mark.django_db
 class TestReviewActions:
+    def test_the_editor_link_for_an_agent_written_post_opens_its_review_page(
+        self, api, owner_client, workspace, linkedin
+    ):
+        post = _submit(api, linkedin)
+        editor = reverse("composer:compose_edit", kwargs={"workspace_id": workspace.id, "post_id": post.id})
+        r = owner_client.get(f"{editor}?account={linkedin.id}")
+        assert r.status_code == 302 and r.url == _url("item", workspace, post)
+        # The review page's own link to the editor still opens the editor.
+        assert owner_client.get(f"{editor}?editor=1").status_code == 200
+
     def test_a_chat_message_queues_a_change_for_the_agent(self, api, owner_client, workspace, linkedin):
         post = _submit(api, linkedin)
         r = owner_client.post(
