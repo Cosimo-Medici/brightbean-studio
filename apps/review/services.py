@@ -606,7 +606,7 @@ def approve_and_schedule(post, user, *, platform_post_ids=None, can_schedule=Tru
 
 
 BOARD_COLUMNS = [
-    ("production", "In production"),
+    ("production", "Writing"),
     ("ready", "Ready for review"),
     ("reworking", "Reworking"),
     ("scheduled", "Scheduled"),

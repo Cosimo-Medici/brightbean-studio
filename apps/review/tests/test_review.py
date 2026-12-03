@@ -687,7 +687,7 @@ class TestReviewPages:
             for marker in markers:
                 assert marker in r.content, (content_type, marker)
             assert b"Fed note" in r.content  # sources
-            assert b"Goes out on LinkedIn" in r.content  # planned slot
+            assert b"If you approve, it goes out on LinkedIn" in r.content  # planned slot
             assert b"data-approve" in r.content
             assert b'id="review-composer"' in r.content
             # One message box and one Approve button: no pickers, checkboxes, or second form.
