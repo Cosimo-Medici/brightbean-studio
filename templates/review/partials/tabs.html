@@ -7,6 +7,7 @@
         <a href="{% url 'composer:create_landing' workspace_id=workspace.id %}?tab=ideas" class="review-tab">Ideas</a>
         <a href="{% url 'composer:create_landing' workspace_id=workspace.id %}?tab=templates" class="review-tab">Templates</a>
         <a href="{% url 'composer:create_landing' workspace_id=workspace.id %}?tab=feeds" class="review-tab">Feeds</a>
-        <a href="{% url 'review:board' workspace_id=workspace.id %}" class="review-tab active" aria-current="page">Review</a>
+        <a href="{% url 'review:board' workspace_id=workspace.id %}" class="review-tab{% if active_tab != "tweets" %} active{% endif %}"{% if active_tab != "tweets" %} aria-current="page"{% endif %}>Review</a>
+        <a href="{% url 'review:tweets' workspace_id=workspace.id %}" class="review-tab{% if active_tab == "tweets" %} active{% endif %}"{% if active_tab == "tweets" %} aria-current="page"{% endif %}>Tweets</a>
     </nav>
 </div>

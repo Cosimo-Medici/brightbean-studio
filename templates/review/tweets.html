@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+
+{% block title %}Tweets - {{ workspace.name }} - Cosimo Publishing{% endblock %}
+
+{% block extra_head %}
+{% include "review/partials/styles.html" %}
+<style>
+    .tweet-card { background: #fff; border: 1px solid #E7E5E4; border-radius: 12px; padding: 20px; }
+    .tweet-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+    @media (min-width: 1000px) { .tweet-grid { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); } }
+    .tweet-text {
+        width: 100%; min-height: 120px; resize: none; overflow: hidden;
+        border: 1px solid #D6D3D1; border-radius: 10px; padding: 12px 14px;
+        font-size: 16px; line-height: 1.5; color: #1C1917; background: #fff;
+    }
+    .tweet-text:focus { outline: 2px solid #FDBA74; outline-offset: 0; border-color: #FB923C; }
+    .tweet-read { white-space: pre-wrap; font-size: 16px; line-height: 1.5; color: #1C1917; overflow-wrap: anywhere; }
+    .tweet-count { font-size: 12px; font-weight: 600; color: #78716C; }
+    .tweet-count.over { color: #B91C1C; }
+    .tweet-context { border-left: 1px solid #E7E5E4; padding-left: 24px; }
+    @media (max-width: 999px) { .tweet-context { border-left: 0; padding-left: 0; border-top: 1px solid #E7E5E4; padding-top: 16px; } }
+    .tweet-context h4 { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #78716C; margin: 14px 0 4px; }
+    .tweet-context h4:first-child { margin-top: 0; }
+    .tweet-context p, .tweet-context li { font-size: 14px; line-height: 1.5; color: #292524; overflow-wrap: anywhere; }
+    .tweet-context blockquote { margin: 6px 0 0; padding: 6px 12px; border-left: 3px solid #FDBA74; background: #FFFBF5; font-size: 13px; line-height: 1.5; color: #44403C; }
+    .tweet-note { font-size: 13px; color: #78716C; }
+    .tweet-note.error { color: #B91C1C; }
+    .tweet-working { animation: review-pulse 1.6s ease-in-out infinite; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="-m-6">
+    {% include "review/partials/tabs.html" with active_tab="tweets" %}
+
+    <div class="px-6 pt-4 pb-10 max-w-6xl">
+        <p class="text-sm text-stone-600">Each tweet arrives written, with the story and the checked facts beside it. Edit the text, ask for a change, then approve or discard. An approved tweet posts on X from your account within a minute.</p>
+
+        {% include "review/partials/tweets_poll.html" %}
+
+        <div id="tweets-open" class="mt-4 flex flex-col gap-4">
+            {% for card in open %}{% include "review/partials/tweet_card.html" with t=card.t c=card.c fact_url=card.fact_url posted_url=card.posted_url checks=card.checks sources=card.sources length=card.length edited=card.edited editable=card.editable working=card.working %}{% endfor %}
+        </div>
+        {% if not open %}<p id="tweets-empty" class="mt-6 text-sm text-stone-500">No tweets are waiting. The next ones arrive at 7:30 a.m. and 1:00 p.m. New York time, when there is a story worth one.</p>{% endif %}
+
+        {% if posted %}
+        <details class="mt-8">
+            <summary class="text-sm font-semibold text-stone-700 cursor-pointer">Posted ({{ posted|length }})</summary>
+            <div class="mt-3 flex flex-col gap-4">
+                {% for card in posted %}{% include "review/partials/tweet_card.html" with t=card.t c=card.c fact_url=card.fact_url posted_url=card.posted_url checks=card.checks sources=card.sources length=card.length edited=card.edited editable=card.editable working=card.working %}{% endfor %}
+            </div>
+        </details>
+        {% endif %}
+        {% if discarded %}
+        <details class="mt-4">
+            <summary class="text-sm font-semibold text-stone-700 cursor-pointer">Discarded ({{ discarded|length }})</summary>
+            <div class="mt-3 flex flex-col gap-4">
+                {% for card in discarded %}{% include "review/partials/tweet_card.html" with t=card.t c=card.c fact_url=card.fact_url posted_url=card.posted_url checks=card.checks sources=card.sources length=card.length edited=card.edited editable=card.editable working=card.working %}{% endfor %}
+            </div>
+        </details>
+        {% endif %}
+    </div>
+</div>
+<script>
+    // The character count as X counts it: every link is 23, and a character outside the Latin ranges is 2.
+    (function () {
+        function weighted(text) {
+            var n = 0;
+            var rest = text.replace(/https?:\/\/\S+/g, function () { n += 23; return ''; });
+            Array.from(rest).forEach(function (ch) {
+                var c = ch.codePointAt(0);
+                n += (c <= 0x10FF || (c >= 0x2000 && c <= 0x200D) || (c >= 0x2010 && c <= 0x201F) || (c >= 0x2032 && c <= 0x2037)) ? 1 : 2;
+            });
+            return n;
+        }
+        function count(box) {
+            // The box grows to show the whole tweet.
+            box.style.height = 'auto';
+            box.style.height = (box.scrollHeight + 2) + 'px';
+            var card = box.closest('.tweet-card');
+            var out = card && card.querySelector('[data-count]');
+            if (!out) return;
+            var max = Number(box.dataset.max) || 280;
+            var n = weighted(box.value.trim());
+            out.textContent = n + ' of ' + max + ' characters';
+            out.classList.toggle('over', n > max);
+            var approve = card.querySelector('[data-approve]');
+            if (approve) approve.disabled = n > max || n === 0;
+        }
+        document.addEventListener('input', function (e) { if (e.target.matches('[data-tweet-text]')) count(e.target); });
+        document.body.addEventListener('htmx:afterSwap', function () { document.querySelectorAll('[data-tweet-text]').forEach(count); });
+        document.querySelectorAll('[data-tweet-text]').forEach(count);
+    })();
+</script>
+{% endblock %}

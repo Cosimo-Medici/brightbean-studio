@@ -15,6 +15,12 @@ answer them. Scopes:
 * Either scope — ``GET /ideas`` lists the ideas in the board's seven columns.
 * ``claim_revisions`` — ``POST /chat/ideas/{id}/move`` moves an idea to a
   column, or links the post written from it.
+* ``submit_content`` — ``POST /tweets`` adds written tweets to the Tweets page.
+* Either scope — ``GET /tweets`` lists the tweets of the last two weeks.
+* ``claim_revisions`` — ``POST /tweets/claim`` hands the Mac its next tweet
+  job: an approved tweet to post, or a change the owner asked for. The Mac
+  answers with ``/tweets/{id}/posted``, ``/post-failed``, ``/rewritten``, or
+  ``/rewrite-failed``.
 
 Every account an item touches must be in the key's allowlist, as with
 ``/posts``. Upload media first with ``POST /media/`` and pass the IDs.
@@ -34,7 +40,7 @@ from apps.api.middleware import log_audit_entry
 from apps.api.routers.posts import _resolve_account
 from apps.composer.models import Idea, Post
 
-from . import chat, ideas, services
+from . import chat, ideas, services, tweets
 from .models import ReviewItem, RevisionRequest, WorkspaceChatRequest
 from .services import ItemContent, PlatformVersionInput, ReviewError
 
@@ -679,3 +685,93 @@ def chat_idea_move(request, idea_id: uuid.UUID, payload: ChatIdeaMoveIn):
     log_audit_entry(request, action="review.chat.idea_move", target_id=idea.id, status_code=200)
     idea = _get_idea(request, idea_id)
     return {"idea": ideas.payload(idea), "outcome": f"Moved to {ideas.column_of(idea)}."}
+
+
+# ---------------------------------------------------------------------------
+# Tweets: written on the Mac, reviewed on the Tweets page, posted by the Mac
+# ---------------------------------------------------------------------------
+
+
+class TweetsIn(Schema):
+    tweets: list[dict]
+    announce: str = ""
+
+
+class TweetPostedIn(Schema):
+    claim_token: uuid.UUID
+    url: str = ""
+
+
+class TweetRewrittenIn(Schema):
+    claim_token: uuid.UUID
+    text: str
+    context: dict | None = None
+
+
+@router.post("/tweets", response=dict, summary="Add written tweets to the Tweets page")
+def tweets_submit(request, payload: TweetsIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "submit_content")
+    workspace = request.api_key.workspace
+    try:
+        result = tweets.submit(workspace, payload.tweets)
+    except ReviewError as exc:
+        _raise(exc)
+    if payload.announce.strip() and result["created"]:
+        chat.agent_message(workspace, payload.announce, changed=True)
+    log_audit_entry(request, action="review.tweets.submit", target_id=None, status_code=200)
+    return {"created": result["created"], "tweets": [tweets.payload(t) for t in result["tweets"]]}
+
+
+@router.get("/tweets", response=dict, summary="List the tweets of the last two weeks")
+def tweets_list(request):
+    enforce_http_rate_limits(request, is_write=False)
+    _require_any(request, "submit_content", "claim_revisions")
+    return {"tweets": [tweets.payload(t) for t in tweets.listing(request.api_key.workspace)]}
+
+
+@router.post("/tweets/claim", response=dict, summary="Claim the next tweet to post or rewrite")
+def tweets_claim(request):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    claimed = tweets.claim_next(request.api_key.workspace)
+    if claimed is None:
+        return {"job": None}
+    kind, tweet = claimed
+    log_audit_entry(request, action=f"review.tweets.claim_{kind}", target_id=tweet.id, status_code=200)
+    return {"job": {"kind": kind, "claim_token": str(tweet.claim_token), "tweet": tweets.payload(tweet)}}
+
+
+def _tweet_outcome(request, action, fn, *args):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    try:
+        tweet = fn(request.api_key.workspace, *args)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action=f"review.tweets.{action}", target_id=tweet.id, status_code=200)
+    return {"tweet": tweets.payload(tweet)}
+
+
+@router.post("/tweets/{tweet_id}/posted", response=dict, summary="Report that a tweet is on X")
+def tweets_posted(request, tweet_id: uuid.UUID, payload: TweetPostedIn):
+    return _tweet_outcome(request, "posted", tweets.posted, tweet_id, payload.claim_token, payload.url)
+
+
+@router.post("/tweets/{tweet_id}/post-failed", response=dict, summary="Report that a tweet wasn't posted")
+def tweets_post_failed(request, tweet_id: uuid.UUID, payload: FailIn):
+    return _tweet_outcome(request, "post_failed", tweets.post_failed, tweet_id, payload.claim_token, payload.reason)
+
+
+@router.post("/tweets/{tweet_id}/rewritten", response=dict, summary="Answer a requested change with the new tweet")
+def tweets_rewritten(request, tweet_id: uuid.UUID, payload: TweetRewrittenIn):
+    return _tweet_outcome(
+        request, "rewritten", tweets.rewritten, tweet_id, payload.claim_token, payload.text, payload.context
+    )
+
+
+@router.post("/tweets/{tweet_id}/rewrite-failed", response=dict, summary="Report that a change wasn't made")
+def tweets_rewrite_failed(request, tweet_id: uuid.UUID, payload: FailIn):
+    return _tweet_outcome(
+        request, "rewrite_failed", tweets.rewrite_failed, tweet_id, payload.claim_token, payload.reason
+    )

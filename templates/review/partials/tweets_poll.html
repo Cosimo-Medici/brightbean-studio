@@ -1,0 +1,4 @@
+{% comment %}Asks for tweets that arrived after the newest one shown, and puts them at the top of the list.{% endcomment %}
+<div id="tweets-poll"{% if oob %} hx-swap-oob="true"{% endif %}
+     hx-get="{% url 'review:tweets_new' workspace_id=workspace.id %}?since={{ newest|date:'c'|urlencode }}"
+     hx-trigger="every 15s" hx-target="#tweets-open" hx-swap="afterbegin"></div>

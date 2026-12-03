@@ -15,8 +15,8 @@ from apps.members.decorators import membership_permissions, require_permission
 from apps.members.models import WorkspaceMembership
 from apps.workspaces.models import Workspace
 
-from . import chat, services
-from .models import ReviewItem, RevisionRequest, content_type_label
+from . import chat, services, tweets
+from .models import ReviewItem, RevisionRequest, Tweet, content_type_label
 from .services import ReviewError
 
 BOARD_LIMIT = 300
@@ -248,3 +248,141 @@ def chat_send(request, workspace_id):
         if page.startswith("/") and not page.startswith("//")
         else reverse("review:board", kwargs={"workspace_id": workspace.id})
     )
+
+
+# ---------------------------------------------------------------------------
+# Tweets: read each tweet beside its background, edit it, then approve or discard it
+# ---------------------------------------------------------------------------
+
+TWEET_ACTIONS = ("save", "approve", "discard", "restore", "change")
+TWEET_HISTORY = 30
+
+
+def _http_url(value) -> str:
+    value = str(value or "").strip()
+    return value if value.startswith(("https://", "http://")) else ""
+
+
+def _tweet_view(tweet: Tweet) -> dict:
+    """A tweet with its background laid out for the page. Only http and https links become links."""
+    c = tweet.context if isinstance(tweet.context, dict) else {}
+    checks = [
+        {"claim": k.get("claim", ""), "quote": k.get("quote", ""), "url": _http_url(k.get("url"))}
+        for k in c.get("checks") or []
+        if isinstance(k, dict) and (k.get("claim") or k.get("quote"))
+    ]
+    sources = [u for u in (_http_url(s) for s in c.get("sources") or []) if u]
+    working = bool(tweet.change_request) or tweet.status in (Tweet.Status.APPROVED, Tweet.Status.POSTING)
+    return {
+        "t": tweet,
+        "c": c,
+        "fact_url": _http_url(c.get("fact_url")),
+        "posted_url": _http_url(tweet.posted_url),
+        "checks": checks,
+        "sources": sources,
+        "length": tweets.weighted_length(tweet.text),
+        "edited": tweet.text != tweet.written_text,
+        "editable": tweet.status in tweets.EDITABLE and not tweet.change_request,
+        "working": working,
+    }
+
+
+def _newest_batch_first(rows) -> list[Tweet]:
+    """The newest research batch first, and inside a batch the researcher's order."""
+    in_order = sorted(rows, key=lambda t: (t.number, t.created_at))
+    return sorted(in_order, key=lambda t: t.batch or t.created_at.isoformat(), reverse=True)
+
+
+def _tweet(workspace, tweet_id) -> Tweet:
+    return get_object_or_404(Tweet, id=tweet_id, workspace=workspace)
+
+
+def _tweet_card(request, workspace, tweet):
+    context = {"workspace": workspace, "can_review": membership_permissions(request).get("approve_posts", False)}
+    return render(request, "review/partials/tweet_card.html", {**context, **_tweet_view(tweet)})
+
+
+@login_required
+@require_permission("create_posts")
+@require_GET
+def tweets_page(request, workspace_id):
+    workspace = _workspace(request, workspace_id)
+    tweets.expire_stale(workspace)
+    rows = Tweet.objects.filter(workspace=workspace)
+    open_statuses = (Tweet.Status.REVIEW, Tweet.Status.FAILED, Tweet.Status.APPROVED, Tweet.Status.POSTING)
+    context = {
+        "workspace": workspace,
+        "can_review": membership_permissions(request).get("approve_posts", False),
+        "open": [_tweet_view(t) for t in _newest_batch_first(rows.filter(status__in=open_statuses))],
+        "posted": [
+            _tweet_view(t) for t in rows.filter(status=Tweet.Status.POSTED).order_by("-posted_at")[:TWEET_HISTORY]
+        ],
+        "discarded": [
+            _tweet_view(t) for t in rows.filter(status=Tweet.Status.DISCARDED).order_by("-updated_at")[:TWEET_HISTORY]
+        ],
+        "newest": rows.order_by("-created_at").values_list("created_at", flat=True).first(),
+    }
+    return render(request, "review/tweets.html", context)
+
+
+@login_required
+@require_permission("create_posts")
+@require_GET
+def tweet_card(request, workspace_id, tweet_id):
+    """HTMX poll target for one tweet while the Mac rewrites or posts it."""
+    workspace = _workspace(request, workspace_id)
+    tweets.expire_stale(workspace)
+    return _tweet_card(request, workspace, _tweet(workspace, tweet_id))
+
+
+@login_required
+@require_permission("create_posts")
+@require_GET
+def tweets_new(request, workspace_id):
+    """HTMX poll target for the page: the tweets that arrived after the newest one shown. Answers 204 when there are none."""
+    from django.utils.dateparse import parse_datetime
+
+    workspace = _workspace(request, workspace_id)
+    since = parse_datetime(request.GET.get("since", "") or "")
+    rows = Tweet.objects.filter(workspace=workspace, status=Tweet.Status.REVIEW)
+    rows = _newest_batch_first(rows.filter(created_at__gt=since) if since else rows)
+    if not rows:
+        return HttpResponse(status=204)
+    context = {
+        "workspace": workspace,
+        "can_review": membership_permissions(request).get("approve_posts", False),
+        "cards": [_tweet_view(t) for t in rows],
+        "newest": max(t.created_at for t in rows),
+    }
+    return render(request, "review/partials/tweets_new.html", context)
+
+
+@login_required
+@require_permission("approve_posts")
+@require_POST
+def tweet_action(request, workspace_id, tweet_id, action):
+    """Save an edit, approve, discard, restore, or ask the agent for a change. Answers with the tweet's card."""
+    workspace = _workspace(request, workspace_id)
+    if action not in TWEET_ACTIONS:
+        raise Http404()
+    tweet = _tweet(workspace, tweet_id)
+    text = request.POST.get("text")
+    try:
+        if action == "save":
+            tweet = tweets.save_text(tweet, text or "")
+        elif action == "approve":
+            tweet = tweets.approve(tweet, request.user, text)
+        elif action == "discard":
+            tweet = tweets.discard(tweet, request.user)
+        elif action == "restore":
+            tweet = tweets.restore(tweet)
+        else:
+            tweet = tweets.request_change(tweet, request.POST.get("body", ""), text)
+    except ReviewError as exc:
+        if request.headers.get("HX-Request") == "true":
+            return HttpResponse(str(exc), status=exc.status, content_type="text/plain; charset=utf-8")
+        messages.error(request, str(exc))
+        return redirect(reverse("review:tweets", kwargs={"workspace_id": workspace.id}))
+    if request.headers.get("HX-Request") == "true":
+        return _tweet_card(request, workspace, tweet)
+    return redirect(reverse("review:tweets", kwargs={"workspace_id": workspace.id}))

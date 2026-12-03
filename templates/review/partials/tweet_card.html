@@ -1,0 +1,73 @@
+{% comment %}One tweet: the text on the left, its background on the right. It reloads itself while the Mac rewrites or posts it.{% endcomment %}
+{% load tz %}{% timezone workspace.effective_timezone|default:"UTC" %}
+<article id="tweet-{{ t.id }}" class="tweet-card" data-tweet="{{ t.id }}" data-status="{{ t.status }}"
+         {% if working %}hx-get="{% url 'review:tweet_card' workspace_id=workspace.id tweet_id=t.id %}" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
+    <div class="tweet-grid">
+        <section aria-label="The tweet">
+            <div class="flex items-center gap-1.5 mb-3 flex-wrap">
+                {% if c.headliner %}<span class="review-chip accent">{{ c.headliner }}</span>{% endif %}
+                <span class="review-chip" data-state>{% if t.change_request %}Being rewritten{% else %}{{ t.get_status_display }}{% endif %}</span>
+                {% if edited and t.status != "posted" %}<span class="review-chip">Edited by you</span>{% endif %}
+                <span class="text-[11px] text-stone-500">Written {{ t.created_at|date:"D j M, g:i a" }}</span>
+            </div>
+
+            {% if editable and can_review %}
+            <form onsubmit="return false">
+                <label class="sr-only" for="tweet-text-{{ t.id }}">Tweet text</label>
+                <textarea id="tweet-text-{{ t.id }}" name="text" class="tweet-text" data-tweet-text data-max="{{ t.max_chars }}">{{ t.text }}</textarea>
+                <div class="mt-2 flex flex-wrap items-center gap-2">
+                    <span class="tweet-count" data-count>{{ length }} of {{ t.max_chars }} characters</span>
+                    <span class="ml-auto"></span>
+                    <button type="button" class="review-btn danger" data-discard
+                            hx-post="{% url 'review:tweet_action' workspace_id=workspace.id tweet_id=t.id action='discard' %}" hx-target="#tweet-{{ t.id }}" hx-swap="outerHTML">Discard</button>
+                    <button type="button" class="review-btn" data-save hx-include="closest form"
+                            hx-post="{% url 'review:tweet_action' workspace_id=workspace.id tweet_id=t.id action='save' %}" hx-target="#tweet-{{ t.id }}" hx-swap="outerHTML">Save edit</button>
+                    <button type="button" class="review-btn primary" data-approve hx-include="closest form"
+                            hx-post="{% url 'review:tweet_action' workspace_id=workspace.id tweet_id=t.id action='approve' %}" hx-target="#tweet-{{ t.id }}" hx-swap="outerHTML">{% if t.status == "failed" %}Approve and try again{% else %}Approve and post{% endif %}</button>
+                </div>
+                {% if t.status == "failed" and t.failure_reason %}<p class="mt-2 tweet-note error" data-failure>Not posted. {{ t.failure_reason }}</p>{% endif %}
+                {% if t.change_note %}<p class="mt-2 tweet-note error" data-change-note>{{ t.change_note }}</p>{% endif %}
+                <div class="mt-4 flex items-end gap-2">
+                    <label class="sr-only" for="tweet-change-{{ t.id }}">Ask for a change</label>
+                    <input id="tweet-change-{{ t.id }}" name="body" class="review-input" autocomplete="off"
+                           placeholder="Ask for a change: shorter, lead with the number, harder on Altman"
+                           hx-post="{% url 'review:tweet_action' workspace_id=workspace.id tweet_id=t.id action='change' %}" hx-trigger="keyup[key=='Enter']" hx-include="closest form" hx-target="#tweet-{{ t.id }}" hx-swap="outerHTML">
+                    <button type="button" class="review-btn" data-change hx-include="closest form"
+                            hx-post="{% url 'review:tweet_action' workspace_id=workspace.id tweet_id=t.id action='change' %}" hx-target="#tweet-{{ t.id }}" hx-swap="outerHTML">Rewrite</button>
+                </div>
+            </form>
+            {% else %}
+            <p class="tweet-read" data-tweet-read>{{ t.text }}</p>
+            <div class="mt-3">
+                {% if t.change_request %}<p class="tweet-note tweet-working" data-working>The agent is rewriting it: "{{ t.change_request }}". The new version appears here in a few minutes.</p>
+                {% elif t.status == "approved" %}<p class="tweet-note tweet-working" data-working>Approved. The Mac posts it within a minute.</p>
+                {% elif t.status == "posting" %}<p class="tweet-note tweet-working" data-working>Posting on X from your Chrome.</p>
+                {% elif t.status == "posted" %}<p class="tweet-note" data-posted>Posted on X {{ t.posted_at|date:"D j M \a\t g:i a" }}.{% if posted_url %} <a class="review-link" href="{{ posted_url }}" target="_blank" rel="noopener noreferrer">Open your profile</a>{% endif %}</p>
+                {% elif t.status == "discarded" %}<p class="tweet-note">Discarded.</p>
+                {% if can_review %}<button type="button" class="mt-2 review-btn" data-restore
+                        hx-post="{% url 'review:tweet_action' workspace_id=workspace.id tweet_id=t.id action='restore' %}" hx-target="#tweet-{{ t.id }}" hx-swap="outerHTML">Bring back</button>{% endif %}
+                {% elif t.status == "failed" %}<p class="tweet-note error">Not posted. {{ t.failure_reason }}</p>
+                {% endif %}
+                {% if t.status == "approved" and can_review %}<button type="button" class="mt-2 review-btn danger" data-discard
+                        hx-post="{% url 'review:tweet_action' workspace_id=workspace.id tweet_id=t.id action='discard' %}" hx-target="#tweet-{{ t.id }}" hx-swap="outerHTML">Stop and discard</button>{% endif %}
+            </div>
+            {% endif %}
+        </section>
+
+        <section class="tweet-context" aria-label="Background">
+            {% if c.story %}<h4>What happened</h4><p>{{ c.story }}{% if c.happened %} <span class="text-stone-500">({{ c.happened }})</span>{% endif %}</p>{% endif %}
+            {% if c.fact %}<h4>The fact most people missed</h4><p>{{ c.fact }}</p>
+            {% if c.fact_quote %}<blockquote>"{{ c.fact_quote }}"</blockquote>{% endif %}
+            {% if fact_url %}<p class="mt-1"><a class="review-link" href="{{ fact_url }}" target="_blank" rel="noopener noreferrer">Open the source</a></p>{% endif %}{% endif %}
+            {% if c.common_take %}<h4>What everyone says</h4><p>{{ c.common_take }}</p>{% endif %}
+            {% if c.take %}<h4>{% if c.story %}The take{% else %}Your take{% endif %}</h4><p>{{ c.take }}</p>{% endif %}
+            {% if c.direction %}<h4>Your steer</h4><p>{{ c.direction }}</p>{% endif %}
+            {% if checks %}<h4>Facts checked on their pages</h4>
+            <ul class="flex flex-col gap-2">
+                {% for k in checks %}<li>{{ k.claim }}{% if k.quote %}<blockquote>"{{ k.quote }}"</blockquote>{% endif %}{% if k.url %}<a class="review-link" href="{{ k.url }}" target="_blank" rel="noopener noreferrer">Open the page</a>{% endif %}</li>{% endfor %}
+            </ul>{% endif %}
+            {% if not c.story and not c.fact and not checks and not c.take %}<p class="tweet-note">This tweet came with no background.</p>{% endif %}
+        </section>
+    </div>
+</article>
+{% endtimezone %}

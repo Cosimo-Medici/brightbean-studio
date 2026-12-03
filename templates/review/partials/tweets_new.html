@@ -1,0 +1,3 @@
+{% for card in cards %}{% include "review/partials/tweet_card.html" with t=card.t c=card.c fact_url=card.fact_url posted_url=card.posted_url checks=card.checks sources=card.sources length=card.length edited=card.edited editable=card.editable working=card.working %}{% endfor %}
+{% include "review/partials/tweets_poll.html" with oob=True %}
+<p id="tweets-empty" hx-swap-oob="delete"></p>

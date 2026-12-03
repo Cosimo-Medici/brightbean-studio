@@ -372,3 +372,58 @@ class ReviewIdea(models.Model):
 
     def __str__(self):
         return f"ReviewIdea({self.batch} #{self.number}): {self.source_id}"
+
+
+class Tweet(models.Model):
+    """One tweet for the owner's X account, written on the Mac and reviewed on the Tweets page.
+
+    The owner reads it beside its background, edits it, and approves or discards
+    it. The worker on the owner's Mac claims an approved tweet and posts it
+    through the owner's own browser, then reports the outcome. The hub posts
+    nothing to X itself.
+    """
+
+    class Status(models.TextChoices):
+        REVIEW = "review", "To review"
+        APPROVED = "approved", "Approved"
+        POSTING = "posting", "Posting"
+        POSTED = "posted", "Posted"
+        FAILED = "failed", "Not posted"
+        DISCARDED = "discarded", "Discarded"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="tweets")
+    source_id = models.CharField(max_length=255)
+    batch = models.CharField(
+        max_length=64, blank=True, default="", help_text="The research run, such as 2026-12-03-am."
+    )
+    number = models.PositiveIntegerField(default=0, help_text="Its place in the batch, from 1.")
+    text = models.TextField(help_text="The tweet as it posts. The owner can edit it.")
+    written_text = models.TextField(blank=True, default="", help_text="The tweet as the agent last wrote it.")
+    context = models.JSONField(
+        default=dict, blank=True, help_text="The story, the fact and its source, and the checks."
+    )
+    max_chars = models.PositiveIntegerField(default=280)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.REVIEW)
+    # What the owner asked the agent to change. Not empty while the Mac has a rewrite to make.
+    change_request = models.TextField(blank=True, default="")
+    change_note = models.TextField(blank=True, default="", help_text="Why the last rewrite wasn't made.")
+    claim_token = models.UUIDField(null=True, blank=True)
+    claim_expires_at = models.DateTimeField(null=True, blank=True)
+    failure_reason = models.TextField(blank=True, default="")
+    posted_at = models.DateTimeField(null=True, blank=True)
+    posted_url = models.CharField(max_length=1024, blank=True, default="")
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="tweets_decided"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "review_tweet"
+        ordering = ["-created_at", "number"]
+        constraints = [models.UniqueConstraint(fields=["workspace", "source_id"], name="uniq_tweet_ws_source")]
+        indexes = [models.Index(fields=["workspace", "status", "created_at"], name="idx_tweet_ws_status")]
+
+    def __str__(self):
+        return f"Tweet({self.status})"

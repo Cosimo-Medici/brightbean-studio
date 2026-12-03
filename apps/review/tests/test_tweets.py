@@ -1,0 +1,272 @@
+# ruff: noqa: F811 - the fixtures imported from test_review are used as argument names
+"""Tweets: the Mac submits written tweets, the owner reviews them on the Tweets page, and the Mac posts the approved ones.
+
+Runs against the real PostgreSQL test database, through the real API with a real key.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+
+import pytest
+from django.urls import reverse
+from django.utils import timezone
+
+from apps.review import tweets
+from apps.review.models import Tweet, WorkspaceChatMessage
+
+from .test_review import (  # noqa: F401 - pytest fixtures are found by name
+    _issue,
+    _post_json,
+    _SecureClient,
+    api,
+    bluesky,
+    linkedin,
+    owner,
+    owner_client,
+    workspace,
+)
+
+CONTEXT = {
+    "headliner": "Meta",
+    "story": "Meta nears a deal to rent Google chips from Crux AI.",
+    "happened": "2 December 2026",
+    "fact": "Alphabet counted $16.8 billion from Crux in its backlog.",
+    "fact_quote": "included $16.8 billion associated with a multi-year commercial agreement with Crux AI",
+    "fact_url": "https://example.com/10q",
+    "common_take": "Meta is hedging against Nvidia.",
+    "take": "Google's backlog gets sturdier once Meta pays the rent.",
+    "checks": [
+        {"claim": "The backlog figure", "quote": "included $16.8 billion", "url": "https://example.com/10q"},
+        {"claim": "A bad link", "quote": "x", "url": "javascript:alert(1)"},
+    ],
+    "sources": ["https://example.com/10q"],
+}
+
+
+def _row(n=1, text="Meta rents Google chips. Alphabet already counted $16.8 billion of it.", **extra):
+    return {
+        "source_id": f"tweets:2026-12-03-am:{n}",
+        "batch": "2026-12-03-am",
+        "number": n,
+        "text": text,
+        "context": CONTEXT,
+        **extra,
+    }
+
+
+def _send(api, rows=None, **extra):
+    r = _post_json(api, "/api/v1/review/tweets", {"tweets": rows or [_row(1), _row(2)], **extra})
+    assert r.status_code == 200, r.content
+    return r.json()
+
+
+def _act(client, workspace, tweet_id, action, **data):
+    url = reverse("review:tweet_action", kwargs={"workspace_id": workspace.id, "tweet_id": tweet_id, "action": action})
+    return client.post(url, data, HTTP_HX_REQUEST="true")
+
+
+def _claim(api):
+    r = _post_json(api, "/api/v1/review/tweets/claim", {})
+    assert r.status_code == 200, r.content
+    return r.json()["job"]
+
+
+@pytest.mark.django_db
+class TestSubmit:
+    def test_tweets_arrive_for_review_and_a_repeat_makes_no_copy(self, api, workspace):
+        first = _send(api, announce="2 tweets are ready on the Tweets page.")
+        assert first["created"] == 2
+        assert WorkspaceChatMessage.objects.filter(workspace=workspace, body__contains="Tweets page").count() == 1
+        again = _send(api, [_row(1, text="A second wording of the same tweet.")], announce="Again.")
+        assert again["created"] == 0
+        assert Tweet.objects.filter(workspace=workspace).count() == 2
+        assert Tweet.objects.get(source_id="tweets:2026-12-03-am:1").text == "A second wording of the same tweet."
+        assert WorkspaceChatMessage.objects.filter(workspace=workspace).count() == 1
+
+    def test_a_repeat_submit_never_overwrites_the_owners_edit(self, api, owner_client, workspace):
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        assert _act(owner_client, workspace, tweet_id, "save", text="My own wording.").status_code == 200
+        _send(api, [_row(1, text="The agent's later wording.")])
+        assert Tweet.objects.get(id=tweet_id).text == "My own wording."
+
+    def test_a_tweet_over_the_limit_or_empty_is_refused(self, api):
+        for text in ["x" * 281, "  "]:
+            r = _post_json(api, "/api/v1/review/tweets", {"tweets": [_row(1, text=text)]})
+            assert r.status_code == 422, r.content
+        assert tweets.weighted_length("abc https://example.com/a/very/long/path?with=query") == 27
+
+    def test_submit_needs_the_submit_scope(self, workspace, owner, linkedin):
+        issued = _issue(workspace, owner, [linkedin], ["claim_revisions"])
+        key = _SecureClient(HTTP_AUTHORIZATION=f"Bearer {issued.plaintext_token}")
+        assert _post_json(key, "/api/v1/review/tweets", {"tweets": [_row(1)]}).status_code == 403
+
+
+@pytest.mark.django_db
+class TestPage:
+    def test_the_page_shows_each_tweet_with_its_background(self, api, owner_client, workspace):
+        _send(api)
+        html = owner_client.get(reverse("review:tweets", kwargs={"workspace_id": workspace.id})).content.decode()
+        assert html.count('class="tweet-card"') == 2
+        for words in [
+            "What happened",
+            "Meta nears a deal",
+            "The fact most people missed",
+            "$16.8 billion",
+            "What everyone says",
+            "Meta is hedging against Nvidia.",
+            "Facts checked on their pages",
+            "Approve and post",
+            "Discard",
+            "Rewrite",
+        ]:
+            assert words in html, words
+        assert 'href="https://example.com/10q"' in html
+        assert "javascript:alert" not in html
+
+    def test_an_edit_is_saved_and_marked(self, api, owner_client, workspace):
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        r = _act(owner_client, workspace, tweet_id, "save", text="Shorter, in my words.\r\n\r\nSecond line.  ")
+        assert r.status_code == 200
+        assert Tweet.objects.get(id=tweet_id).text == "Shorter, in my words.\n\nSecond line."
+        assert "Edited by you" in r.content.decode()
+        too_long = _act(owner_client, workspace, tweet_id, "save", text="x" * 300)
+        assert too_long.status_code == 422
+        assert "300 characters" in too_long.content.decode()
+
+    def test_discard_and_bring_back(self, api, owner_client, workspace):
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        assert "Bring back" in _act(owner_client, workspace, tweet_id, "discard").content.decode()
+        assert Tweet.objects.get(id=tweet_id).status == "discarded"
+        assert _claim(api) is None
+        assert _act(owner_client, workspace, tweet_id, "restore").status_code == 200
+        assert Tweet.objects.get(id=tweet_id).status == "review"
+
+    def test_new_tweets_arrive_on_an_open_page(self, api, owner_client, workspace):
+        url = reverse("review:tweets_new", kwargs={"workspace_id": workspace.id})
+        assert owner_client.get(url).status_code == 204
+        _send(api, [_row(1)])
+        newest = Tweet.objects.get().created_at
+        first = owner_client.get(url)
+        assert first.status_code == 200 and 'class="tweet-card"' in first.content.decode()
+        assert owner_client.get(url, {"since": newest.isoformat()}).status_code == 204
+
+
+@pytest.mark.django_db
+class TestApproveAndPost:
+    def test_nothing_is_claimed_before_approval(self, api):
+        _send(api)
+        assert _claim(api) is None
+
+    def test_approve_saves_the_text_on_the_page_and_the_mac_posts_it(self, api, owner_client, owner, workspace):
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        r = _act(owner_client, workspace, tweet_id, "approve", text="The wording I approved.")
+        assert r.status_code == 200 and "The Mac posts it within a minute" in r.content.decode()
+        job = _claim(api)
+        assert job["kind"] == "post" and job["tweet"]["text"] == "The wording I approved."
+        assert Tweet.objects.get(id=tweet_id).status == "posting"
+        assert _claim(api) is None
+        wrong = _post_json(
+            api, f"/api/v1/review/tweets/{tweet_id}/posted", {"claim_token": "00000000-0000-0000-0000-000000000000"}
+        )
+        assert wrong.status_code == 409
+        done = _post_json(
+            api,
+            f"/api/v1/review/tweets/{tweet_id}/posted",
+            {"claim_token": job["claim_token"], "url": "https://x.com/eliotpuplett"},
+        )
+        assert done.status_code == 200, done.content
+        tweet = Tweet.objects.get(id=tweet_id)
+        assert (tweet.status, tweet.decided_by, tweet.posted_url) == ("posted", owner, "https://x.com/eliotpuplett")
+        card = owner_client.get(
+            reverse("review:tweet_card", kwargs={"workspace_id": workspace.id, "tweet_id": tweet_id})
+        ).content.decode()
+        assert "Posted on X" in card and "hx-trigger" not in card
+        assert _act(owner_client, workspace, tweet_id, "approve").status_code == 409
+
+    def test_a_failed_post_shows_the_reason_and_can_be_approved_again(self, api, owner_client, workspace):
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        _act(owner_client, workspace, tweet_id, "approve")
+        job = _claim(api)
+        r = _post_json(
+            api,
+            f"/api/v1/review/tweets/{tweet_id}/post-failed",
+            {"claim_token": job["claim_token"], "reason": "Chrome isn't open on the Mac."},
+        )
+        assert r.status_code == 200, r.content
+        html = owner_client.get(reverse("review:tweets", kwargs={"workspace_id": workspace.id})).content.decode()
+        assert "Chrome isn&#x27;t open on the Mac." in html and "Approve and try again" in html
+        _act(owner_client, workspace, tweet_id, "approve")
+        assert _claim(api)["kind"] == "post"
+
+    def test_a_posting_claim_that_runs_out_is_never_posted_twice(self, api, owner_client, workspace):
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        _act(owner_client, workspace, tweet_id, "approve")
+        _claim(api)
+        Tweet.objects.filter(id=tweet_id).update(claim_expires_at=timezone.now() - dt.timedelta(minutes=1))
+        assert _claim(api) is None
+        tweet = Tweet.objects.get(id=tweet_id)
+        assert tweet.status == "failed" and "didn't report back" in tweet.failure_reason
+
+    def test_an_approved_tweet_can_be_stopped_before_the_mac_takes_it(self, api, owner_client, workspace):
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        _act(owner_client, workspace, tweet_id, "approve")
+        assert _act(owner_client, workspace, tweet_id, "discard").status_code == 200
+        assert _claim(api) is None
+
+
+@pytest.mark.django_db
+class TestRewrite:
+    def test_a_requested_change_goes_to_the_mac_and_comes_back(self, api, owner_client, workspace):
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        r = _act(
+            owner_client,
+            workspace,
+            tweet_id,
+            "change",
+            body="Shorter, and harder on Zuckerberg.",
+            text="My half-edited text.",
+        )
+        assert r.status_code == 200
+        card = r.content.decode()
+        assert "The agent is rewriting it" in card and "hx-trigger" in card and "Approve and post" not in card
+        assert _act(owner_client, workspace, tweet_id, "approve").status_code == 409
+        job = _claim(api)
+        assert (job["kind"], job["tweet"]["change_request"], job["tweet"]["text"]) == (
+            "rewrite",
+            "Shorter, and harder on Zuckerberg.",
+            "My half-edited text.",
+        )
+        assert _claim(api) is None
+        done = _post_json(
+            api,
+            f"/api/v1/review/tweets/{tweet_id}/rewritten",
+            {
+                "claim_token": job["claim_token"],
+                "text": "Zuckerberg now pays Google's rent.",
+                "context": {**CONTEXT, "direction": "Shorter, and harder on Zuckerberg."},
+            },
+        )
+        assert done.status_code == 200, done.content
+        tweet = Tweet.objects.get(id=tweet_id)
+        assert (tweet.text, tweet.change_request, tweet.status) == ("Zuckerberg now pays Google's rent.", "", "review")
+        card = owner_client.get(
+            reverse("review:tweet_card", kwargs={"workspace_id": workspace.id, "tweet_id": tweet_id})
+        ).content.decode()
+        assert "Your steer" in card and "Approve and post" in card
+
+    def test_a_change_that_cannot_be_made_keeps_the_tweet_and_says_why(self, api, owner_client, workspace):
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        assert _act(owner_client, workspace, tweet_id, "change", body=" ").status_code == 422
+        _act(owner_client, workspace, tweet_id, "change", body="Add the 2019 figure.")
+        job = _claim(api)
+        r = _post_json(
+            api,
+            f"/api/v1/review/tweets/{tweet_id}/rewrite-failed",
+            {"claim_token": job["claim_token"], "reason": "The filing has no 2019 figure."},
+        )
+        assert r.status_code == 200, r.content
+        card = owner_client.get(
+            reverse("review:tweet_card", kwargs={"workspace_id": workspace.id, "tweet_id": tweet_id})
+        ).content.decode()
+        assert "The change wasn&#x27;t made: The filing has no 2019 figure." in card and "Approve and post" in card
