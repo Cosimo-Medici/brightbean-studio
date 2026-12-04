@@ -359,3 +359,121 @@ def test_the_left_navigation_links_the_tweets_page_with_the_waiting_count(api, o
 
     tweets_page = owner_client.get(link).content.decode()
     assert re.search(rf'<a href="{re.escape(link)}" class="mb-1 sidebar-nav-item active">', tweets_page)
+
+
+def _real_png() -> bytes:
+    import io
+
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", (64, 32), (116, 65, 143)).save(out, format="PNG")
+    return out.getvalue()
+
+
+@pytest.fixture
+def x_account(workspace):
+    from apps.social_accounts.models import SocialAccount
+
+    return SocialAccount.objects.create(
+        workspace=workspace,
+        platform="x",
+        account_platform_id="x-1",
+        account_name="Eliot Puplett",
+        account_handle="eliotpuplett",
+        connection_status="connected",
+    )
+
+
+@pytest.mark.django_db
+class TestPostThroughTheXApi:
+    """With a connected X account, approval hands the tweet to the hub's publish engine, not the Mac."""
+
+    def _card(self, owner_client, workspace, tweet_id) -> str:
+        url = reverse("review:tweet_card", kwargs={"workspace_id": workspace.id, "tweet_id": tweet_id})
+        return owner_client.get(url).content.decode()
+
+    def test_approve_schedules_a_hub_post_on_the_x_account_and_the_mac_gets_no_job(
+        self, api, owner_client, owner, workspace, x_account
+    ):
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        before = timezone.now()
+        r = _act(owner_client, workspace, tweet_id, "approve", text="The wording I approved.")
+        assert r.status_code == 200, r.content
+        assert "Posting on X through the X API." in r.content.decode()
+        tweet = Tweet.objects.select_related("platform_post__post").get(id=tweet_id)
+        pp = tweet.platform_post
+        assert (tweet.status, tweet.decided_by) == ("posting", owner)
+        assert (pp.status, pp.social_account_id, pp.post.caption) == (
+            "scheduled",
+            x_account.id,
+            "The wording I approved.",
+        )
+        assert before <= pp.scheduled_at <= timezone.now()
+        assert _claim(api) is None
+
+    def test_the_picture_goes_with_the_hub_post(self, api, owner_client, workspace, x_account):
+        from apps.composer.models import PostMedia
+
+        png = base64.b64encode(_real_png()).decode()
+        tweet_id = _send(api, [_row(1, image_base64=png)])["tweets"][0]["id"]
+        _act(owner_client, workspace, tweet_id, "approve")
+        pp = Tweet.objects.get(id=tweet_id).platform_post
+        media = list(PostMedia.objects.filter(post=pp.post).select_related("media_asset"))
+        assert len(media) == 1 and media[0].media_asset.mime_type == "image/png"
+
+    def test_a_picture_left_out_stays_out(self, api, owner_client, workspace, x_account):
+        from apps.composer.models import PostMedia
+
+        png = base64.b64encode(_real_png()).decode()
+        tweet_id = _send(api, [_row(1, image_base64=png)])["tweets"][0]["id"]
+        _act(owner_client, workspace, tweet_id, "picture-off")
+        _act(owner_client, workspace, tweet_id, "approve")
+        pp = Tweet.objects.get(id=tweet_id).platform_post
+        assert not PostMedia.objects.filter(post=pp.post).exists()
+
+    def test_a_published_hub_post_marks_the_tweet_posted_with_its_link(self, api, owner_client, workspace, x_account):
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        _act(owner_client, workspace, tweet_id, "approve")
+        pp = Tweet.objects.get(id=tweet_id).platform_post
+        published = timezone.now()
+        type(pp).objects.filter(id=pp.id).update(status="published", platform_post_id="1864", published_at=published)
+        self._card(owner_client, workspace, tweet_id)
+        tweet = Tweet.objects.get(id=tweet_id)
+        assert (tweet.status, tweet.posted_url, tweet.posted_at) == (
+            "posted",
+            "https://x.com/eliotpuplett/status/1864",
+            published,
+        )
+
+    def test_a_failed_hub_post_shows_the_reason_and_approving_again_makes_a_fresh_post(
+        self, api, owner_client, workspace, x_account
+    ):
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        _act(owner_client, workspace, tweet_id, "approve")
+        first = Tweet.objects.get(id=tweet_id).platform_post
+        type(first).objects.filter(id=first.id).update(status="failed", publish_error="X has no credits left.")
+        html = owner_client.get(reverse("review:tweets", kwargs={"workspace_id": workspace.id})).content.decode()
+        assert "X has no credits left." in html
+        assert Tweet.objects.get(id=tweet_id).status == "failed"
+        _act(owner_client, workspace, tweet_id, "approve")
+        second = Tweet.objects.get(id=tweet_id).platform_post
+        assert second.id != first.id and second.status == "scheduled"
+
+    def test_a_hub_post_still_retrying_keeps_the_tweet_posting_past_the_mac_claim_time(
+        self, api, owner_client, workspace, x_account
+    ):
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        _act(owner_client, workspace, tweet_id, "approve")
+        Tweet.objects.filter(id=tweet_id).update(claim_expires_at=timezone.now() - dt.timedelta(hours=1))
+        self._card(owner_client, workspace, tweet_id)
+        assert Tweet.objects.get(id=tweet_id).status == "posting"
+
+    def test_a_disconnected_x_account_leaves_the_tweet_for_the_mac(self, api, owner_client, workspace, x_account):
+        x_account.connection_status = "disconnected"
+        x_account.save(update_fields=["connection_status"])
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        _act(owner_client, workspace, tweet_id, "approve")
+        tweet = Tweet.objects.get(id=tweet_id)
+        assert (tweet.status, tweet.platform_post_id) == ("approved", None)
+        assert _claim(api)["kind"] == "post"

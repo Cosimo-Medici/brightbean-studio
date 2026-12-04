@@ -5,8 +5,12 @@ submits them here with their background. On the Tweets page the owner reads
 each tweet beside the story, the fact and its source, and the checked facts.
 The owner can edit the text, ask the agent for a change, approve, or discard.
 
-An approved tweet waits for the Mac, which claims it, posts it through the
-owner's own browser, and reports the outcome. The hub never calls X.
+An approved tweet posts through the X API when the workspace has a connected X
+account: approval creates a hub post for that account, scheduled now, and the
+publish engine sends it within 15 seconds. The tweet reads the hub post's
+result. With no connected X account, the approved tweet waits for the Mac,
+which claims it, posts it through the owner's own browser, and reports the
+outcome.
 """
 
 from __future__ import annotations
@@ -17,6 +21,7 @@ import datetime as dt
 import re
 import uuid
 
+from django.core.files.base import ContentFile
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -117,12 +122,15 @@ def submit(workspace, rows: list[dict]) -> dict:
 
 
 def expire_stale(workspace) -> int:
-    """A tweet whose posting claim ran out is marked not posted, so the owner can act on it.
+    """Settle tweets the hub posted, then mark a tweet whose Mac claim ran out as not posted.
 
     The Mac reports every outcome. A claim that ran out means the Mac stopped
     mid-step, and the hub can't tell whether the tweet went out.
     """
-    return Tweet.objects.filter(workspace=workspace, status=S.POSTING, claim_expires_at__lt=timezone.now()).update(
+    sync_from_hub(workspace)
+    return Tweet.objects.filter(
+        workspace=workspace, status=S.POSTING, platform_post__isnull=True, claim_expires_at__lt=timezone.now()
+    ).update(
         status=S.FAILED,
         failure_reason=(
             "The Mac started posting this tweet and didn't report back. "
@@ -153,6 +161,38 @@ def claim_next(workspace) -> tuple[str, Tweet] | None:
             tweet.status = S.POSTING
         tweet.save(update_fields=["claim_token", "claim_expires_at", "status", "updated_at"])
     return kind, tweet
+
+
+def _x_url(platform_post) -> str:
+    post_id = platform_post.platform_post_id or ""
+    if not post_id:
+        return ""
+    handle = (platform_post.social_account.account_handle or "").lstrip("@")
+    return f"https://x.com/{handle}/status/{post_id}" if handle else f"https://x.com/i/web/status/{post_id}"
+
+
+def sync_from_hub(workspace) -> int:
+    """Copy the publish engine's result onto each tweet the hub is posting. Returns how many settled."""
+    from apps.composer.models import PlatformPost
+
+    pp_status = PlatformPost.Status
+    settled = 0
+    rows = Tweet.objects.filter(workspace=workspace, status=S.POSTING, platform_post__isnull=False).select_related(
+        "platform_post__social_account"
+    )
+    for tweet in rows:
+        pp = tweet.platform_post
+        if pp.status == pp_status.PUBLISHED:
+            fields = {"status": S.POSTED, "posted_at": pp.published_at or timezone.now(), "posted_url": _x_url(pp)}
+            fields["failure_reason"] = ""
+        elif pp.status == pp_status.FAILED:
+            fields = {"status": S.FAILED, "failure_reason": pp.publish_error or "X didn't accept the tweet."}
+        else:
+            continue
+        settled += Tweet.objects.filter(id=tweet.id, status=S.POSTING, platform_post=pp).update(
+            **fields, updated_at=timezone.now()
+        )
+    return settled
 
 
 def _claimed(workspace, tweet_id, claim_token) -> Tweet:
@@ -242,17 +282,83 @@ def save_text(tweet: Tweet, text: str) -> Tweet:
 
 @transaction.atomic
 def approve(tweet: Tweet, user, text: str | None = None) -> Tweet:
-    """Approve the tweet as it reads on the page. The Mac posts it within a minute."""
+    """Approve the tweet as it reads on the page.
+
+    With a connected X account, the hub posts it through the X API within 15
+    seconds. Otherwise the Mac posts it within a minute.
+    """
     tweet = Tweet.objects.select_for_update().get(id=tweet.id)
     _editable(tweet)
     if text is not None:
         tweet.text = _check_text(text, tweet.max_chars)
     tweet.status, tweet.decided_by, tweet.failure_reason, tweet.change_note = S.APPROVED, user, "", ""
-    tweet.claim_token = None
+    tweet.claim_token, tweet.claim_expires_at, tweet.platform_post = None, None, None
+    account = x_account(tweet.workspace)
+    if account is not None:
+        tweet.platform_post = _schedule_on_hub(tweet, account, user)
+        tweet.status = S.POSTING
     tweet.save(
-        update_fields=["text", "status", "decided_by", "failure_reason", "change_note", "claim_token", "updated_at"]
+        update_fields=[
+            "text",
+            "status",
+            "decided_by",
+            "failure_reason",
+            "change_note",
+            "claim_token",
+            "claim_expires_at",
+            "platform_post",
+            "updated_at",
+        ]
     )
     return tweet
+
+
+def x_account(workspace):
+    """The workspace's connected X account, or None when the Mac posts tweets."""
+    from apps.social_accounts.models import SocialAccount
+
+    status = SocialAccount.ConnectionStatus
+    return (
+        SocialAccount.objects.filter(workspace=workspace, platform="x")
+        .exclude(connection_status__in=(status.DISCONNECTED, status.ERROR))
+        .order_by("created_at")
+        .first()
+    )
+
+
+def _schedule_on_hub(tweet: Tweet, account, user):
+    """Create a hub post for the tweet on ``account``, scheduled now. Returns its platform post."""
+    from apps.composer.models import PlatformPost, Post, PostMedia
+    from apps.composer.services import require_publishable, sync_post_scheduled_at
+    from apps.media_library.services import create_asset
+
+    workspace, now = tweet.workspace, timezone.now()
+    post = Post.objects.create(
+        workspace=workspace,
+        author=user,
+        title=f"Tweet {tweet.batch} #{tweet.number}".strip()[:255],
+        caption=tweet.text,
+        scheduled_at=now,
+    )
+    if tweet.image and tweet.image_on:
+        asset = create_asset(
+            workspace.organization,
+            workspace,
+            ContentFile(bytes(tweet.image), name=f"tweet-{tweet.id}.png"),
+            user,
+            title=f"Tweet picture {tweet.batch} #{tweet.number}"[:255],
+            source="tweets",
+        )
+        PostMedia.objects.create(post=post, media_asset=asset, position=0)
+    pp = PlatformPost.objects.create(
+        post=post, social_account=account, status=PlatformPost.Status.SCHEDULED, scheduled_at=now
+    )
+    try:
+        require_publishable(pp)
+    except ValueError as exc:
+        raise ReviewError(f"X can't take this tweet: {exc}", status=409) from exc
+    sync_post_scheduled_at(post)
+    return pp
 
 
 @transaction.atomic

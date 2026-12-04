@@ -416,6 +416,14 @@ class Tweet(models.Model):
     failure_reason = models.TextField(blank=True, default="")
     posted_at = models.DateTimeField(null=True, blank=True)
     posted_url = models.CharField(max_length=1024, blank=True, default="")
+    platform_post = models.ForeignKey(
+        "composer.PlatformPost",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="The hub post that publishes this tweet through the X API. Empty when the Mac posts it.",
+    )
     decided_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="tweets_decided"
     )
