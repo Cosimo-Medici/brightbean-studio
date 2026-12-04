@@ -432,6 +432,9 @@ CSP_FORM_ACTION = (
     "https://www.linkedin.com",
     "https://www.pinterest.com",
     "https://www.tiktok.com",
+    # X: providers/x.py sends the connect form to x.com/i/oauth2/authorize.
+    "https://x.com",
+    "https://twitter.com",
 )
 CSP_INCLUDE_NONCE_IN = ["script-src"]
 
