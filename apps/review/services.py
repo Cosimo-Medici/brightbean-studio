@@ -13,7 +13,6 @@ import hashlib
 import re
 import uuid
 from dataclasses import dataclass, field
-from zoneinfo import ZoneInfo
 
 from django.db import connection, transaction
 from django.db.models import Count, Exists, Max, OuterRef, Q
@@ -31,12 +30,9 @@ from apps.composer.services import (
 )
 from apps.media_library.models import MediaAsset
 
+from . import posting_days
 from .models import FeedbackRule, ReviewItem, RevisionRequest
-
-# Approval leaves a version as a draft when its planned slot is closer than
-# this. Same rule as the weekly handoff (``cosimo/content-handoff.mjs``): a
-# post scheduled a few minutes out can publish before anyone sees the result.
-MINIMUM_SCHEDULE_LEAD = dt.timedelta(minutes=10)
+from .posting_days import MINIMUM_SCHEDULE_LEAD
 
 DEFAULT_CLAIM_SECONDS = 30 * 60
 MAX_CLAIM_SECONDS = 4 * 60 * 60
@@ -555,12 +551,17 @@ def _selected(post, platform_post_ids):
 
 
 def approve_and_schedule(post, user, *, platform_post_ids=None, can_schedule=True, now=None):
-    """Approve the selected platform versions, then schedule each at its planned slot.
+    """Approve the selected platform versions, then schedule each one.
 
-    Returns one plain-English line per platform version. A version whose slot
-    is missing or less than ten minutes away stays a draft.
+    A version with a time someone set (``planned_at``) is scheduled at that
+    time. A LinkedIn version with no set time goes into the next open slot for
+    its account at the moment of approval, so the order of approvals sets the
+    posting order. A version on another platform with no set time stays a draft.
+    Returns one plain-English line per platform version. A version whose set
+    time is less than ten minutes away stays a draft.
     """
     workspace = post.workspace
+    tz = workspace.effective_timezone or "UTC"
     targets = [pp for pp in _selected(post, platform_post_ids) if pp.status in APPROVABLE_STATES]
     if not targets:
         raise ReviewError("Nothing selected is waiting for approval.", status=409)
@@ -570,6 +571,8 @@ def approve_and_schedule(post, user, *, platform_post_ids=None, can_schedule=Tru
     now = now or timezone.now()
     outcomes = []
     with transaction.atomic():
+        if can_schedule:
+            posting_days.lock_posting_days(pp.social_account_id for pp in targets)
         for pp in targets:
             approvals.approve_post(pp, user, workspace)
             pp.refresh_from_db()
@@ -580,24 +583,76 @@ def approve_and_schedule(post, user, *, platform_post_ids=None, can_schedule=Tru
             if not can_schedule:
                 outcomes.append(f"{name}: approved. You don't have permission to schedule it.")
                 continue
-            planned = pp.planned_at
-            if planned is None or planned - now < MINIMUM_SCHEDULE_LEAD:
+            if pp.planned_at is not None:
+                at = pp.planned_at
+                if at - now < MINIMUM_SCHEDULE_LEAD:
+                    transition_platform_post(pp, "draft")
+                    outcomes.append(
+                        f"{name}: approved, but the time set for it, {posting_days.when_label(at, tz)}, "
+                        "is less than 10 minutes away, so it stays a draft. Pick a time in the composer."
+                    )
+                    continue
+            elif not posting_days.takes_open_slot(pp.social_account):
                 transition_platform_post(pp, "draft")
-                why = "has no planned slot" if planned is None else "has a planned slot less than 10 minutes away"
-                outcomes.append(f"{name}: approved, but it {why}, so it stays a draft. Pick a time in the composer.")
+                outcomes.append(
+                    f"{name}: approved, but it has no set time, so it stays a draft. Pick a time in the composer."
+                )
                 continue
+            else:
+                slot = posting_days.next_open_slot(pp.social_account, now=now)
+                if slot is None:
+                    transition_platform_post(pp, "draft")
+                    outcomes.append(
+                        f"{name}: approved, but no posting day in the next {posting_days.SEARCH_DAYS} days is open, "
+                        "so it stays a draft. Pick a time in the composer."
+                    )
+                    continue
+                at = slot.at
             try:
                 require_publishable(pp)
             except ValueError as exc:
                 outcomes.append(f"{name}: approved, not scheduled. {exc}")
                 continue
             pp.transition_to("scheduled")
-            pp.scheduled_at = planned
+            pp.scheduled_at = at
             pp.save(update_fields=[*PlatformPost.TRANSITION_FIELDS, "scheduled_at", "updated_at"])
-            local = planned.astimezone(ZoneInfo(workspace.effective_timezone or "UTC"))
-            outcomes.append(f"{name}: scheduled for {local:%a %-d %b at %H:%M %Z}.")
+            outcomes.append(posting_days.sentence(f"{name}: scheduled for {posting_days.when_label(at, tz)}"))
         sync_post_scheduled_at(post)
     return outcomes
+
+
+def next_slot_notes(post, targets, *, now=None) -> list[str]:
+    """What approval does for each version in *targets*, in words, for the item page.
+
+    A version without a set time shows the next open slot. That slot is a
+    forecast, not a hold: another approval can take it first.
+    """
+    tz = post.workspace.effective_timezone or "UTC"
+    now = now or timezone.now()
+    notes = []
+    for pp in targets:
+        if pp.planned_at is not None:
+            note = (
+                "Nothing is scheduled. If you approve it, it goes out on "
+                f"{posting_days.when_label(pp.planned_at, tz)}, the time set for it."
+            )
+        elif not posting_days.takes_open_slot(pp.social_account):
+            note = "Nothing is scheduled. It has no set time, so approval leaves it as a draft."
+        else:
+            slot = posting_days.next_open_slot(pp.social_account, now=now)
+            if slot is None:
+                note = (
+                    f"Nothing is scheduled. No posting day in the next {posting_days.SEARCH_DAYS} days is open, "
+                    "so approval leaves it as a draft."
+                )
+            else:
+                note = posting_days.sentence(
+                    "Nothing is scheduled. If you approve it, it goes into the next open slot, "
+                    f"which is {posting_days.slot_label(slot, tz)}"
+                )
+        # A post on one account needs no account name; a post on several names each one.
+        notes.append(f"{pp.social_account.get_platform_display()}: {note}" if len(targets) > 1 else note)
+    return notes
 
 
 # ---------------------------------------------------------------------------
@@ -656,12 +711,16 @@ def annotate_board(qs):
 
 
 def slot_for(post):
+    """The time a post goes out: its schedule, or else a time someone set for it. ``None`` when it has neither.
+
+    A post waiting for approval with no set time has no slot. Approval picks one.
+    """
     planned = [pp.planned_at for pp in post.platform_posts.all() if pp.planned_at]
     scheduled = [pp.scheduled_at for pp in post.platform_posts.all() if pp.scheduled_at]
     times = scheduled or planned
     if times:
         return min(times)
-    return post.scheduled_at or post.proposed_publish_at
+    return post.scheduled_at
 
 
 def week_start(value: dt.datetime | None) -> dt.date | None:
@@ -680,5 +739,16 @@ def state_token(post) -> str:
     statuses = ",".join(sorted(f"{pp.id}:{pp.status}" for pp in post.platform_posts.all()))
     revisions = ",".join(sorted(open_revisions(post).values_list("status", flat=True)))
     comments = PostComment.objects.filter(post=post, deleted_at__isnull=True).count()
-    raw = f"{latest_version_number(post)}|{statuses}|{revisions}|{comments}"
+    # The next open slot shows on the page, so a change in it (another approval took it) redraws the page.
+    slots = ",".join(
+        (slot.token() if slot else "none")
+        for slot in (
+            posting_days.next_open_slot(pp.social_account)
+            for pp in post.platform_posts.select_related("social_account").order_by("created_at")
+            if pp.status in APPROVABLE_STATES | {"changes_requested"}
+            and pp.planned_at is None
+            and posting_days.takes_open_slot(pp.social_account)
+        )
+    )
+    raw = f"{latest_version_number(post)}|{statuses}|{revisions}|{comments}|{slots}"
     return hashlib.sha256(raw.encode()).hexdigest()[:16]

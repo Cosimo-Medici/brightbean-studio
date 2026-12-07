@@ -495,9 +495,12 @@ class PlatformPost(models.Model):
         db_index=True,
         help_text="Per-platform scheduled publish time. NULL falls back to Post.scheduled_at.",
     )
-    # Review-stage planned slot. Unlike ``scheduled_at`` this never reaches the
-    # publisher: approval in the Review board copies it into ``scheduled_at``
-    # when it commits the row to ``scheduled``.
+    # A time someone set for the post while it waits for approval: Eliot in the
+    # workspace chat, or a drag on the calendar. Unlike ``scheduled_at`` this never
+    # reaches the publisher: approval in the Review board copies it into
+    # ``scheduled_at`` when it commits the row to ``scheduled``. A version with no
+    # planned time goes into the next open slot at approval
+    # (``apps.review.posting_days``).
     planned_at = models.DateTimeField(
         blank=True,
         null=True,

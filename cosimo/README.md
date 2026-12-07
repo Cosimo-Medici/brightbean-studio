@@ -209,6 +209,12 @@ the resulting IDs in an atomic local journal. Repeat imports reuse those IDs;
 changed source versions require editing the existing draft rather than making
 a duplicate. Preserve the journal in backups. Use one journal per hub/account.
 
+This bridge is retired. Posts reach the Review board from the content engine,
+and approval there schedules them: a post with no set time goes into the next
+open Monday-to-Friday 12:15 p.m. slot at the moment of approval
+(`apps/review/posting_days.py`). The description below records how the retired
+bridge worked.
+
 Preparation also assigns each pick its planned publishing day: picks in order
 go to Tuesday, Wednesday and Thursday of the delivery week at 12:15 p.m.
 America/New_York (DST-aware). Override the weekday offsets with `--days 1,2,4`

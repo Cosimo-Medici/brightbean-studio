@@ -8,7 +8,8 @@ sent the message:
 * ``move_post`` puts a post at another time, scheduled or not.
 * ``revise_post`` sends a change to the post's own review chat, so the agent
   that made it rewrites it. A scheduled post goes back to review first.
-* ``approve_post`` approves a post and schedules it at its planned slot.
+* ``approve_post`` approves a post and schedules it: at the time set for it, or
+  in the next open slot (``posting_days.next_open_slot``).
 * ``remove_post`` takes a post off the calendar and moves it to Rejected.
 * New posts arrive through ``POST /api/v1/review/items`` like any producer's.
 
@@ -33,7 +34,7 @@ from apps.composer.models import PlatformPost, Post
 from apps.composer.services import sync_post_scheduled_at
 from apps.members.models import WorkspaceMembership
 
-from . import services
+from . import posting_days, services
 from .models import ReviewItem, RevisionRequest, WorkspaceChatMessage, WorkspaceChatRequest
 from .services import MINIMUM_SCHEDULE_LEAD, ReviewError
 
@@ -248,7 +249,7 @@ def _platform_posts(post):
 
 
 def _refresh_proposed(post):
-    """Show an unscheduled post at its earliest planned slot on the board."""
+    """Show an unscheduled post at the earliest time set for it, or at no time."""
     sync_post_scheduled_at(post)
     post.refresh_from_db()
     if post.scheduled_at is not None:
@@ -261,10 +262,9 @@ def _refresh_proposed(post):
 
 
 def move_post(post, at: dt.datetime, *, now=None) -> str:
-    """Put *post* at *at*. A scheduled version moves its publish time; any other version moves its planned slot.
+    """Put *post* at *at*. A scheduled version moves its publish time; any other version holds *at*.
 
-    Approval schedules a version at its planned slot, so a post in review keeps
-    its new time when it's approved.
+    A post in review holds the time until approval, which schedules it then.
     """
     if at is None or at.tzinfo is None:
         raise ReviewError("Give the new time with its time zone.")
@@ -277,6 +277,7 @@ def move_post(post, at: dt.datetime, *, now=None) -> str:
         pps = _platform_posts(post)
         if not pps:
             raise ReviewError("This post has no platform versions to move.")
+        posting_days.lock_posting_days(pp.social_account_id for pp in pps)
         posted = [pp for pp in pps if pp.status in POSTED_STATUSES]
         if len(posted) == len(pps):
             raise ReviewError("This post is already published, so it can't move.", status=409)
@@ -330,7 +331,7 @@ _TO_REVIEW = {
 
 
 def _back_to_review(pp):
-    """Move *pp* to Ready for review, keeping a scheduled time as its planned slot."""
+    """Move *pp* to Ready for review. A scheduled time becomes the time set for it, which approval uses."""
     if pp.status in ("pending_review", "pending_client"):
         return
     if pp.scheduled_at and not pp.planned_at:
@@ -398,7 +399,7 @@ def revise_post(post, *, user, body: str):
 
 
 def approve_post(post, *, user, perms) -> list[str]:
-    """Approve the versions waiting for review and schedule each at its planned slot."""
+    """Approve the versions waiting for review and schedule each: at its set time, or in the next open slot."""
     return services.approve_and_schedule(post, user, can_schedule=perms.get("publish_directly", False))
 
 
@@ -412,8 +413,14 @@ def _iso(value):
 
 
 def calendar(workspace, *, allowed_account_ids, start: dt.datetime, end: dt.datetime) -> dict:
-    """Every post with a time between *start* and *end*, every post waiting in review, and the posting slots."""
+    """Every post with a time between *start* and *end*, every post waiting in review, and the posting slots.
+
+    ``next_open_slots`` gives, for each LinkedIn account the key can act on, the
+    slot a post with no set time goes into if it is approved now. It holds nothing.
+    """
     from django.urls import reverse
+
+    from apps.social_accounts.models import SocialAccount
 
     open_states = {"pending_review", "pending_client", "changes_requested", "approved", "on_hold"}
     in_range = (
@@ -478,6 +485,22 @@ def calendar(workspace, *, allowed_account_ids, start: dt.datetime, end: dt.date
         .select_related("social_account")
         .order_by("day_of_week", "time")
     ]
+    now = timezone.now()
+    next_open = []
+    for account in SocialAccount.objects.filter(
+        workspace=workspace, id__in=list(allowed_account_ids), platform__in=posting_days.SLOTTED_PLATFORMS
+    ).order_by("platform", "account_name"):
+        slot = posting_days.next_open_slot(account, now=now)
+        next_open.append(
+            {
+                "account_id": str(account.id),
+                "account_name": account.account_name,
+                "platform": account.platform,
+                "at": _iso(slot.at) if slot else None,
+                "late": bool(slot and slot.late),
+                "label": posting_days.slot_label(slot, workspace.effective_timezone) if slot else None,
+            }
+        )
     return {
         "timezone": workspace.effective_timezone or "UTC",
         "now": _iso(timezone.now()),
@@ -486,4 +509,5 @@ def calendar(workspace, *, allowed_account_ids, start: dt.datetime, end: dt.date
         "to": _iso(end),
         "posts": out,
         "posting_slots": slots,
+        "next_open_slots": next_open,
     }

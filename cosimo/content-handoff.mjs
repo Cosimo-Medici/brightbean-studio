@@ -17,6 +17,13 @@ function save(file, value) {
   fs.renameSync(tmp, file);
 }
 
+// Retired (30 November 2026): posts reach the hub's Review board from the content
+// engine, and approval there schedules them. Since 7 December 2026, approval puts
+// a post with no set time in the next open Monday-to-Friday 12:15 slot; the rule
+// is in apps/review/posting_days.py. This script keeps the 20 November batch rule
+// below only so the 22 November rehearsal stays reproducible. Don't use it for
+// new posts.
+//
 // Eliot, 20 November 2026: each approved post goes out on its own planned day at
 // 12:15 p.m. America/New_York. Picks map in order to these weekday offsets from
 // the Monday delivery date; --days overrides them (for example 1,2,4).

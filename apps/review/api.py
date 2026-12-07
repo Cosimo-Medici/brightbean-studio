@@ -593,7 +593,7 @@ def chat_revise(request, post_id: uuid.UUID, payload: ChatReviseIn):
     return {"revision": revision_payload(revision), "note": note, "item": item_payload(Post.objects.get(id=post.id))}
 
 
-@router.post("/chat/posts/{post_id}/approve", response=dict, summary="Approve a post and schedule it at its slot")
+@router.post("/chat/posts/{post_id}/approve", response=dict, summary="Approve a post and schedule it")
 def chat_approve(request, post_id: uuid.UUID, payload: ChatActionIn):
     enforce_http_rate_limits(request, is_write=True)
     _require_any(request, "claim_revisions")

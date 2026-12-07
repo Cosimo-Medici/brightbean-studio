@@ -52,7 +52,7 @@ COMMON_TIMEZONES = [
 # rather than merely re-timing. Because that promotion hands the row to the
 # publisher, it is gated on ``publish_directly`` — see ``reschedule_post``.
 _IMPLICIT_SCHEDULE_STATUSES = ("draft", "failed")
-# Statuses whose calendar time is a planned slot on the Review board.
+# Statuses whose calendar time is a time set for a post on the Review board.
 _PLANNED_STATUSES = ("draft", "pending_review", "pending_client")
 
 
@@ -1160,8 +1160,8 @@ def reschedule_post(request, workspace_id):
     )
     post = pp.post
 
-    # A post still in review or production has a planned slot, not a publish
-    # time. Dragging it moves the slot, and approval schedules it there.
+    # A post still in review or production has a time set for it, not a publish
+    # time. Dragging it moves that time, and approval schedules it there.
     if pp.scheduled_at is None and pp.planned_at is not None and pp.status in _PLANNED_STATUSES:
         return _move_planned_slot(request, workspace, pp, new_datetime_str)
 

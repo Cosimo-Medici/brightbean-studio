@@ -697,7 +697,7 @@ class TestReviewPages:
             for marker in markers:
                 assert marker in r.content, (content_type, marker)
             assert b"Fed note" in r.content  # sources
-            assert b"If you approve, it goes out on LinkedIn" in r.content  # planned slot
+            assert b"Nothing is scheduled. If you approve it, it goes out on " in r.content  # set time
             assert b"data-approve" in r.content
             assert b'id="review-composer"' in r.content
             # One message box and one Approve button: no pickers, checkboxes, or second form.
@@ -717,13 +717,16 @@ class TestReviewPages:
         PlatformPost.objects.filter(post=post).update(planned_at=slot)
         offset = slot.astimezone(ZoneInfo("America/New_York")).strftime("%H:%M")
         assert offset in ("12:15", "13:15")
+        clock = {"12:15": "12:15 p.m.", "13:15": "1:15 p.m."}[offset]
 
         page = owner_client.get(_url("item", workspace, post)).content.decode()
-        assert f"at {offset}" in page and "at 17:15" not in page
+        assert f"at {clock}, the time set for it" in page and "5:15 p.m." not in page
         board = owner_client.get(_url("board", workspace)).content.decode()
-        assert f", {offset}" in board
+        assert f"held for {slot.astimezone(ZoneInfo('America/New_York')):%a %-d %b}, {offset}" in board
         r = owner_client.post(_url("approve", workspace, post), follow=True)
-        assert f"at {offset} E" in r.content.decode()  # "scheduled for … at 12:15 EST"
+        assert f"scheduled for {slot.astimezone(ZoneInfo('America/New_York')):%A, %-d %B} at {clock}" in (
+            r.content.decode()
+        )
 
     def test_board_places_items_in_their_columns(self, api, owner, owner_client, workspace, linkedin):
         ready = _submit(api, linkedin, source_id="ready-1")

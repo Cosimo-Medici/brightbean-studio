@@ -26,7 +26,7 @@
                     </div>
                     <p class="text-[13px] font-semibold text-stone-900 leading-snug">{{ card.title|truncatechars:90 }}</p>
                     <p class="mt-1.5 text-[11px] text-stone-500">
-                        {% if key == "production" %}Being written, nothing scheduled{% elif card.slot %}{% timezone workspace.effective_timezone|default:"UTC" %}{% if key == "ready" or key == "reworking" %}Proposed {% endif %}{{ card.slot|date:"D j M, H:i" }}{% endtimezone %}{% else %}No time proposed{% endif %}
+                        {% if key == "production" %}Being written, nothing scheduled{% elif key == "ready" or key == "reworking" %}{% if card.slot %}{% timezone workspace.effective_timezone|default:"UTC" %}Not scheduled, held for {{ card.slot|date:"D j M, H:i" }}{% endtimezone %}{% else %}Not scheduled. Approval takes the next open slot{% endif %}{% elif card.slot %}{% timezone workspace.effective_timezone|default:"UTC" %}{{ card.slot|date:"D j M, H:i" }}{% endtimezone %}{% else %}No time{% endif %}
                         · {{ card.platforms|join:", "|default:"No platform" }}
                     </p>
                 </a>

@@ -97,6 +97,10 @@ def _item_context(request, workspace, post):
         comment.is_producer = services.is_producer_user(comment.author)
 
     can_review = membership_permissions(request).get("approve_posts", False)
+    # Versions the Approve button covers. While the agent works they wait in rework and the button is off.
+    approve_targets = [
+        pp for pp in pps if pp.status in services.APPROVABLE_STATES or (working and pp.status == "changes_requested")
+    ]
     return {
         "workspace": workspace,
         "post": post,
@@ -109,12 +113,9 @@ def _item_context(request, workspace, post):
         "column": services.board_column([pp.status for pp in pps], len(open_statuses)),
         "working": working,
         "thread": thread,
-        # Versions the Approve button covers. While the agent works they wait in rework and the button is off.
-        "approve_targets": [
-            pp
-            for pp in pps
-            if pp.status in services.APPROVABLE_STATES or (working and pp.status == "changes_requested")
-        ],
+        "approve_targets": approve_targets,
+        # What approval does with each version: its set time, or the next open slot as it stands now.
+        "slot_notes": services.next_slot_notes(post, approve_targets) if can_review and approve_targets else [],
         "can_review": can_review,
         # The agent can change an item it made, while a version is still in review or rework.
         "can_chat": bool(can_review and item and any(pp.status in services.FEEDBACK_STATES for pp in pps)),
@@ -187,7 +188,7 @@ def message(request, workspace_id, post_id):
 @require_permission("approve_posts")
 @require_POST
 def approve(request, workspace_id, post_id):
-    """Approve every version that is waiting, and schedule each at its planned slot."""
+    """Approve every version that is waiting, and schedule each at its set time or in the next open slot."""
     workspace = _workspace(request, workspace_id)
     post = _post(workspace, post_id)
     perms = membership_permissions(request)
