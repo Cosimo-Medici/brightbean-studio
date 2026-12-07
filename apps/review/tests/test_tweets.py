@@ -91,10 +91,15 @@ class TestSubmit:
         _send(api, [_row(1, text="The agent's later wording.")])
         assert Tweet.objects.get(id=tweet_id).text == "My own wording."
 
-    def test_a_tweet_over_the_limit_or_empty_is_refused(self, api):
-        for text in ["x" * 281, "  "]:
-            r = _post_json(api, "/api/v1/review/tweets", {"tweets": [_row(1, text=text)]})
-            assert r.status_code == 422, r.content
+    def test_an_over_limit_tweet_arrives_as_a_draft_but_an_empty_one_is_refused(self, api):
+        text = "x" * 281
+        tweet_id = _send(api, [_row(1, text=text)])["tweets"][0]["id"]
+        tweet = Tweet.objects.get(id=tweet_id)
+        assert (tweet.text, tweet.status) == (text, "review")
+        assert _claim(api) is None
+        r = _post_json(api, "/api/v1/review/tweets", {"tweets": [_row(2, text="  ")]})
+        assert r.status_code == 422, r.content
+        assert Tweet.objects.count() == 1
         assert tweets.weighted_length("abc https://example.com/a/very/long/path?with=query") == 27
 
     def test_submit_needs_the_submit_scope(self, workspace, owner, linkedin):
@@ -131,9 +136,13 @@ class TestPage:
         assert r.status_code == 200
         assert Tweet.objects.get(id=tweet_id).text == "Shorter, in my words.\n\nSecond line."
         assert "Edited by you" in r.content.decode()
-        too_long = _act(owner_client, workspace, tweet_id, "save", text="x" * 300)
-        assert too_long.status_code == 422
-        assert "300 characters" in too_long.content.decode()
+        longer = _act(owner_client, workspace, tweet_id, "save", text="x" * 300)
+        assert longer.status_code == 200
+        assert Tweet.objects.get(id=tweet_id).text == "x" * 300
+        assert "300 of 280 characters" in longer.content.decode()
+        assert _claim(api) is None
+        assert _act(owner_client, workspace, tweet_id, "save", text="  ").status_code == 422
+        assert Tweet.objects.get(id=tweet_id).text == "x" * 300
 
     def test_discard_and_bring_back(self, api, owner_client, workspace):
         tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
@@ -155,6 +164,34 @@ class TestPage:
 
 @pytest.mark.django_db
 class TestApproveAndPost:
+    @pytest.mark.parametrize("connected", [False, True])
+    @pytest.mark.parametrize("supplied_text", [False, True])
+    @pytest.mark.parametrize("text", ["x" * 281, "\u754c" * 141])
+    def test_over_limit_text_never_creates_a_post_or_mac_job(
+        self, api, owner_client, workspace, x_account, connected, supplied_text, text
+    ):
+        from apps.composer.models import PlatformPost, Post
+
+        if not connected:
+            x_account.connection_status = "disconnected"
+            x_account.save(update_fields=["connection_status"])
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        assert _act(owner_client, workspace, tweet_id, "save", text=text).status_code == 200
+        r = _act(owner_client, workspace, tweet_id, "approve", **({"text": text} if supplied_text else {}))
+        assert r.status_code == 422 and "characters" in r.content.decode()
+        tweet = Tweet.objects.get(id=tweet_id)
+        assert (tweet.text, tweet.status, tweet.decided_by_id, tweet.platform_post_id) == (text, "review", None, None)
+        assert not Post.objects.exists() and not PlatformPost.objects.exists()
+        assert _claim(api) is None
+
+    def test_empty_approval_keeps_the_existing_draft(self, api, owner_client, workspace):
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        r = _act(owner_client, workspace, tweet_id, "approve", text=" \n ")
+        assert r.status_code == 422 and "empty" in r.content.decode()
+        tweet = Tweet.objects.get(id=tweet_id)
+        assert (tweet.text, tweet.status) == (_row()["text"], "review")
+        assert _claim(api) is None
+
     def test_nothing_is_claimed_before_approval(self, api):
         _send(api)
         assert _claim(api) is None
@@ -218,6 +255,45 @@ class TestApproveAndPost:
 
 @pytest.mark.django_db
 class TestRewrite:
+    def test_over_limit_edits_and_rewrite_results_stay_drafts(self, api, owner_client, workspace):
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        edited = "My expanded explanation. " * 20
+        r = _act(owner_client, workspace, tweet_id, "change", body="Make this fit.", text=edited)
+        assert r.status_code == 200 and "Being rewritten" in r.content.decode()
+        job = _claim(api)
+        assert (job["kind"], job["tweet"]["text"], job["tweet"]["change_request"]) == (
+            "rewrite", edited.strip(), "Make this fit."
+        )
+        rewritten = "A still lengthy revision. " * 20
+        done = _post_json(
+            api, f"/api/v1/review/tweets/{tweet_id}/rewritten",
+            {"claim_token": job["claim_token"], "text": rewritten},
+        )
+        assert done.status_code == 200, done.content
+        tweet = Tweet.objects.get(id=tweet_id)
+        assert (tweet.text, tweet.written_text, tweet.status, tweet.change_request, tweet.claim_token) == (
+            rewritten.strip(), rewritten.strip(), "review", "", None
+        )
+        assert _claim(api) is None
+        assert _act(owner_client, workspace, tweet_id, "approve").status_code == 422
+
+    def test_blank_rewrite_input_preserves_the_saved_text_and_empty_output_is_refused(
+        self, api, owner_client, workspace
+    ):
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        assert _act(owner_client, workspace, tweet_id, "change", body="Shorter.", text="  ").status_code == 200
+        job = _claim(api)
+        assert job["tweet"]["text"] == _row()["text"]
+        done = _post_json(
+            api, f"/api/v1/review/tweets/{tweet_id}/rewritten",
+            {"claim_token": job["claim_token"], "text": "  "},
+        )
+        assert done.status_code == 422, done.content
+        tweet = Tweet.objects.get(id=tweet_id)
+        assert (tweet.text, tweet.status, tweet.change_request, str(tweet.claim_token)) == (
+            _row()["text"], "review", "Shorter.", job["claim_token"]
+        )
+
     def test_a_requested_change_goes_to_the_mac_and_comes_back(self, api, owner_client, workspace):
         tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
         r = _act(

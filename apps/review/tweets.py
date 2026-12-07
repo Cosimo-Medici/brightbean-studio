@@ -54,12 +54,13 @@ def _clean(text) -> str:
     return "\n".join(line.rstrip() for line in str(text or "").replace("\r\n", "\n").strip().split("\n"))
 
 
-def _check_text(text: str, max_chars: int) -> str:
+def _check_text(text: str, max_chars: int | None = None) -> str:
+    """Drafts must be nonempty; only approval enforces X's character limit."""
     text = _clean(text)
     if not text:
         raise ReviewError("The tweet is empty.")
     length = weighted_length(text)
-    if length > max_chars:
+    if max_chars is not None and length > max_chars:
         raise ReviewError(f"The tweet is {length} characters, and X takes {max_chars}.")
     return text
 
@@ -96,7 +97,7 @@ def submit(workspace, rows: list[dict]) -> dict:
             if not source_id:
                 raise ReviewError(f"Tweet {n} has no source ID.")
             max_chars = int(row.get("max_chars") or 280)
-            text = _check_text(row.get("text"), max_chars)
+            text = _check_text(row.get("text"))
             context = row.get("context") if isinstance(row.get("context"), dict) else {}
             image = _image(row.get("image_base64"))
             tweet = Tweet.objects.select_for_update().filter(workspace=workspace, source_id=source_id).first()
@@ -227,7 +228,7 @@ def rewritten(
 ) -> Tweet:
     """Store the rewrite. The rewrite's picture replaces the old one; a rewrite with no picture leaves the tweet with none."""
     tweet = _claimed(workspace, tweet_id, claim_token)
-    tweet.text = tweet.written_text = _check_text(text, tweet.max_chars)
+    tweet.text = tweet.written_text = _check_text(text)
     if isinstance(context, dict) and context:
         tweet.context = context
     tweet.image, tweet.image_on = _image(image_base64), True
@@ -275,7 +276,7 @@ def _editable(tweet: Tweet) -> None:
 def save_text(tweet: Tweet, text: str) -> Tweet:
     tweet = Tweet.objects.select_for_update().get(id=tweet.id)
     _editable(tweet)
-    tweet.text = _check_text(text, tweet.max_chars)
+    tweet.text = _check_text(text)
     tweet.save(update_fields=["text", "updated_at"])
     return tweet
 
@@ -289,8 +290,7 @@ def approve(tweet: Tweet, user, text: str | None = None) -> Tweet:
     """
     tweet = Tweet.objects.select_for_update().get(id=tweet.id)
     _editable(tweet)
-    if text is not None:
-        tweet.text = _check_text(text, tweet.max_chars)
+    tweet.text = _check_text(tweet.text if text is None else text, tweet.max_chars)
     tweet.status, tweet.decided_by, tweet.failure_reason, tweet.change_note = S.APPROVED, user, "", ""
     tweet.claim_token, tweet.claim_expires_at, tweet.platform_post = None, None, None
     account = x_account(tweet.workspace)
@@ -402,7 +402,7 @@ def request_change(tweet: Tweet, body: str, text: str | None = None) -> Tweet:
     if not body:
         raise ReviewError("Say what to change.")
     if text is not None and _clean(text):
-        tweet.text = _check_text(text, tweet.max_chars)
+        tweet.text = _check_text(text)
     tweet.change_request, tweet.change_note, tweet.claim_token = body, "", None
     tweet.save(update_fields=["text", "change_request", "change_note", "claim_token", "updated_at"])
     return tweet
