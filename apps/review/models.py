@@ -12,6 +12,8 @@ Models:
     IdeaOutput - One format (LinkedIn post, tweet, or essay) written from one idea.
     Tweet - One tweet for the owner's X account, reviewed on the Tweets page.
     Essay - One long-form essay for Substack and Medium, reviewed on the Essays page.
+    EssayPublishJob - One browser job the Mac runs for an essay on Substack or Medium (phase 8).
+    EssayPublishSetup - The Substack and Medium settings the Mac reports in its claim call (phase 8).
     EditCheck - The checks the Mac runs on a text the owner edited in place.
 """
 
@@ -593,9 +595,7 @@ class Essay(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="essays")
-    idea = models.ForeignKey(
-        "composer.Idea", on_delete=models.SET_NULL, null=True, blank=True, related_name="essays"
-    )
+    idea = models.ForeignKey("composer.Idea", on_delete=models.SET_NULL, null=True, blank=True, related_name="essays")
     source_id = models.CharField(max_length=255)
     title = models.CharField(max_length=300)
     subtitle = models.CharField(max_length=300, blank=True, default="")
@@ -647,8 +647,20 @@ class Essay(models.Model):
     decided_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
+    # Phase 8: the Mac schedules the essay on Substack through the owner's Chrome and imports it into Medium the
+    # next day (``essay_publishing``). Every column is nullable, so the migration can run before the code.
+    # The Substack draft's edit address, once the Mac made the draft.
+    substack_draft_url = models.CharField(max_length=1024, null=True, blank=True)
+    # The time Substack holds the essay for, as the Mac read it back from Substack. Empty: not scheduled there.
+    substack_scheduled_at = models.DateTimeField(null=True, blank=True)
+    # "Also publish on Medium". Empty means on, the default; False means the owner turned it off.
+    medium_enabled = models.BooleanField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    @property
+    def medium_on(self) -> bool:
+        return self.medium_enabled is not False
 
     class Meta:
         db_table = "review_essay"
@@ -658,6 +670,94 @@ class Essay(models.Model):
 
     def __str__(self):
         return f"Essay({self.status}): {self.title[:40]}"
+
+
+class EssayPublishJob(models.Model):
+    """One browser job the Mac runs for an essay through the owner's signed-in Chrome (EXE-282 phase 8).
+
+    ``substack-schedule`` makes the Substack draft and sets Substack's own scheduler to the essay's time.
+    ``substack-update`` makes the draft match the hub after Change time, Unschedule, or a text edit.
+    ``substack-verify`` opens the public page after the essay's time and reports its address.
+    ``medium-import`` imports the published essay into Medium the next day and publishes the story.
+    The Mac claims each one through the one claim call, as the kind ``publish``.
+    """
+
+    class Kind(models.TextChoices):
+        SUBSTACK_SCHEDULE = "substack-schedule", "Schedule on Substack"
+        SUBSTACK_UPDATE = "substack-update", "Update Substack"
+        SUBSTACK_VERIFY = "substack-verify", "Check the Substack page"
+        MEDIUM_IMPORT = "medium-import", "Import into Medium"
+
+    class Status(models.TextChoices):
+        QUEUED = "queued", "Queued"
+        CLAIMED = "claimed", "Claimed"
+        DONE = "done", "Done"
+        FAILED = "failed", "Failed"
+        CANCELED = "canceled", "Canceled"
+
+    OPEN_STATUSES = (Status.QUEUED, Status.CLAIMED)
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="essay_publish_jobs")
+    essay = models.ForeignKey(Essay, on_delete=models.CASCADE, related_name="publish_jobs")
+    kind = models.CharField(max_length=24, choices=Kind.choices)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.QUEUED)
+    # For an update: what changed on the hub ("time", "unschedule", "text"). The Mac makes the whole draft match.
+    changes = models.JSONField(default=list, blank=True)
+    # The job waits until this time: the essay's time plus a few minutes to check the page, or the next morning.
+    not_before = models.DateTimeField(null=True, blank=True)
+    # The checks a verify job has made.
+    attempt = models.PositiveIntegerField(default=0)
+    # What the hub asked for when the Mac claimed it: the essay's time (empty: unscheduled), and the text's
+    # fingerprint. A result that no longer matches the essay queues an update.
+    target_at = models.DateTimeField(null=True, blank=True)
+    target_text = models.CharField(max_length=64, blank=True, default="")
+    claim_token = models.UUIDField(null=True, blank=True)
+    claim_expires_at = models.DateTimeField(null=True, blank=True)
+    claim_count = models.PositiveIntegerField(default=0)
+    # Where a failed job stopped, and why, in plain words.
+    step = models.CharField(max_length=200, blank=True, default="")
+    reason = models.TextField(blank=True, default="")
+    # What the Mac reported: the draft's address, the time it read back, the public address, the Medium story.
+    result = models.JSONField(default=dict, blank=True)
+    alert_dismissed_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    completed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "review_essay_publish_job"
+        ordering = ["created_at"]
+        indexes = [
+            models.Index(fields=["workspace", "status", "not_before"], name="idx_essayjob_ws_status"),
+            models.Index(fields=["essay", "kind", "status"], name="idx_essayjob_essay_kind"),
+        ]
+
+    def __str__(self):
+        return f"EssayPublishJob({self.kind}, {self.status})"
+
+
+class EssayPublishSetup(models.Model):
+    """What the Mac reports about its essay publishing settings in each claim call (EXE-282 phase 8).
+
+    The Substack publication's address and the Medium account live in a file on the Mac, with no credentials: the
+    browser steps use the owner's signed-in Chrome. An empty ``substack_url`` means the file isn't filled in, and
+    essays keep the manual handoff.
+    """
+
+    workspace = models.OneToOneField(
+        "workspaces.Workspace", on_delete=models.CASCADE, related_name="essay_publish_setup", primary_key=True
+    )
+    substack_url = models.CharField(max_length=1024, blank=True, default="")
+    medium_account = models.CharField(max_length=200, blank=True, default="")
+    config_file = models.CharField(max_length=1024, blank=True, default="")
+    reported_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "review_essay_publish_setup"
 
 
 class EditCheck(models.Model):

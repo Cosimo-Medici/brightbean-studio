@@ -67,7 +67,7 @@ from apps.api.middleware import log_audit_entry
 from apps.api.routers.posts import _resolve_account
 from apps.composer.models import Idea, Post
 
-from . import chat, edits, essays, ideas, jobs, services, show, tweets
+from . import chat, edits, essay_publishing, essays, ideas, jobs, services, show, tweets
 from .models import ReviewItem, RevisionRequest, WorkspaceChatRequest
 from .services import ItemContent, PlatformVersionInput, ReviewError
 
@@ -844,7 +844,7 @@ def ideas_argument(request, idea_id: uuid.UUID, payload: ArgumentIn):
 
 @router.post("/chat/ideas/{idea_id}/also", response=dict, summary="Write a written idea in one more format")
 def chat_idea_also(request, idea_id: uuid.UUID, payload: ChatAlsoIn):
-    """"Also write the Apple post as a tweet": queues the format from the idea's shared argument (phase 6)."""
+    """ "Also write the Apple post as a tweet": queues the format from the idea's shared argument (phase 6)."""
     enforce_http_rate_limits(request, is_write=True)
     _require_any(request, "claim_revisions")
     _origin, user, _perms_ = _acting(request, payload.request_id)
@@ -920,9 +920,7 @@ def _essay_body(essay) -> dict:
 def outputs_essay(request, output_id: uuid.UUID, payload: OutputEssayIn):
     """The essay with the tweet that introduces it, and the LinkedIn post the Mac submitted for it."""
     data = {"essay": payload.essay, "tweet": payload.tweet, "intro_post_id": payload.intro_post_id}
-    body = _output_outcome(
-        request, "essay", essays.written, output_id, payload.claim_token, data, payload.written_from
-    )
+    body = _output_outcome(request, "essay", essays.written, output_id, payload.claim_token, data, payload.written_from)
     from .models import IdeaOutput
 
     out = IdeaOutput.objects.select_related("essay").get(id=output_id)
@@ -986,7 +984,11 @@ def _publisher(essay):
     return membership.user if membership else None
 
 
-@router.post("/essays/{essay_id}/published", response=dict, summary="Save the essay's address and schedule the pieces the owner scheduled")
+@router.post(
+    "/essays/{essay_id}/published",
+    response=dict,
+    summary="Save the essay's address and schedule the pieces the owner scheduled",
+)
 def essays_published(request, essay_id: uuid.UUID, payload: EssayPublishedIn):
     """The same step as "Published at" on the essay's page. Phase 8's Chrome step sends the address here."""
     enforce_http_rate_limits(request, is_write=True)
@@ -1000,6 +1002,115 @@ def essays_published(request, essay_id: uuid.UUID, payload: EssayPublishedIn):
         _raise(exc)
     log_audit_entry(request, action="review.essays.published", target_id=essay.id, status_code=200)
     return {**_essay_body(essay), "outcomes": outcomes}
+
+
+class EssayJobDoneIn(Schema):
+    claim_token: uuid.UUID
+    # draft_url, scheduled_at (ISO 8601 with its zone), unscheduled, cartoon_missing, public_url, story_url,
+    # edit_url, picture_missing, canonical.
+    result: dict = {}
+
+
+class EssayJobFailIn(Schema):
+    claim_token: uuid.UUID
+    reason: str
+    step: str = ""
+    result: dict = {}
+
+
+class ChatEssayMediumIn(ChatActionIn):
+    on: bool = True
+    today: bool = False
+
+
+def _essay_job_outcome(request, action, fn, *args, **kwargs):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    try:
+        job = fn(request.api_key.workspace, *args, **kwargs)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action=f"review.essay_jobs.{action}", target_id=job.id, status_code=200)
+    return {"job": {"id": str(job.id), "kind": job.kind, "status": job.status}, **_essay_body(job.essay)}
+
+
+@router.post("/essay-jobs/{job_id}/done", response=dict, summary="Report that a Substack or Medium job finished")
+def essay_jobs_done(request, job_id: uuid.UUID, payload: EssayJobDoneIn):
+    """Phase 8. A Substack job reports the draft's address and the time it read back; the hub refuses a time that
+    isn't the essay's time and records the job as failed. A check reports after ``/published``. Medium reports the
+    story's address."""
+    return _essay_job_outcome(request, "done", essay_publishing.done, job_id, payload.claim_token, payload.result)
+
+
+@router.post("/essay-jobs/{job_id}/fail", response=dict, summary="Report that a Substack or Medium job didn't finish")
+def essay_jobs_fail(request, job_id: uuid.UUID, payload: EssayJobFailIn):
+    """Phase 8. ``step`` is where the job stopped. A check of the public page runs three times, ten minutes apart,
+    before the alert."""
+    return _essay_job_outcome(
+        request,
+        "fail",
+        essay_publishing.failed,
+        job_id,
+        payload.claim_token,
+        reason=payload.reason,
+        step=payload.step,
+        result=payload.result,
+    )
+
+
+@router.get("/essays/{essay_id}/cartoon", response=dict, summary="The essay's cartoon, for the Mac's browser step")
+def essays_cartoon(request, essay_id: uuid.UUID):
+    """The cartoon as base64, with its file name and type. The Mac saves it in the browser step's own folder and
+    uploads it to the Substack draft."""
+    import base64
+
+    enforce_http_rate_limits(request, is_write=False)
+    _require_any(request, "claim_revisions")
+    essay = _get_essay(request, essay_id)
+    if not essay.cartoon_id or not essay.cartoon.file:
+        raise HttpError(404, "This essay has no cartoon.")
+    try:
+        with essay.cartoon.file.open("rb") as handle:
+            data = handle.read()
+    except OSError as exc:
+        raise HttpError(404, "The cartoon file isn't in storage.") from exc
+    name = essay.cartoon.filename or essay.cartoon.file.name.rsplit("/", 1)[-1] or "cartoon.png"
+    return {
+        "filename": name,
+        "mime_type": essay.cartoon.mime_type or "image/png",
+        "alt_text": essay.cartoon_alt,
+        "base64": base64.b64encode(data).decode(),
+    }
+
+
+@router.post("/chat/essays/{essay_id}/publishing-retry", response=dict, summary="Try Substack or Medium again")
+def chat_essay_publishing_retry(request, essay_id: uuid.UUID, payload: ChatActionIn):
+    """ "Try Substack again": queue the essay's failed Substack job once more."""
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    _, user, _ = _acting(request, payload.request_id)
+    essay = _get_essay(request, essay_id)
+    try:
+        essay_publishing.retry_latest(essay, user, family="substack")
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.chat.essay_publishing_retry", target_id=essay.id, status_code=200)
+    return {**_essay_body(essay), "outcome": "Your Mac tries Substack again within a minute when it's on."}
+
+
+@router.post("/chat/essays/{essay_id}/medium", response=dict, summary="Turn Medium on or off for an essay")
+def chat_essay_medium(request, essay_id: uuid.UUID, payload: ChatEssayMediumIn):
+    """ "Don't put this essay on Medium" (``on`` false), or "import the essay to Medium today" (``today``)."""
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    _, user, _ = _acting(request, payload.request_id)
+    essay = _get_essay(request, essay_id)
+    try:
+        outcome = essay_publishing.set_medium(essay, payload.on, today=payload.today, user=user)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.chat.essay_medium", target_id=essay.id, status_code=200)
+    return {**_essay_body(essay), "outcome": outcome}
 
 
 @router.post("/chat/essays/{essay_id}/schedule", response=dict, summary="Schedule an essay, at the default or a time")
@@ -1199,6 +1310,9 @@ class JobClaimIn(Schema):
     shared_argument: bool = False
     # True from a Mac that writes essays (EXE-282 phase 7). Only such a Mac gets an essay as a write job.
     essays: bool = False
+    # The Mac's essay publishing settings (EXE-282 phase 8): substack_url, medium_account, config_file. Only a Mac
+    # that names a Substack publication here gets a publish job. An empty substack_url keeps the manual handoff.
+    essay_publish: dict | None = None
 
 
 class CheckResultIn(Schema):
@@ -1225,6 +1339,8 @@ def jobs_claim(request, payload: JobClaimIn):
     if unknown:
         raise HttpError(422, f"Unknown job kinds: {', '.join(unknown)}. The kinds are {', '.join(jobs.KINDS)}.")
     workspace = request.api_key.workspace
+    if payload.essay_publish is not None:
+        essay_publishing.record_setup(workspace, payload.essay_publish)
     claimed = jobs.claim_next(
         workspace,
         allowed_account_ids=_allowed_ids(request),
@@ -1238,6 +1354,7 @@ def jobs_claim(request, payload: JobClaimIn):
         write_claim_seconds=payload.write_claim_seconds,
         shared_argument=payload.shared_argument,
         essays_enabled=payload.essays,
+        essay_publish=payload.essay_publish,
     )
     if claimed is None:
         return {"job": None}
@@ -1253,6 +1370,8 @@ def jobs_claim(request, payload: JobClaimIn):
         body, target = ideas.write_job_body(value), value.id
     elif kind == "essay":
         body, target = essays.change_job_body(value), value.id
+    elif kind == "publish":
+        body, target = essay_publishing.job_body(value), value.id
     else:
         body, target = {"check": edits.payload(value)}, value.id
     log_audit_entry(request, action=f"review.jobs.claim_{kind}", target_id=target, status_code=200)

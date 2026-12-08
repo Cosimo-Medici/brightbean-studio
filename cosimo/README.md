@@ -503,6 +503,66 @@ and it never asks for the kind `essay`. Against an older hub, the Mac's claim
 with the kind `essay` gets 422, and the Mac drops that kind for 10 minutes and
 claims the rest; the older hub refuses an essay pick, as before.
 
+## Essays on Substack and Medium — EXE-282 phase 8, 8 December 2026
+
+The Mac publishes a scheduled essay on Substack through Eliot's signed-in
+Chrome, checks the public page at the essay's time, and imports the essay into
+Medium the next morning. Neither service has a publishing API the hub can use.
+The content engine's `weekly-posts/README.md`, "Publishing essays", describes
+the Mac's side, and its `runbooks/publish.md` lists each alert and what to do.
+
+- **The jobs.** `review_essay_publish_job` holds one row per job, of four kinds:
+  `substack-schedule` (Schedule), `substack-update` (Change time, Unschedule, a
+  direct edit, or a chat change to a scheduled essay), `substack-verify` (the
+  essay's time plus five minutes), and `medium-import` (8:00 a.m. New York
+  time the day after the essay is published, `MEDIUM_IMPORT_TIME`).
+  `apps/review/essay_publishing.py` queues, claims, and ends them. One job
+  runs at a time per essay; changes while one waits merge into one update, and
+  a change made while the Mac runs a job queues one more update after it.
+- **The claim.** The Mac's one claim call takes the kind `publish`, and its
+  body `essay_publish` reports the Mac's settings: `substack_url`,
+  `medium_account`, and `config_file`. The hub stores them in
+  `review_essay_publish_setup` (on change, or every 10 minutes) and gives a
+  `publish` job only to a Mac that names a publication. Without one, Schedule
+  queues nothing, and the essay page says "Substack isn't set up on the Mac
+  yet" with the file to edit.
+- **The routes.** `POST /api/v1/review/essay-jobs/{id}/done` and `/fail` end
+  a claimed job. For Substack, `done` carries the draft's address and the time
+  Substack shows; a time more than a minute from the essay's time fails the job
+  instead, and the page says what Substack holds. A check reports the public
+  address through `POST /api/v1/review/essays/{id}/published` first: that call
+  marks the essay published and releases the introduction pieces, and nothing
+  else does. `GET /api/v1/review/essays/{id}/cartoon` gives the Mac the cartoon.
+- **The essay page.** A "Substack and Medium" section shows the Substack state
+  ("Scheduled on Substack for Wednesday, 16 December at 8:00 a.m." with the
+  draft link, or "Updating Substack"), the Medium state, and the "Also publish
+  on Medium" switch, on by default (`Essay.medium_enabled`, null means on).
+  While Substack holds the essay at its time the state is "Publishing on
+  Substack", and the paste-ready view folds under "Publish by hand instead".
+- **Alerts.** A failed job shows on the Scheduled page and the essay page with
+  the step it reached, the reason, its links, **Try again**, and **Dismiss**,
+  and the chat posts the same sentence. A check that finds no live page runs
+  three times, ten minutes apart, before "Substack didn't publish the essay at
+  its time"; the pieces stay held, and the essay is "Ready to publish" by hand.
+- **The hub chat.** Each essay in the chat calendar carries `substack`,
+  `medium`, and `publishing_alerts`, for "is the essay on Substack?". "Try
+  Substack again" calls `POST /api/v1/review/chat/essays/{id}/publishing-retry`;
+  "don't put this essay on Medium" and "import the essay to Medium today" call
+  `/chat/essays/{id}/medium` with `on` and `today`.
+
+Deploy order: run migration `review.0015_essay_publishing` (it follows
+`review.0014_essay_intro_schedule`): two tables, `review_essay_publish_job` and
+`review_essay_publish_setup`, and three nullable `review_essay` columns,
+`substack_draft_url`, `substack_scheduled_at`, and `medium_enabled`, with no
+data change. Deploy the hub, then update the content engine on the Mac. Either
+side can go first. An older Mac never sends `essay_publish`, so the hub queues
+no Substack job and the essay page offers the manual handoff, as in phase 7.
+When the Mac first names a publication, the hub queues Substack for each essay
+already scheduled with no draft whose time is at least 30 minutes away
+(`CATCH_UP_MARGIN`).
+Against an older hub, the Mac's claim with the kind `publish` gets 422, and the
+Mac drops that kind for 10 minutes; the older hub ignores `essay_publish`.
+
 ## Content-engine handoff
 
 ```sh

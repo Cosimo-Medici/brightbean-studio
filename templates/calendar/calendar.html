@@ -345,9 +345,11 @@
 
 {% block content %}
 {% include "calendar/partials/failure_alert.html" %}
+{% if essays_ready or essay_alerts %}{% include "review/partials/styles.html" %}{% include "review/partials/essay_styles.html" %}{% endif %}
+{% comment %}Essays the Mac couldn't put on Substack or Medium, with Try again (EXE-282 phase 8).{% endcomment %}
+{% include "review/partials/essay_publish_alerts.html" with from_calendar=True can_act=can_dismiss_failures %}
 {% if essays_ready %}
 {% comment %}Essays whose time has come: copy each into Substack, then save its address (EXE-282 phase 7).{% endcomment %}
-{% include "review/partials/styles.html" %}{% include "review/partials/essay_styles.html" %}
 {% for ev in essays_ready %}{% include "review/partials/essay_handoff.html" with e=ev.essay hv=ev from_calendar=True %}{% endfor %}
 {% endif %}
 <div id="publish-body" class="flex-1 flex flex-col min-h-0">

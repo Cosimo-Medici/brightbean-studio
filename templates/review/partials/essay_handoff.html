@@ -2,12 +2,13 @@
 The paste-ready view of an essay (EXE-282 phase 7). Until phase 8 posts essays from Chrome, the owner copies each
 part into Substack, downloads the cartoon for the header, then saves the address under "Published at". The Copy
 buttons run from the script below, which carries the page's nonce: the hosted hub blocks inline handlers.
-Context: e (the essay), hv (essay_views.handoff_view), from_calendar (true on the Scheduled page).
+Context: e (the essay), hv (essay_views.handoff_view), from_calendar (true on the Scheduled page), by_hand (true
+when the Mac publishes it on Substack and this is the fallback, phase 8).
 {% endcomment %}
 {% with eid=e.id|stringformat:"s" %}
 <section class="essay-handoff {% if from_calendar %}mb-4{% endif %}" data-essay-handoff="{{ e.id }}" aria-label="Ready to publish: {{ e.title }}">
     <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h2 class="text-sm font-semibold text-orange-900">{% if e.status == "published" %}Published{% else %}Ready to publish{% endif %}: <a class="underline" href="{{ hv.page_url }}">{{ e.title }}</a></h2>
+        <h2 class="text-sm font-semibold text-orange-900">{% if e.status == "published" %}Published{% elif by_hand %}Publish by hand{% else %}Ready to publish{% endif %}: <a class="underline" href="{{ hv.page_url }}">{{ e.title }}</a></h2>
         {% if hv.when %}<span class="text-xs text-orange-800">{% if e.status == "published" %}Its time was {{ hv.when }}.{% else %}Its time was {{ hv.when }}, New York time.{% endif %}</span>{% endif %}
     </div>
     {% if e.status != "published" %}

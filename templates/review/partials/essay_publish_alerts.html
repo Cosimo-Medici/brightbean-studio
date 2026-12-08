@@ -1,0 +1,43 @@
+{% comment %}
+The Substack and Medium alerts for essays (EXE-282 phase 8): a job the Mac couldn't finish, with the step it reached
+and the reason, Try again, and the links to the Substack draft and to the paste-ready view; or a job that left the
+cartoon out, with the cartoon to download. Plain forms, no script.
+Context: essay_alerts (essay_publishing.alert_view rows), from_calendar, can_act (the owner can act on them).
+{% endcomment %}
+{% if essay_alerts %}
+<section class="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3" role="alert" aria-label="Essays on Substack and Medium" data-essay-alerts>
+    {% if from_calendar %}<h2 class="text-sm font-semibold text-red-800">{% if essay_alerts|length == 1 %}One essay needs you on Substack or Medium{% else %}{{ essay_alerts|length }} essays need you on Substack or Medium{% endif %}</h2>{% endif %}
+    <ul class="{% if from_calendar %}mt-2 {% endif %}flex flex-col gap-3">
+        {% for v in essay_alerts %}
+        <li class="text-sm text-red-900" data-essay-alert="{{ v.a.kind }}" data-job="{{ v.a.job_id }}">
+            <p><span class="font-semibold" data-alert-headline>{{ v.a.headline }}{% if v.a.links and v.a.cartoon %}:{% else %}.{% endif %}</span>
+                {% if from_calendar %}<a class="underline" href="{{ v.essay_url }}">{{ v.a.essay.title }}</a>{% endif %}</p>
+            {% for d in v.a.detail %}<p class="text-red-800" data-alert-detail>{{ d }}</p>{% endfor %}
+            <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+                {% for label, url in v.a.links %}
+                <a class="font-semibold underline" href="{{ url }}"{% if url|slice:":4" == "http" %} target="_blank" rel="noopener noreferrer"{% endif %} data-alert-link>{{ label }}</a>
+                {% endfor %}
+                {% if v.cartoon_download %}<a class="font-semibold underline" href="{{ v.cartoon_download }}" data-alert-cartoon>Download the cartoon</a>{% endif %}
+                {% if can_act %}
+                <span class="ml-auto"></span>
+                {% if v.retry_url %}
+                <form method="post" action="{{ v.retry_url }}">
+                    {% csrf_token %}
+                    <input type="hidden" name="job" value="{{ v.a.job_id }}">
+                    {% if from_calendar %}<input type="hidden" name="next" value="calendar">{% endif %}
+                    <button type="submit" class="review-btn" data-try-again>Try again</button>
+                </form>
+                {% endif %}
+                <form method="post" action="{{ v.dismiss_url }}">
+                    {% csrf_token %}
+                    <input type="hidden" name="job" value="{{ v.a.job_id }}">
+                    {% if from_calendar %}<input type="hidden" name="next" value="calendar">{% endif %}
+                    <button type="submit" class="text-xs font-semibold text-red-700 hover:underline" data-dismiss-alert>Dismiss</button>
+                </form>
+                {% endif %}
+            </div>
+        </li>
+        {% endfor %}
+    </ul>
+</section>
+{% endif %}

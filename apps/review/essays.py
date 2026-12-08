@@ -10,9 +10,11 @@ The essay has its own page. A direct edit there saves at once and keeps the sche
 checks that need no model (``check_text``). A change the owner asks for in the essay's chat goes to GPT on the Mac
 (the job kind ``essay``) and returns a scheduled essay to review.
 
-The essay's default time is the next open Wednesday at 8:00 a.m. New York time, one essay a Wednesday. At that
-time it is "Ready to publish": until phase 8 posts it from Chrome, the owner copies it into Substack and saves its
-address under "Published at" (``published``).
+The essay's default time is the next open Wednesday at 8:00 a.m. New York time, one essay a Wednesday. Since phase
+8, Schedule also queues the Substack job when the Mac has a Substack publication set up (``essay_publishing``): the
+Mac schedules it on Substack, checks the public page at its time, and reports the address. Without that setup, at
+its time it is "Ready to publish": the owner copies it into Substack and saves its address under "Published at"
+(``published``).
 
 Publishing the essay doesn't approve the LinkedIn post or the tweet that introduce it. Each one posts only after
 the owner presses Schedule on its own page. He can press it before the essay has its address: the piece is then
@@ -79,11 +81,17 @@ def is_ready_to_publish(essay: Essay, now: dt.datetime | None = None) -> bool:
 
 
 def state(essay: Essay, now: dt.datetime | None = None) -> str:
-    """``review``, ``changing``, ``scheduled``, ``ready``, ``published``, or ``discarded``."""
+    """``review``, ``changing``, ``scheduled``, ``publishing``, ``ready``, ``published``, or ``discarded``.
+
+    ``publishing``: its time has come and Substack holds it (phase 8), so the Mac is checking the public page.
+    ``ready``: its time has come and the owner publishes it by hand.
+    """
+    from . import essay_publishing
+
     if essay.status == S.REVIEW and essay.change_request:
         return "changing"
     if is_ready_to_publish(essay, now):
-        return "ready"
+        return "publishing" if essay_publishing.on_substack(essay, now) else "ready"
     return essay.status
 
 
@@ -91,6 +99,7 @@ STATE_LABELS = {
     "review": "Ready for review",
     "changing": "Being changed",
     "scheduled": "Scheduled",
+    "publishing": "Publishing on Substack",
     "ready": "Ready to publish",
     "published": "Published",
     "discarded": "Discarded",
@@ -471,7 +480,15 @@ def schedule(essay: Essay, user, *, at: dt.datetime | None = None, now: dt.datet
         essay.status, essay.scheduled_at, essay.time_picked = S.SCHEDULED, when, at is not None
         essay.decided_by, essay.change_note = user, ""
         essay.save(update_fields=["status", "scheduled_at", "time_picked", "decided_by", "change_note", "updated_at"])
+    _sync(essay, "time", user)
     return essay
+
+
+def _sync(essay: Essay, change: str, user=None) -> None:
+    """Make Substack match the hub (phase 8). Nothing happens while the Mac has no Substack publication set up."""
+    from . import essay_publishing
+
+    essay_publishing.sync_substack(essay, change, user)
 
 
 def unschedule(essay: Essay) -> Essay:
@@ -482,6 +499,7 @@ def unschedule(essay: Essay) -> Essay:
             raise ReviewError("This essay isn't scheduled.", status=409)
         essay.status, essay.scheduled_at, essay.time_picked = S.REVIEW, None, False
         essay.save(update_fields=["status", "scheduled_at", "time_picked", "updated_at"])
+    _sync(essay, "unschedule")
     return essay
 
 
@@ -535,6 +553,7 @@ def save_edit(essay: Essay, user, *, title: str, subtitle: str, body: str) -> tu
             completed_at=now,
             created_by=user,
         )
+    _sync(essay, "text", user)
     return essay, check
 
 
@@ -553,7 +572,8 @@ def request_change(essay: Essay, body: str, user=None) -> Essay:
             raise ReviewError("GPT is already changing this essay. Ask for the next change after it arrives.", 409)
         essay.change_request, essay.change_note = body, ""
         essay.claim_token = essay.claim_expires_at = None
-        if essay.status == S.SCHEDULED:
+        was_scheduled = essay.status == S.SCHEDULED
+        if was_scheduled:
             essay.status, essay.scheduled_at, essay.time_picked = S.REVIEW, None, False
         essay.save(
             update_fields=[
@@ -567,6 +587,8 @@ def request_change(essay: Essay, body: str, user=None) -> Essay:
                 "updated_at",
             ]
         )
+    if was_scheduled:
+        _sync(essay, "unschedule", user)
     return essay
 
 
@@ -617,6 +639,10 @@ def published(
         essay.save(update_fields=["substack_url", "medium_url", "status", "published_at", "decided_by", "updated_at"])
     if not first:
         return essay, ["The addresses are saved."]
+    from . import essay_publishing
+
+    # The Substack jobs stop, and Medium imports the essay the next morning (phase 8).
+    essay_publishing.after_published(essay)
     tweet = Tweet.objects.filter(id=essay.intro_tweet_id).first() if essay.intro_tweet_id else None
     if tweet is not None and tweet.status in tweets.EDITABLE:
         with transaction.atomic():
@@ -760,6 +786,7 @@ def changed(workspace, essay_id, claim_token, *, title: str, subtitle: str, body
         essay.claim_token = essay.claim_expires_at = None
         essay.save()
     chat.agent_message(workspace, f'The essay "{essay.title}" is changed: {reply}', changed=True)
+    _sync(essay, "text")
     return essay
 
 
@@ -875,7 +902,9 @@ def writing_label(out: IdeaOutput, now: dt.datetime | None = None) -> str:
 
 
 def payload(essay: Essay, now: dt.datetime | None = None) -> dict:
-    """The essay as the Mac and the chat read it."""
+    """The essay as the Mac and the chat read it, with its Substack and Medium state (phase 8)."""
+    from . import essay_publishing
+
     now = now or timezone.now()
     tweet_at, tweet_picked = intro_tweet_time(essay, now)
     post_at, post_picked = intro_post_time(essay, now)
@@ -906,6 +935,7 @@ def payload(essay: Essay, now: dt.datetime | None = None) -> dict:
         "intro_tweet_scheduled": essay.intro_tweet_scheduled_at is not None,
         "url": url_for(essay),
         "created_at": essay.created_at.isoformat(),
+        **essay_publishing.chat_payload(essay, now),
     }
 
 
@@ -952,9 +982,10 @@ def chat_listing(workspace, now: dt.datetime | None = None) -> list[dict]:
 
 def waiting_count(workspace) -> int:
     """Essays waiting for the owner: ready for review, or ready to publish."""
+    from . import essay_publishing
+
     now = timezone.now()
-    return (
-        Essay.objects.filter(workspace=workspace)
-        .filter(Q(status=S.REVIEW, change_request="") | Q(status=S.SCHEDULED, scheduled_at__lte=now))
-        .count()
-    )
+    review = Essay.objects.filter(workspace=workspace, status=S.REVIEW, change_request="").count()
+    # An essay whose time has come is ready to publish by hand unless Substack holds it at that time (phase 8).
+    due = Essay.objects.filter(workspace=workspace, status=S.SCHEDULED, scheduled_at__lte=now)
+    return review + sum(1 for essay in due if not essay_publishing.on_substack(essay, now))

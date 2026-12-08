@@ -104,6 +104,10 @@ def sidebar_context(request):
         from apps.review import failures
 
         sidebar_failed_posts = failures.count(workspace)
+        # The Substack and Medium alerts on the Scheduled page count too (EXE-282 phase 8).
+        from apps.review import essay_publishing
+
+        sidebar_failed_posts += len(essay_publishing.alerts(workspace))
 
     # Pending approval count for badge
     sidebar_pending_approvals = 0

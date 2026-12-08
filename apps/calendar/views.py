@@ -765,6 +765,8 @@ def calendar_view(request, workspace_id):
         "failures": failures.listing(workspace),
         # Essays whose time has come: the paste-ready view and "Published at" (EXE-282 phase 7).
         "essays_ready": essay_views.ready_views(workspace),
+        # Essays the Mac couldn't put on Substack or Medium, with Try again (EXE-282 phase 8).
+        "essay_alerts": essay_views.alert_views(workspace),
         "can_dismiss_failures": membership_permissions(request).get("approve_posts", False),
         "mode": mode,
         "active_tab": active_tab,

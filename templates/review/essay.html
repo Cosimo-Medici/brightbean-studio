@@ -38,6 +38,8 @@
                 </form>
                 {% elif state == "changing" %}
                 <p class="text-sm font-semibold text-stone-700 essay-working" data-working>GPT is changing it on your Mac. Schedule it after the change arrives.</p>
+                {% elif state == "publishing" %}
+                <p class="text-sm font-semibold text-stone-700" data-publishing-now>Substack publishes it at its time. Your Mac checks the public page and saves its address.</p>
                 {% elif state == "ready" %}
                 <p class="text-sm font-semibold text-orange-800" data-ready>Its time has come. Copy it into Substack below, then save its address.</p>
                 {% elif state == "published" %}
@@ -46,8 +48,48 @@
             </div>
         </div>
 
+        {# Substack and Medium (EXE-282 phase 8): where the essay stands on each, the alerts, and the Medium switch. #}
+        {% if state != "discarded" %}
+        <section class="essay-card mt-4" aria-label="Substack and Medium" data-publishing>
+            <div class="essay-publishing">
+                <div class="min-w-0" data-substack>
+                    <h3>Substack</h3>
+                    {% if state == "published" and e.substack_url %}
+                    <p class="text-sm font-semibold text-stone-700" data-substack-state>Published on Substack.</p>
+                    <a class="review-link text-sm" href="{{ e.substack_url }}" target="_blank" rel="noopener noreferrer" data-substack-public>Open the Substack page</a>
+                    {% else %}
+                    {% if substack.label %}<p class="text-sm font-semibold text-stone-700{% if substack.working %} essay-working{% endif %}" data-substack-state>{{ substack.label }}</p>{% endif %}
+                    {% if substack.detail %}<p class="essay-note mt-1" data-substack-detail>{{ substack.detail }}</p>{% endif %}
+                    {% if substack.draft_url %}<a class="review-link text-sm" href="{{ substack.draft_url }}" target="_blank" rel="noopener noreferrer" data-substack-draft>Open the Substack draft</a>{% endif %}
+                    {% endif %}
+                </div>
+                <div class="min-w-0" data-medium>
+                    <h3>Medium</h3>
+                    <p class="text-sm font-semibold text-stone-700" data-medium-state>{{ medium.label }}</p>
+                    {% if medium.url %}<a class="review-link text-sm" href="{{ medium.url }}" target="_blank" rel="noopener noreferrer" data-medium-story>Open the Medium story</a>{% endif %}
+                    {% if can_review and not medium.url %}
+                    <form method="post" action="{% url 'review:essay_action' workspace_id=workspace.id essay_id=e.id action='medium' %}" class="mt-2">
+                        {% csrf_token %}
+                        <input type="hidden" name="on" value="{% if medium.on %}0{% else %}1{% endif %}">
+                        <button type="submit" class="essay-switch" role="switch" aria-checked="{% if medium.on %}true{% else %}false{% endif %}" data-medium-toggle>
+                            <span class="essay-switch-track" aria-hidden="true"></span>Also publish on Medium
+                        </button>
+                    </form>
+                    {% endif %}
+                </div>
+            </div>
+            {% if publishing_alerts %}<div class="mt-4">{% include "review/partials/essay_publish_alerts.html" with essay_alerts=publishing_alerts from_calendar=False can_act=can_review %}</div>{% endif %}
+        </section>
+        {% endif %}
+
         {% if handoff %}
-        <div class="mt-4">{% include "review/partials/essay_handoff.html" with hv=handoff %}</div>
+        <div class="mt-4" id="publish-by-hand">{% include "review/partials/essay_handoff.html" with hv=handoff %}</div>
+        {% elif fallback %}
+        {# The paste-ready view, folded: the fallback when the Mac can't put the essay on Substack. #}
+        <details class="mt-4" id="publish-by-hand" data-publish-by-hand>
+            <summary class="text-xs font-semibold text-orange-800 cursor-pointer">Publish by hand instead</summary>
+            <div class="mt-2">{% include "review/partials/essay_handoff.html" with hv=fallback by_hand=True %}</div>
+        </details>
         {% endif %}
 
         <div class="essay-grid mt-4">
@@ -72,7 +114,7 @@
                 </form>
                 {% include "review/partials/edit_check.html" with check=check check_id="essay-check" check_url="" %}
                 {% else %}
-                <p class="essay-note">{% if state == "changing" %}GPT is changing this essay: "{{ e.change_request }}". The editor opens when the change arrives.{% else %}This essay is published, so it no longer changes here.{% endif %}</p>
+                <p class="essay-note">{% if state == "changing" %}GPT is changing this essay: "{{ e.change_request }}". The editor opens when the change arrives.{% elif state == "publishing" %}Substack publishes this essay at its time, so it no longer changes here.{% else %}This essay is published, so it no longer changes here.{% endif %}</p>
                 {% endif %}
             </section>
 

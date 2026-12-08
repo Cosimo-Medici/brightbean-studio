@@ -8,6 +8,7 @@ the page's nonce, because the hosted hub blocks inline handlers.
 from __future__ import annotations
 
 import datetime as dt
+import uuid
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -19,12 +20,12 @@ from django.views.decorators.http import require_GET, require_POST
 
 from apps.members.decorators import membership_permissions, require_permission
 
-from . import essays, markdown, posting_days
-from .models import Essay, IdeaOutput, Tweet
+from . import essay_publishing, essays, markdown, posting_days
+from .models import Essay, EssayPublishJob, IdeaOutput, Tweet
 from .services import ReviewError
 from .views import _picked_time, _picker_values, _workspace
 
-ESSAY_ACTIONS = ("save", "schedule", "unschedule", "change", "published")
+ESSAY_ACTIONS = ("save", "schedule", "unschedule", "change", "published", "retry", "dismiss", "medium")
 
 
 def _essay(workspace, essay_id) -> Essay:
@@ -200,12 +201,18 @@ def handoff_view(essay: Essay) -> dict:
 
 
 def ready_views(workspace) -> list[dict]:
-    """Each essay whose time has come and has no address yet, as the Scheduled page shows it."""
+    """Each essay whose time has come and has no address yet, as the Scheduled page shows it. An essay Substack
+    holds shows none while the Mac checks its public page, so it isn't published twice (phase 8)."""
     now = timezone.now()
     rows = Essay.objects.filter(
         workspace=workspace, status=Essay.Status.SCHEDULED, scheduled_at__lte=now
     ).select_related("cartoon")
-    return [handoff_view(e) for e in rows.order_by("scheduled_at")]
+    return [handoff_view(e) for e in rows.order_by("scheduled_at") if not essay_publishing.on_substack(e, now)]
+
+
+def alert_views(workspace, essay: Essay | None = None) -> list[dict]:
+    """The Substack and Medium alerts, as the Scheduled page and the essay's page show them (phase 8)."""
+    return [essay_publishing.alert_view(a, workspace) for a in essay_publishing.alerts(workspace, essay=essay)]
 
 
 def essay_context(request, workspace, essay: Essay) -> dict:
@@ -233,6 +240,12 @@ def essay_context(request, workspace, essay: Essay) -> dict:
         "intro": _intro_rows(essay, now),
         "held": essays.held(essay),
         "handoff": handoff_view(essay) if st in ("ready", "published") else None,
+        # Phase 8: Substack and Medium. The paste-ready view stays on the page in every other state, folded, as the
+        # fallback when the Mac can't publish it.
+        "substack": essay_publishing.substack_status(essay, now),
+        "medium": essay_publishing.medium_status(essay, now),
+        "publishing_alerts": alert_views(workspace, essay),
+        "fallback": handoff_view(essay) if st in ("scheduled", "publishing", "review") else None,
         "sources": _sources(essay),
         "argument": _argument(essay),
         "idea": essay.idea,
@@ -355,6 +368,25 @@ def essay_action(request, workspace_id, essay_id, action):
         elif action == "change":
             essays.request_change(essay, request.POST.get("body", ""), request.user)
             messages.success(request, "GPT makes the change on your Mac. The essay waits for review after it.")
+        elif action in ("retry", "dismiss"):
+            try:
+                job_id = uuid.UUID(request.POST.get("job", ""))
+            except ValueError:
+                job_id = None
+            job = EssayPublishJob.objects.filter(id=job_id, essay=essay).first() if job_id else None
+            if job is None:
+                raise ReviewError("That alert isn't on this essay.", status=404)
+            if action == "retry":
+                essay_publishing.retry(job, request.user)
+                messages.success(request, "Your Mac tries again within a minute when it's on.")
+            else:
+                essay_publishing.dismiss(job)
+                messages.info(request, "Dismissed.")
+            if request.POST.get("next") == "calendar":
+                back = reverse("calendar:calendar", kwargs={"workspace_id": workspace.id})
+        elif action == "medium":
+            on = request.POST.get("on") == "1"
+            messages.success(request, essay_publishing.set_medium(essay, on, user=request.user))
         elif action == "published":
             _essay_done, outcomes = essays.published(
                 essay,

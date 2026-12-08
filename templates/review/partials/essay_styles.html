@@ -34,4 +34,13 @@
     .essay-handoff pre { white-space: pre-wrap; font-family: ui-monospace, Menlo, monospace; font-size: 12px; line-height: 1.5; color: #292524; margin: 0; }
     .essay-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; }
     .essay-working { animation: review-pulse 1.6s ease-in-out infinite; }
+    .essay-publishing { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+    @media (min-width: 900px) { .essay-publishing { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+    .essay-publishing h3 { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #78716C; margin: 0 0 4px; }
+    .essay-switch { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: #292524; cursor: pointer; background: none; border: 0; padding: 0; }
+    .essay-switch-track { position: relative; width: 34px; height: 20px; border-radius: 999px; background: #D6D3D1; transition: background .15s; flex: none; }
+    .essay-switch-track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 999px; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.2); transition: left .15s; }
+    .essay-switch[aria-checked="true"] .essay-switch-track { background: #EA580C; }
+    .essay-switch[aria-checked="true"] .essay-switch-track::after { left: 16px; }
+    .essay-switch:focus-visible { outline: 2px solid #FDBA74; outline-offset: 3px; border-radius: 6px; }
 </style>
