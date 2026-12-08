@@ -24,6 +24,7 @@ from django.utils import timezone
 from apps.accounts.models import User
 from apps.common.templatetags.common_extras import clock_12h, hour_12h
 from apps.composer.models import PlatformPost, Post
+from apps.credentials.models import PlatformCredential
 from apps.members.models import OrgMembership, WorkspaceMembership
 from apps.organizations.models import Organization
 from apps.review import chat
@@ -31,7 +32,7 @@ from apps.social_accounts.models import AnalyticsPlatformConfig, SocialAccount
 from apps.workspaces.models import Workspace
 
 NAV = re.compile(r'data-nav="([a-z-]+)"')
-PLANNED_ORDER = ["scheduled", "ideas", "linkedin-posts", "tweets", "show", "social-inbox", "notifications"]
+PLANNED_ORDER = ["scheduled", "ideas", "essays", "linkedin-posts", "tweets", "show", "social-inbox", "notifications"]
 
 
 @pytest.fixture
@@ -116,7 +117,10 @@ def _h1(html):
 @pytest.mark.django_db
 class TestNavigation:
     def test_the_items_appear_in_the_planned_order(self, owner_client, workspace):
-        AnalyticsPlatformConfig.objects.update(is_enabled=False)
+        # A platform with no row counts as enabled, and a transactional test earlier in the run flushes the seeded
+        # rows, so every platform gets a row that turns its analytics off.
+        for platform, _label in PlatformCredential.Platform.choices:
+            AnalyticsPlatformConfig.objects.update_or_create(platform=platform, defaults={"is_enabled": False})
         html = _calendar(owner_client, workspace)
         assert NAV.findall(html) == PLANNED_ORDER
 

@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+
+{% block title %}Essays - {{ workspace.name }} - Cosimo Publishing{% endblock %}
+
+{% block extra_head %}
+{% include "review/partials/styles.html" %}
+{% include "review/partials/essay_styles.html" %}
+{% endblock %}
+
+{% block content %}
+<div class="-m-6">
+    {% include "review/partials/header.html" with page="essays" %}
+
+    <div class="px-6 pt-4 pb-10 max-w-6xl">
+        <p class="text-sm text-stone-600">Essays for Substack and Medium. Tick Essay on an idea to write one. Your Mac writes it on Monday from the idea's sources and argument, with a cartoon and with a LinkedIn post and a tweet that introduce it. Nothing is scheduled until you press Schedule. The default is the next open Wednesday at 8:00 a.m. New York time, one essay a Wednesday.</p>
+
+        <section class="mt-6" data-essay-group="writing" aria-labelledby="essays-writing">
+            <h2 id="essays-writing" class="text-sm font-semibold text-stone-800">Writing ({{ writing|length }})</h2>
+            {% if writing %}
+            <ul class="mt-2 flex flex-col gap-2">
+                {% for w in writing %}
+                <li class="essay-card py-3 flex flex-wrap items-baseline gap-x-3" data-essay-writing="{{ w.out.id }}">
+                    <span class="font-semibold text-stone-800">{{ w.out.idea.title }}</span>
+                    <span class="text-sm text-stone-600" data-writing-label>Essay: {{ w.label }}</span>
+                </li>
+                {% endfor %}
+            </ul>
+            {% else %}
+            <p class="mt-2 essay-note">No essay is being written.</p>
+            {% endif %}
+        </section>
+
+        {% for g in groups %}
+        <section class="mt-6" data-essay-group="{{ g.key }}" aria-labelledby="essays-{{ g.key }}">
+            <h2 id="essays-{{ g.key }}" class="text-sm font-semibold text-stone-800">{{ g.title }} ({{ g.rows|length }})</h2>
+            {% if g.rows %}
+            <ul class="mt-2 flex flex-col gap-2">
+                {% for r in g.rows %}
+                <li class="essay-card py-3" data-essay="{{ r.e.id }}" data-state="{{ r.state }}">
+                    <a class="font-semibold text-stone-900 hover:underline" href="{{ r.url }}">{{ r.e.title }}</a>
+                    <span class="ml-2 review-chip{% if r.state == 'ready' %} accent{% endif %}">{{ r.state_label }}</span>
+                    {% if r.e.subtitle %}<p class="text-sm text-stone-600 mt-1">{{ r.e.subtitle }}</p>{% endif %}
+                    {% if r.when %}<p class="text-xs text-stone-500 mt-1">{% if r.state == "published" %}Published {{ r.when }}{% else %}{{ r.when }}, New York time{% endif %}</p>{% endif %}
+                </li>
+                {% endfor %}
+            </ul>
+            {% else %}
+            <p class="mt-2 essay-note">None.</p>
+            {% endif %}
+        </section>
+        {% endfor %}
+    </div>
+</div>
+{% endblock %}

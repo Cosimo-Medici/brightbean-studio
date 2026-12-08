@@ -11,6 +11,7 @@
                 <span class="text-[11px] text-stone-500">Written {{ t.created_at|date:"D j M, g:i a" }}</span>
                 {% if idea %}<a class="text-[11px] font-semibold text-orange-700 hover:underline" data-tweet-idea href="{% url 'composer:create_landing' workspace_id=workspace.id %}">From the idea "{{ idea.title }}"</a>{% endif %}
             </div>
+            {% if introduces %}<p class="mb-3 text-sm text-stone-700" data-introduces>Introduces the essay: <a class="font-semibold text-orange-700 hover:underline" href="{{ introduces_url }}">{{ introduces.title }}</a></p>{% endif %}
             {% if related %}
             {% url 'review:tweets' workspace_id=workspace.id as tweets_url %}
             {% with tid=t.id|stringformat:"s" %}<div class="mb-3">{% include "review/partials/idea_related.html" with back=tweets_url|add:"#tweet-"|add:tid %}</div>{% endwith %}
@@ -32,6 +33,9 @@
                     <button type="button" class="review-btn" data-unschedule
                             hx-post="{% url 'review:tweet_action' workspace_id=workspace.id tweet_id=t.id action='unschedule' %}" hx-target="#tweet-{{ t.id }}" hx-swap="outerHTML">Unschedule</button>
                     {% endif %}
+                    {% if essay_held %}
+                    <span class="text-sm font-semibold text-stone-700" data-held>Waits for the essay's address</span>
+                    {% else %}
                     {% url 'review:tweet_action' workspace_id=workspace.id tweet_id=t.id action='schedule' as schedule_url %}
                     <details class="review-schedule" data-schedule-panel>
                         <summary class="review-btn{% if t.status != 'scheduled' %} primary{% endif %}" data-schedule>{% if t.status == "scheduled" %}Change time{% else %}Schedule{% endif %}</summary>
@@ -54,7 +58,9 @@
                             </div>
                         </div>
                     </details>
+                    {% endif %}
                 </div>
+                {% if essay_held %}<p class="mt-2 tweet-note" data-held-note>It can't post until you save the essay's Substack address. Then it posts {% if intro_when %}at {{ intro_when }}{% else %}30 minutes after the essay's time.{% endif %} <a class="review-link" href="{{ introduces_url }}">Open the essay</a></p>{% endif %}
                 {% if scheduled_label %}<p class="mt-2 tweet-note" data-scheduled>{{ scheduled_label }} {% if t.platform_post_id %}The hub posts it through the X API.{% else %}Your Mac posts it through Chrome within a minute of that time while the Mac is on.{% endif %} Edits you save here post with it.</p>{% endif %}
                 {% url 'review:tweet_check' workspace_id=workspace.id tweet_id=t.id as check_url %}
                 {% with tid=t.id|stringformat:"s" %}{% include "review/partials/edit_check.html" with check=check check_id="tweet-check-"|add:tid check_url=check_url %}{% endwith %}

@@ -1,0 +1,164 @@
+{% extends "base.html" %}
+
+{% block title %}{{ e.title|truncatechars:60 }} - Essays - Cosimo Publishing{% endblock %}
+
+{% block extra_head %}
+{% include "review/partials/styles.html" %}
+{% include "review/partials/essay_styles.html" %}
+{% endblock %}
+
+{% block content %}
+<div class="-m-6">
+    {% include "review/partials/header.html" with page="essays" %}
+
+    <div class="px-6 pt-4 pb-10" data-essay-page="{{ e.id }}" data-state="{{ state }}">
+        <div class="flex flex-wrap items-start gap-3">
+            <div class="min-w-0">
+                <a class="text-xs font-semibold text-orange-700 hover:underline" href="{% url 'review:essays' workspace_id=workspace.id %}">All essays</a>
+                <div class="mt-1 flex flex-wrap items-center gap-1.5">
+                    <span class="review-chip{% if state == 'ready' %} accent{% endif %}" data-state-label>{{ state_label }}</span>
+                    {% if edited %}<span class="review-chip">Edited by you</span>{% endif %}
+                    <span class="text-[11px] text-stone-500">Written {{ e.created_at|date:"D j M, g:i a" }}</span>
+                    {% if idea %}<a class="text-[11px] font-semibold text-orange-700 hover:underline" href="{% url 'composer:create_landing' workspace_id=workspace.id %}">From the idea "{{ idea.title }}"</a>{% endif %}
+                </div>
+            </div>
+
+            {# The Schedule panel: the next open Wednesday, or a day and time. Change time and Unschedule once scheduled. #}
+            <div id="review-actions" class="ml-auto flex flex-wrap items-center justify-end gap-3" data-essay-actions>
+                {% if can_review and state == "review" %}
+                {% url 'review:essay_action' workspace_id=workspace.id essay_id=e.id action='schedule' as schedule_url %}
+                {% include "review/partials/schedule_panel.html" with label="Schedule" action_url=schedule_url %}
+                {% elif can_review and state == "scheduled" %}
+                <p class="text-sm font-semibold text-stone-700" data-scheduled>{{ scheduled_label }}</p>
+                {% url 'review:essay_action' workspace_id=workspace.id essay_id=e.id action='schedule' as schedule_url %}
+                {% include "review/partials/schedule_panel.html" with label="Change time" action_url=schedule_url secondary=True %}
+                <form method="post" action="{% url 'review:essay_action' workspace_id=workspace.id essay_id=e.id action='unschedule' %}">
+                    {% csrf_token %}
+                    <button type="submit" class="review-btn" data-unschedule>Unschedule</button>
+                </form>
+                {% elif state == "changing" %}
+                <p class="text-sm font-semibold text-stone-700 essay-working" data-working>GPT is changing it on your Mac. Schedule it after the change arrives.</p>
+                {% elif state == "ready" %}
+                <p class="text-sm font-semibold text-orange-800" data-ready>Its time has come. Copy it into Substack below, then save its address.</p>
+                {% elif state == "published" %}
+                <p class="text-sm font-semibold text-stone-700" data-published>Published{% if e.substack_url %} at <a class="review-link text-sm" href="{{ e.substack_url }}" target="_blank" rel="noopener noreferrer">its Substack page</a>{% endif %}{% if e.medium_url %} and <a class="review-link text-sm" href="{{ e.medium_url }}" target="_blank" rel="noopener noreferrer">its Medium page</a>{% endif %}.</p>
+                {% endif %}
+            </div>
+        </div>
+
+        {% if handoff %}
+        <div class="mt-4">{% include "review/partials/essay_handoff.html" with hv=handoff %}</div>
+        {% endif %}
+
+        <div class="essay-grid mt-4">
+            {# The editor: the Markdown source, saved in place. A direct edit keeps the schedule. #}
+            <section class="essay-card" aria-label="Edit the essay">
+                {% if editable %}
+                <form method="post" action="{% url 'review:essay_action' workspace_id=workspace.id essay_id=e.id action='save' %}" data-essay-editor
+                      hx-post="{% url 'review:essay_preview' workspace_id=workspace.id essay_id=e.id %}" hx-trigger="input delay:400ms, reset delay:50ms" hx-target="#essay-preview" hx-swap="innerHTML">
+                    {% csrf_token %}
+                    <label class="essay-field" for="essay-title">Title</label>
+                    <input id="essay-title" name="title" class="review-input essay-title-input mt-1" value="{{ e.title }}" maxlength="300" required>
+                    <label class="essay-field mt-3" for="essay-subtitle">Subtitle</label>
+                    <input id="essay-subtitle" name="subtitle" class="review-input mt-1" value="{{ e.subtitle }}" maxlength="300">
+                    <label class="essay-field mt-3" for="essay-body">Body, in Markdown</label>
+                    <textarea id="essay-body" name="body" class="essay-source mt-1" data-essay-body required>{{ e.body }}</textarea>
+                    <div class="mt-2 flex flex-wrap items-center gap-2">
+                        <span class="essay-note">A saved edit keeps the essay's time.</span>
+                        <span class="ml-auto"></span>
+                        <button type="reset" class="review-btn" data-cancel>Cancel</button>
+                        <button type="submit" class="review-btn primary" data-save>Save edit</button>
+                    </div>
+                </form>
+                {% include "review/partials/edit_check.html" with check=check check_id="essay-check" check_url="" %}
+                {% else %}
+                <p class="essay-note">{% if state == "changing" %}GPT is changing this essay: "{{ e.change_request }}". The editor opens when the change arrives.{% else %}This essay is published, so it no longer changes here.{% endif %}</p>
+                {% endif %}
+            </section>
+
+            {# The preview: the cartoon and the essay as readers see it. #}
+            <section class="essay-card" aria-label="Preview">
+                {% if e.cartoon %}<img class="essay-cartoon" src="{{ e.cartoon.file.url }}" alt="{{ e.cartoon_alt }}" data-essay-cartoon>{% endif %}
+                <div id="essay-preview" class="essay-prose" data-essay-preview>
+                    {% include "review/partials/essay_preview_body.html" with title=e.title subtitle=e.subtitle %}
+                </div>
+            </section>
+        </div>
+
+        <div class="essay-grid mt-6">
+            {# One chat for changes: GPT makes them on the Mac and the checks run before the change arrives. #}
+            <section class="essay-card" aria-label="Ask for a change">
+                <h3 class="text-sm font-semibold text-stone-800">Ask GPT for a change</h3>
+                <p class="essay-note mt-1">GPT changes the essay on your Mac, then the checks run. A scheduled essay goes back to review until you schedule it again.</p>
+                {% if e.change_reply %}<p class="mt-3 text-sm text-stone-700" data-change-reply><span class="font-semibold">Last change:</span> {{ e.change_reply }}</p>{% endif %}
+                {% if e.change_note %}<p class="mt-3 essay-note error" data-change-note>The last change wasn't made: {{ e.change_note }}</p>{% endif %}
+                {% if state == "changing" %}<p class="mt-3 text-sm text-stone-700 essay-working" data-working>Changing it: "{{ e.change_request }}". The new version appears here when it arrives.</p>{% endif %}
+                {% if can_review and editable %}
+                <form method="post" action="{% url 'review:essay_action' workspace_id=workspace.id essay_id=e.id action='change' %}" class="mt-3 flex items-end gap-2">
+                    {% csrf_token %}
+                    <label class="sr-only" for="essay-change">Ask for a change</label>
+                    <input id="essay-change" name="body" class="review-input" autocomplete="off" required
+                           placeholder="Make the opening shorter, add the strongest objection, harder on the lenders">
+                    <button type="submit" class="review-btn" data-change>Send</button>
+                </form>
+                {% endif %}
+            </section>
+
+            <section class="essay-card essay-side" aria-label="The introduction pieces and the sources">
+                <h4>The post and the tweet that introduce it</h4>
+                {% if held %}<p class="essay-note" data-held>Both wait for the essay's address. When you save its Substack address, the tweet posts 30 minutes after the essay's time and the LinkedIn post goes in the next open slot on a business day after it, unless you pick their times here.</p>{% endif %}
+                <ul class="mt-2 flex flex-col gap-3">
+                    {% for r in intro %}
+                    <li data-intro="{{ r.which }}">
+                        <a class="font-semibold text-orange-700 hover:underline" href="{{ r.url }}">{{ r.link }}</a>
+                        <span class="text-xs text-stone-500">({{ r.state }})</span>
+                        {% if not r.released %}
+                        <p class="text-sm" data-intro-time>{% if r.when %}Posts {% if r.picked %}at the time you picked: {% else %}by default {% endif %}{{ r.when }}{% else %}Its time follows the essay's time once the essay is scheduled.{% endif %}</p>
+                        {% if can_review and held %}
+                        <details class="mt-1">
+                            <summary class="text-xs font-semibold text-orange-700 cursor-pointer">Pick its time</summary>
+                            <form method="post" action="{% url 'review:essay_action' workspace_id=workspace.id essay_id=e.id action='intro-time' %}" class="mt-2 flex flex-wrap items-end gap-2">
+                                {% csrf_token %}
+                                <input type="hidden" name="which" value="{{ r.which }}">
+                                <input type="hidden" name="when" value="pick">
+                                <label class="text-xs text-stone-600">Day <input type="date" name="date" class="review-input" value="{{ r.pick_date }}" min="{{ r.min_date }}" required></label>
+                                <label class="text-xs text-stone-600">Time <input type="time" name="time" class="review-input" value="{{ r.pick_time }}" step="60" required></label>
+                                <button type="submit" class="review-btn" data-intro-pick>Hold this time</button>
+                            </form>
+                            {% if r.picked %}
+                            <form method="post" action="{% url 'review:essay_action' workspace_id=workspace.id essay_id=e.id action='intro-time' %}" class="mt-2">
+                                {% csrf_token %}
+                                <input type="hidden" name="which" value="{{ r.which }}">
+                                <input type="hidden" name="when" value="default">
+                                <button type="submit" class="review-link">Go back to the default time</button>
+                            </form>
+                            {% endif %}
+                        </details>
+                        {% endif %}
+                        {% endif %}
+                    </li>
+                    {% empty %}
+                    <li class="essay-note">This essay came with no introduction pieces.</li>
+                    {% endfor %}
+                </ul>
+
+                {% if argument.claim %}<h4>The argument</h4><p>{{ argument.claim }}</p>{% endif %}
+                {% if argument.common_take %}<h4>What everyone says</h4><p>{{ argument.common_take }}</p>{% endif %}
+                {% if argument.opposing.who %}<h4>The opposing view</h4>
+                <p>{{ argument.opposing.who }}</p>
+                {% if argument.opposing.quote %}<blockquote>"{{ argument.opposing.quote }}"</blockquote>{% endif %}
+                {% if argument.opposing.url %}<p class="mt-1"><a class="review-link" href="{{ argument.opposing.url }}" target="_blank" rel="noopener noreferrer">Open the page</a></p>{% endif %}{% endif %}
+                {% if argument.facts %}<h4>Facts checked on their pages</h4>
+                <ul class="flex flex-col gap-2">
+                    {% for f in argument.facts %}<li>{{ f.fact }}{% if f.quote %}<blockquote>"{{ f.quote }}"</blockquote>{% endif %}{% if f.url %}<a class="review-link" href="{{ f.url }}" target="_blank" rel="noopener noreferrer">Open the page</a>{% endif %}</li>{% endfor %}
+                </ul>{% endif %}
+                {% if sources %}<h4>Sources</h4>
+                <ul class="flex flex-col gap-1">
+                    {% for s in sources %}<li><a class="review-link text-sm" href="{{ s.url }}" target="_blank" rel="noopener noreferrer">{{ s.name }}</a></li>{% endfor %}
+                </ul>{% endif %}
+                {% if not argument.claim and not sources %}<p class="essay-note">This essay came with no sources or argument.</p>{% endif %}
+            </section>
+        </div>
+    </div>
+</div>
+{% endblock %}

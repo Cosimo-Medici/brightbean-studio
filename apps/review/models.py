@@ -11,6 +11,7 @@ Models:
     ReviewIdea - Research details for one researched ``composer.Idea`` on the Ideas board, and its formats.
     IdeaOutput - One format (LinkedIn post, tweet, or essay) written from one idea.
     Tweet - One tweet for the owner's X account, reviewed on the Tweets page.
+    Essay - One long-form essay for Substack and Medium, reviewed on the Essays page.
     EditCheck - The checks the Mac runs on a text the owner edited in place.
 """
 
@@ -545,6 +546,12 @@ class IdeaOutput(models.Model):
     written_from = models.CharField(max_length=16, null=True, blank=True)
     # The step that failed: "argument" when the argument gate failed for every format of the idea.
     failed_step = models.CharField(max_length=16, null=True, blank=True)
+    # EXE-282 phase 7. An essay output can't be claimed before this time: 6:00 a.m. New York time on a Monday
+    # (``posting_days.essay_write_release``). Empty for every other format, and for an essay released early.
+    not_before = models.DateTimeField(null=True, blank=True)
+    essay = models.OneToOneField(
+        "review.Essay", on_delete=models.SET_NULL, null=True, blank=True, related_name="idea_output"
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
@@ -560,6 +567,87 @@ class IdeaOutput(models.Model):
 
     def __str__(self):
         return f"IdeaOutput({self.format}, {self.status})"
+
+
+# Where the essay's address goes in the LinkedIn post and the tweet that introduce an essay (EXE-282 phase 7). The
+# hub puts the Substack address in its place when the owner saves it. A tweet counts it as a link: 23 characters.
+ESSAY_LINK_PLACEHOLDER = "[ESSAY LINK]"
+
+
+class Essay(models.Model):
+    """One long-form essay for Substack and Medium, written from one idea, reviewed on the Essays page (EXE-282 phase 7).
+
+    The Mac writes it on a Monday from the idea's shared research and argument: GPT writes every word, and the
+    checks run on the Mac. It arrives with its cartoon, which the LinkedIn post that introduces it shares, and with
+    that post and a tweet. Both hold ``essays.PLACEHOLDER`` where the essay's address goes, and neither can post
+    until the owner saves the essay's Substack address. The essay's default time is the next open Wednesday at
+    8:00 a.m. New York time. At its time it is "Ready to publish": the owner pastes it into Substack (phase 8 posts
+    it from Chrome) and saves its address, which publishes the introduction pieces at their times.
+    """
+
+    class Status(models.TextChoices):
+        REVIEW = "review", "Ready for review"
+        SCHEDULED = "scheduled", "Scheduled"
+        PUBLISHED = "published", "Published"
+        DISCARDED = "discarded", "Discarded"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="essays")
+    idea = models.ForeignKey(
+        "composer.Idea", on_delete=models.SET_NULL, null=True, blank=True, related_name="essays"
+    )
+    source_id = models.CharField(max_length=255)
+    title = models.CharField(max_length=300)
+    subtitle = models.CharField(max_length=300, blank=True, default="")
+    body = models.TextField(help_text="Markdown.")
+    # The essay as GPT last wrote it. A direct edit changes title, subtitle, and body only.
+    written_title = models.CharField(max_length=300, blank=True, default="")
+    written_subtitle = models.CharField(max_length=300, blank=True, default="")
+    written_body = models.TextField(blank=True, default="")
+    context = models.JSONField(
+        default=dict, blank=True, help_text="The argument, the sources, the topic folder, and the checks the Mac ran."
+    )
+    cartoon = models.ForeignKey(
+        "media_library.MediaAsset", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    cartoon_alt = models.TextField(blank=True, default="")
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.REVIEW)
+    # A change the owner asked GPT to make. Not empty while the Mac has the change to make.
+    change_request = models.TextField(blank=True, default="")
+    change_note = models.TextField(blank=True, default="", help_text="Why the last change wasn't made.")
+    change_reply = models.TextField(blank=True, default="", help_text="What GPT changed last time, in its words.")
+    claim_token = models.UUIDField(null=True, blank=True)
+    claim_expires_at = models.DateTimeField(null=True, blank=True)
+    claim_count = models.PositiveIntegerField(default=0)
+    scheduled_at = models.DateTimeField(null=True, blank=True)
+    # True when the owner picked the time; False when it took the default Wednesday.
+    time_picked = models.BooleanField(default=False)
+    published_at = models.DateTimeField(null=True, blank=True)
+    substack_url = models.CharField(max_length=1024, blank=True, default="")
+    medium_url = models.CharField(max_length=1024, blank=True, default="")
+    intro_post = models.ForeignKey(
+        "composer.Post", on_delete=models.SET_NULL, null=True, blank=True, related_name="introduced_essays"
+    )
+    intro_tweet = models.ForeignKey(
+        Tweet, on_delete=models.SET_NULL, null=True, blank=True, related_name="introduced_essays"
+    )
+    # Times the owner picked for the introduction pieces before the essay had its address. Empty means the default.
+    intro_post_at = models.DateTimeField(null=True, blank=True)
+    intro_tweet_at = models.DateTimeField(null=True, blank=True)
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "review_essay"
+        ordering = ["-created_at"]
+        constraints = [models.UniqueConstraint(fields=["workspace", "source_id"], name="uniq_essay_ws_source")]
+        indexes = [models.Index(fields=["workspace", "status", "created_at"], name="idx_essay_ws_status")]
+
+    def __str__(self):
+        return f"Essay({self.status}): {self.title[:40]}"
 
 
 class EditCheck(models.Model):
@@ -584,10 +672,16 @@ class EditCheck(models.Model):
     class Target(models.TextChoices):
         LINKEDIN = "linkedin", "LinkedIn post"
         TWEET = "tweet", "Tweet"
+        # EXE-282 phase 7. The hub runs an essay's checks itself when the edit is saved: they need no model and
+        # read only the essay and the argument the Mac sent with it.
+        ESSAY = "essay", "Essay"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="edit_checks")
     target = models.CharField(max_length=16, choices=Target.choices)
+    essay = models.ForeignKey(
+        "review.Essay", on_delete=models.CASCADE, null=True, blank=True, related_name="edit_checks"
+    )
     post = models.ForeignKey(
         "composer.Post", on_delete=models.CASCADE, null=True, blank=True, related_name="edit_checks"
     )

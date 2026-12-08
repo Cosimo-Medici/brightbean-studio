@@ -19,7 +19,7 @@ from apps.members.decorators import membership_permissions, require_permission
 from apps.members.models import WorkspaceMembership
 from apps.workspaces.models import Workspace
 
-from . import chat, edits, ideas, posting_days, services, show, tweets
+from . import chat, edits, essays, ideas, posting_days, services, show, tweets
 from .models import IdeaOutput, ReviewItem, RevisionRequest, ShowCard, Tweet, content_type_label
 from .services import ReviewError
 
@@ -215,6 +215,21 @@ def _item_context(request, workspace, post):
         # The other formats of the idea this post was written from, and "Also write as" once the post is written.
         "related": ideas.related_view(ideas.idea_of_post(post), ideas.LINKEDIN, written=not ideas.in_production(post)),
         "here": request.get_full_path(),
+        **_introduces(essays.essay_of_post(post), "post"),
+    }
+
+
+def _introduces(essay, which: str) -> dict:
+    """The essay a post or a tweet introduces, and whether it waits for the essay's address (EXE-282 phase 7)."""
+    if essay is None:
+        return {"introduces": None, "introduces_url": "", "essay_held": False, "intro_when": ""}
+    at, _picked = essays.intro_post_time(essay) if which == "post" else essays.intro_tweet_time(essay)
+    return {
+        "introduces": essay,
+        "introduces_url": essays.url_for(essay),
+        "essay_held": essays.held(essay),
+        # A sentence ending: "at Wednesday, 16 December at 8:30 a.m." has one period.
+        "intro_when": posting_days.sentence(posting_days.when_label(at)) if at else "",
     }
 
 
@@ -513,6 +528,8 @@ def _tweet_view(tweet: Tweet) -> dict:
         "from_argument": bool(output and output.written_from == ideas.ARGUMENT),
         # The Mac's checks on the owner's last direct edit, while the owner can still change the tweet.
         "check": edits.tweet_state(tweet) if tweet.status in tweets.EDITABLE and not tweet.change_request else None,
+        # The essay this tweet introduces, and whether it waits for the essay's address (phase 7).
+        **_introduces(essays.essay_of_tweet(tweet), "tweet"),
     }
 
 

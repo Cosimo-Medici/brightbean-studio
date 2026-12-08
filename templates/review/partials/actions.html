@@ -1,6 +1,9 @@
 {% comment %}The Schedule button and its panel, or the item's state. Change time opens the same panel on a scheduled post.{% endcomment %}
 <div id="review-actions" class="ml-auto flex flex-wrap items-center justify-end gap-3"{% if oob %} hx-swap-oob="true"{% endif %}>
-    {% if can_review and approve_targets %}
+    {% if essay_held %}
+    {# A post that introduces an essay can't be scheduled until the essay has its address (EXE-282 phase 7). #}
+    <p class="text-sm font-semibold text-stone-700 max-w-md text-right" data-state="held" data-held>Waits for the essay's address. When you save the essay's Substack address, it goes in {% if intro_when %}at {{ intro_when }}{% else %}the next open slot after the essay's time.{% endif %} <a class="review-link text-sm" href="{{ introduces_url }}">Open the essay</a></p>
+    {% elif can_review and approve_targets %}
     {% url 'review:schedule' workspace_id=workspace.id post_id=post.id as schedule_url %}
     {% include "review/partials/schedule_panel.html" with label="Schedule" action_url=schedule_url disabled=working %}
     {% elif can_review and scheduled_lines %}

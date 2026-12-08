@@ -188,7 +188,7 @@ class TestTheGateFailsEveryFormat:
 
 @pytest.mark.django_db
 class TestAlsoWriteAs:
-    def test_the_written_card_offers_the_formats_not_yet_written_with_essay_disabled(
+    def test_the_written_card_offers_the_formats_not_yet_written_with_the_essay(
         self, api, owner_client, workspace
     ):
         idea_id = _ideas(api, "2026-12-08-am", [_daily(1)], "daily")[0]["id"]
@@ -198,7 +198,7 @@ class TestAlsoWriteAs:
         html = _board(owner_client, workspace)
         assert ">Also write as</summary>" in html and 'data-also-format="linkedin"' in html
         assert 'data-also-format="tweet"' not in html
-        assert "Essay: Essays arrive in a later update." in html
+        assert 'data-also-format="essay"' in html
         # A tweet-only idea has no shared file: the Mac runs the argument step first.
         assert "Your Mac checks the sources and the argument from the idea&#x27;s research first" in html
 
@@ -212,8 +212,12 @@ class TestAlsoWriteAs:
         # A second press is refused: the post is being written.
         again = owner_client.post(_also_url(workspace, idea_id, "linkedin"), HTTP_HX_REQUEST="true")
         assert again.status_code == 409
-        # An essay is refused until phase 7.
-        assert owner_client.post(_also_url(workspace, idea_id, "essay"), HTTP_HX_REQUEST="true").status_code == 409
+        # Essay queues one essay job (phase 7). The written tweet stays as it is.
+        assert owner_client.post(_also_url(workspace, idea_id, "essay"), HTTP_HX_REQUEST="true").status_code == 200
+        essay_out = IdeaOutput.objects.get(idea_id=idea_id, format="essay")
+        assert (essay_out.status, essay_out.uses_argument) == ("queued", True) and essay_out.not_before is not None
+        assert ReviewIdea.objects.get(idea_id=idea_id).formats == ["essay", "linkedin", "tweet"]
+        assert IdeaOutput.objects.get(idea_id=idea_id, format="tweet").status == "written"
 
     def test_a_written_posts_page_offers_a_tweet_from_the_shared_argument(
         self, api, owner_client, workspace, linkedin
@@ -224,7 +228,7 @@ class TestAlsoWriteAs:
         _report(api, idea_id, "passed", folder=FOLDER)
         html = _item_page(owner_client, workspace, post)
         assert ">Also write as</summary>" in html and 'data-also-format="tweet"' in html
-        assert "Essays arrive in a later update." in html and "data-also-written" not in html
+        assert 'data-also-format="essay"' in html and "data-also-written" not in html
         assert "from the research and argument behind this idea, so it states the same facts" in html
 
         page = reverse("review:item", kwargs={"workspace_id": workspace.id, "post_id": post.id})
@@ -264,8 +268,10 @@ class TestAlsoWriteAs:
         assert "Also written as:" in page and f'href="{item_url}" data-sibling="linkedin"' in page
         html = _item_page(owner_client, workspace, post)
         assert f'href="{back}" data-sibling="tweet"' in html
-        # Both formats exist: nothing is left to offer.
-        assert "data-also-format" not in html and "data-also-format" not in _board(owner_client, workspace)
+        # Both formats exist: only the essay is left to offer.
+        for where in (html, _board(owner_client, workspace)):
+            assert 'data-also-format="essay"' in where
+            assert 'data-also-format="linkedin"' not in where and 'data-also-format="tweet"' not in where
 
     def test_items_with_no_idea_behind_them_show_no_action(self, api, owner_client, workspace, linkedin):
         post = _submit(api, linkedin, source_id="old-post")
@@ -325,7 +331,8 @@ class TestTheChat:
         again = _post_json(api, f"/api/v1/review/chat/ideas/{idea_id}/also", {"request_id": request_id, "format": "tweet"})
         assert again.status_code == 409
         essay = _post_json(api, f"/api/v1/review/chat/ideas/{idea_id}/also", {"request_id": request_id, "format": "essay"})
-        assert essay.status_code == 409 and "Essays arrive in a later update" in essay.content.decode()
+        assert essay.status_code == 200, essay.content
+        assert [o["format"] for o in essay.json()["outputs"] if o["status"] == "queued"] == ["essay", "tweet"]
 
     def test_the_calendar_numbers_the_tweets_so_tweet_3_names_one(self, api, owner_client, workspace):
         rows = _ideas(api, "2026-12-08-am", [_daily(n) for n in (1, 2, 3)], "daily")

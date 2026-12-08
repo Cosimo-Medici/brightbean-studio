@@ -86,11 +86,12 @@ MAX_BATCH = 20
 OUT = IdeaOutput.Status
 LINKEDIN, TWEET, ESSAY = "linkedin", "tweet", "essay"
 FORMATS = (ESSAY, LINKEDIN, TWEET)
-# The formats the Mac writes. Essays arrive in phase 7; until then an essay suggestion is stored and not written.
-ENABLED_FORMATS = (LINKEDIN, TWEET)
+# The formats the Mac writes. Essays arrived in phase 7 (8 December 2026).
+ENABLED_FORMATS = (ESSAY, LINKEDIN, TWEET)
 FORMAT_LABELS = {ESSAY: "Essay", LINKEDIN: "LinkedIn post", TWEET: "Tweet"}
 FORMAT_WORDS = {ESSAY: "an essay", LINKEDIN: "a post", TWEET: "a tweet"}
-ESSAY_LATER = "Essays arrive in a later update"
+# An essay comes with a LinkedIn post and a tweet that introduce it, so ticking Essay ticks and locks both.
+ESSAY_LOCK_NOTE = "The post and tweet introduce the essay"
 ORIGINS = ("weekly", "daily")
 ORIGIN_LABELS = {"weekly": "Sunday research", "daily": "Daily research"}
 # What each research run suggests when it sends no formats, as an older Mac does.
@@ -162,10 +163,15 @@ def selected_of(row: ReviewIdea | None) -> list[str]:
     if row is None:
         chosen = [LINKEDIN]
     elif row.formats is None:
-        chosen = suggested_of(row)
+        chosen = [f for f in suggested_of(row) if f != ESSAY]
     else:
         chosen = row.formats
-    return [f for f in ENABLED_FORMATS if f in chosen]
+    return _with_intro([f for f in ENABLED_FORMATS if f in chosen])
+
+
+def _with_intro(formats) -> list[str]:
+    """An essay's selection includes the LinkedIn post and the tweet that introduce it (phase 7)."""
+    return list(FORMATS) if ESSAY in formats else list(formats)
 
 
 def selected_formats(idea) -> list[str]:
@@ -191,10 +197,8 @@ def ensure_row(idea) -> ReviewIdea:
 
 
 def set_formats(idea, formats) -> ReviewIdea:
-    """Save the owner's selection. An essay can't be selected until phase 7."""
-    chosen = clean_formats(formats)
-    if ESSAY in chosen:
-        raise ReviewError(f"{ESSAY_LATER}. Tick a LinkedIn post or a tweet.", status=409)
+    """Save the owner's selection. Essay selects the LinkedIn post and the tweet that introduce it as well."""
+    chosen = _with_intro(clean_formats(formats))
     row = ensure_row(idea)
     row.formats = chosen
     row.save(update_fields=["formats", "updated_at"])
@@ -484,8 +488,8 @@ def submit_batch(workspace, batch: str, topics: list[dict], *, origin: str = "we
     *origin* is ``weekly`` for the Sunday research and ``daily`` for the 10 a.m.
     and 2:30 p.m. runs. A repeat submit of the same batch updates the cards that
     are still in **Ideas** and leaves alone any card the owner already moved. The
-    owner's format selection starts as the research's suggestion, without an
-    essay until phase 7, and a repeat submit keeps the selection.
+    owner's format selection starts as the research's suggestion without the
+    essay, which the owner ticks himself, and a repeat submit keeps the selection.
     """
     batch = (batch or "").strip()
     origin = (origin or "weekly").strip()
@@ -537,7 +541,7 @@ def submit_batch(workspace, batch: str, topics: list[dict], *, origin: str = "we
                     origin=origin,
                     suggested_formats=suggested,
                     formats_reason=reason,
-                    formats=[f for f in ENABLED_FORMATS if f in suggested],
+                    formats=[f for f in ENABLED_FORMATS if f in suggested and f != ESSAY],
                     **timings[n - 1],
                 )
                 created += 1
@@ -601,15 +605,26 @@ def start_writing(
     A pick of more than one format, or *shared*, marks each output it queues
     ``uses_argument``: every format is written from the idea's one research and
     argument file (phase 6). *only* limits the call to those formats.
+
+    An essay is one job (phase 7): its writer writes the LinkedIn post and the
+    tweet that introduce it, so a pick with Essay queues only the essay. The
+    essay waits until 6:00 a.m. New York time on Monday (``not_before``).
     """
+    from . import posting_days
+
     queued = []
+    now = timezone.now()
     with transaction.atomic():
         idea = Idea.objects.select_for_update(of=("self",)).select_related("group", "workspace").get(id=idea.id)
         selected = selected_formats(idea)
         uses = shared or len(selected) > 1
-        for fmt in selected:
-            if only is not None and fmt not in only:
-                continue
+        if only is not None:
+            targets = [f for f in selected if f in only]
+        elif ESSAY in selected:
+            targets = [ESSAY]
+        else:
+            targets = selected
+        for fmt in targets:
             out = IdeaOutput.objects.select_for_update().filter(idea=idea, format=fmt).first()
             if out is not None and out.status != OUT.FAILED:
                 continue
@@ -631,8 +646,10 @@ def start_writing(
             out.status, out.failure_reason = OUT.QUEUED, ""
             out.claim_token = out.claimed_at = out.claim_expires_at = None
             out.completed_at = out.failed_step = out.written_from = None
-            if uses:
+            if uses or fmt == ESSAY:
                 out.uses_argument = True
+            if fmt == ESSAY:
+                out.not_before = posting_days.essay_write_release(now)
             out.save()
             queued.append(out)
     settle(idea)
@@ -673,12 +690,14 @@ def settle(idea, *, force: bool = False) -> Idea:
     column = column_of(idea)
     if column not in WRITE_FLOW and not force:
         return idea
-    statuses = list(IdeaOutput.objects.filter(idea=idea).values_list("status", flat=True))
+    rows = list(IdeaOutput.objects.filter(idea=idea).values_list("status", "format"))
+    statuses = [s for s, _f in rows]
     if not statuses:
         return idea
     if all(s == OUT.WRITTEN for s in statuses):
         target = WRITTEN
-    elif any(s in (OUT.WRITING, OUT.WRITTEN) for s in statuses):
+    elif any(s in (OUT.WRITING, OUT.WRITTEN) for s in statuses) or (OUT.QUEUED, ESSAY) in rows:
+        # A queued essay waits in Writing for Monday (phase 7).
         target = WRITING
     else:
         target = WRITE
@@ -851,7 +870,9 @@ def held(workspace):
     )
 
 
-def claim_write(workspace, claim_seconds=None, *, shared_argument: bool = False) -> IdeaOutput | None:
+def claim_write(
+    workspace, claim_seconds=None, *, shared_argument: bool = False, essays: bool = False
+) -> IdeaOutput | None:
     """Claim the oldest queued format the Mac writes as a job of its own (a tweet), or one whose claim ran out.
 
     Only an idea in **Write these** or **Writing** is written: a discarded or
@@ -860,14 +881,21 @@ def claim_write(workspace, claim_seconds=None, *, shared_argument: bool = False)
     post writer is building that file for waits (``held``). A format that builds
     the file itself gets the longest claim: the argument step takes up to hours.
     An older Mac sends no *shared_argument* and gets every queued format, as before.
+
+    Only a Mac that sends *essays* gets an essay (phase 7), and only from its
+    ``not_before``: 6:00 a.m. New York time on the Monday after the pick. An
+    essay gets the longest claim: the sources, the argument, and the writing
+    take hours.
     """
     seconds = max(5 * 60, min(int(claim_seconds or WRITE_CLAIM_SECONDS), MAX_WRITE_CLAIM_SECONDS))
     now = timezone.now()
+    formats = [f for f in ENABLED_FORMATS if f != LINKEDIN and (essays or f != ESSAY)]
     with transaction.atomic():
         candidates = (
             IdeaOutput.objects.select_for_update(skip_locked=True, of=("self",))
-            .filter(workspace=workspace, format__in=[f for f in ENABLED_FORMATS if f != LINKEDIN])
+            .filter(workspace=workspace, format__in=formats)
             .filter(Q(status=OUT.QUEUED) | Q(status=OUT.WRITING, claim_expires_at__lt=now))
+            .filter(Q(not_before__isnull=True) | Q(not_before__lte=now))
             .filter(idea__group__name__in=(WRITE, WRITING))
         )
         if shared_argument:
@@ -875,7 +903,7 @@ def claim_write(workspace, claim_seconds=None, *, shared_argument: bool = False)
         out = candidates.order_by("created_at", "id").first()
         if out is None:
             return None
-        if shared_argument and out.uses_argument and not _argument_passed(out.idea):
+        if (shared_argument and out.uses_argument and not _argument_passed(out.idea)) or out.format == ESSAY:
             seconds = MAX_WRITE_CLAIM_SECONDS
         out.status = OUT.WRITING
         out.claim_token = uuid.uuid4()
@@ -993,7 +1021,7 @@ def retry(idea, fmt: str, user, page_path: str = "") -> list[IdeaOutput]:
         missing = [f for f in formats if f not in selected_formats(idea)]
         if missing:
             row = ensure_row(idea)
-            row.formats = [f for f in ENABLED_FORMATS if f in [*selected_of(row), *missing]]
+            row.formats = _with_intro([f for f in ENABLED_FORMATS if f in [*selected_of(row), *missing]])
             row.save(update_fields=["formats", "updated_at"])
             idea = Idea.objects.select_related("group", "workspace", "review_idea").get(id=idea.id)
     if column_of(idea) not in WRITE_FLOW:
@@ -1074,16 +1102,15 @@ def _done_formats(idea) -> dict:
 def also_options(idea) -> list[dict]:
     """The formats a written idea can also be written as: those with no output, or whose output failed.
 
-    Essay is listed, disabled, until essays arrive in phase 7.
+    Essay writes the essay with its own LinkedIn post and tweet that introduce it (phase 7). A post or a tweet
+    already written from the idea stays as it is.
     """
     found = _done_formats(idea)
-    options = []
-    for f in FORMATS:
-        if f == ESSAY:
-            options.append({"key": f, "label": FORMAT_LABELS[f], "enabled": False, "note": ESSAY_LATER})
-        elif found.get(f) in (None, OUT.FAILED):
-            options.append({"key": f, "label": FORMAT_LABELS[f], "enabled": True, "note": ""})
-    return options
+    return [
+        {"key": f, "label": FORMAT_LABELS[f], "enabled": True, "note": ""}
+        for f in FORMATS
+        if found.get(f) in (None, OUT.FAILED)
+    ]
 
 
 def also_note(idea) -> str:
@@ -1109,10 +1136,8 @@ def also_write(idea, fmt: str, user, page_path: str = "", *, announce: bool = Tr
     argument file, or runs the argument step from the idea's research first when
     that file doesn't exist. The card moves to **Writing** until it is written.
     """
-    if fmt == ESSAY:
-        raise ReviewError(f"{ESSAY_LATER}.", status=409)
     if fmt not in ENABLED_FORMATS:
-        raise ReviewError("An idea is also written as a LinkedIn post or a tweet.")
+        raise ReviewError("An idea is also written as an essay, a LinkedIn post, or a tweet.")
     found = _done_formats(idea)
     if OUT.WRITTEN not in found.values():
         raise ReviewError("Nothing is written from this idea yet. Move it to Write these to write it.", status=409)
@@ -1127,13 +1152,30 @@ def also_write(idea, fmt: str, user, page_path: str = "", *, announce: bool = Tr
                 workspace_id=idea.workspace_id, idea=idea, format=LINKEDIN, post_id=idea.post_id, status=OUT.WRITTEN
             )
         row = ensure_row(idea)
-        row.formats = [f for f in ENABLED_FORMATS if f in [*selected_of(row), *found, fmt]]
+        row.formats = _with_intro([f for f in ENABLED_FORMATS if f in [*selected_of(row), *found, fmt]])
         row.save(update_fields=["formats", "updated_at"])
     idea = Idea.objects.select_related("group", "workspace", "review_idea").get(id=idea.id)
     if column_of(idea) not in WRITE_FLOW:
         idea.group = ensure_columns(idea.workspace)[WRITING]
         idea.save(update_fields=["group", "updated_at"])
     return start_writing(idea, user, page_path, announce=announce, shared=True, only=[fmt])
+
+
+def write_essay_today(idea) -> IdeaOutput:
+    """Release the idea's queued essay for writing at once, before Monday: "write the essay today" (phase 7)."""
+    with transaction.atomic():
+        out = IdeaOutput.objects.select_for_update().filter(idea=idea, format=ESSAY).first()
+        if out is None:
+            raise ReviewError("No essay is queued for this idea. Tick Essay and move it to Write these.", status=409)
+        if out.status == OUT.WRITTEN:
+            raise ReviewError("The essay from this idea is already written.", status=409)
+        if out.status == OUT.WRITING:
+            raise ReviewError("Your Mac is already writing the essay from this idea.", status=409)
+        if out.status == OUT.FAILED:
+            raise ReviewError("The essay wasn't written. Press Try again on the card to queue it.", status=409)
+        out.not_before = timezone.now()
+        out.save(update_fields=["not_before", "updated_at"])
+    return out
 
 
 def idea_of_post(post) -> Idea | None:
@@ -1218,6 +1260,9 @@ def output_payload(out: IdeaOutput) -> dict:
         "uses_argument": bool(out.uses_argument),
         "written_from": out.written_from,
         "failed_step": out.failed_step,
+        # Phase 7: when an essay can be claimed (6:00 a.m. New York time on a Monday), and the essay written.
+        "not_before": out.not_before.isoformat() if out.not_before else None,
+        "essay_id": str(out.essay_id) if out.essay_id else None,
         "created_at": out.created_at.isoformat(),
     }
 
@@ -1290,12 +1335,14 @@ def listing(workspace, *, research=True) -> list[dict]:
 _WORKING_TEXT = {
     LINKEDIN: "Your Mac is writing this post. The chat says when it's ready to review. Nothing is scheduled.",
     TWEET: "Your Mac is writing this tweet. The chat says when it's on the Tweets page.",
+    ESSAY: "Your Mac is writing this essay, with the post and the tweet that introduce it. The chat says when "
+    "it's ready to review.",
 }
 _CHECKING_TEXT = (
     "Your Mac is checking the sources and the argument first. Every format of this idea is written from them."
 )
 _HELD_TEXT = "Waits for the sources and the argument. Your Mac writes it after they pass."
-_OPEN_TEXT = {LINKEDIN: "Open the post", TWEET: "Open the tweet"}
+_OPEN_TEXT = {LINKEDIN: "Open the post", TWEET: "Open the tweet", ESSAY: "Open the essay"}
 
 
 def _output_link(out: IdeaOutput, workspace_id) -> str:
@@ -1303,6 +1350,8 @@ def _output_link(out: IdeaOutput, workspace_id) -> str:
         return reverse("review:item", kwargs={"workspace_id": workspace_id, "post_id": out.post_id})
     if out.format == TWEET and out.tweet_id:
         return reverse("review:tweets", kwargs={"workspace_id": workspace_id}) + f"#tweet-{out.tweet_id}"
+    if out.format == ESSAY and out.essay_id:
+        return reverse("review:essay", kwargs={"workspace_id": workspace_id, "essay_id": out.essay_id})
     return ""
 
 
@@ -1333,26 +1382,33 @@ def card_view(idea) -> dict:
             view.update(text=f"Not written: {out.failure_reason or 'the Mac gave no reason.'}", retry=True)
         elif out.uses_argument and out.format != LINKEDIN and post_busy and not _argument_passed(idea):
             view.update(text=_HELD_TEXT)
+        elif out.format == ESSAY:
+            from . import essays
+
+            view.update(text=essays.writing_label(out)[len("Essay: ") :], waiting=True)
         else:
             view.update(text="Queued. Your Mac starts it within a minute when it's on.")
         outputs.append(view)
-    # A card in Written offers the formats not yet written (phase 6). Essay shows, disabled, beside them.
+    # A card in Written offers the formats not yet written (phase 6), the essay among them (phase 7).
     also = also_options(idea) if column == WRITTEN else []
     if not any(o["enabled"] for o in also):
         also = []
+    essay_on = ESSAY in selected
     return {
         "origin": ORIGIN_LABELS.get(origin_of(row), ""),
         "editable": editable,
+        # With Essay ticked, the LinkedIn post and the tweet are ticked and locked: they introduce the essay.
         "toggles": [
             {
                 "key": f,
                 "label": FORMAT_LABELS[f],
                 "checked": f in selected,
-                "enabled": f in ENABLED_FORMATS,
-                "note": "" if f in ENABLED_FORMATS else ESSAY_LATER,
+                "enabled": True,
+                "locked": essay_on and f != ESSAY,
             }
             for f in FORMATS
         ],
+        "lock_note": ESSAY_LOCK_NOTE if essay_on else "",
         "suggestion": f"Research suggests {fits_words(suggested)[len('fits ') :]}." if suggested else "",
         "reason": (row.formats_reason or "") if row else "",
         "no_format": NO_FORMAT if editable and not selected else "",

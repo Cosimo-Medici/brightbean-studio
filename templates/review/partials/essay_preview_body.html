@@ -1,0 +1,5 @@
+{% comment %}The essay as readers see it: the title, the subtitle, and the body rendered from Markdown. The body is escaped before any tag is added (apps/review/markdown.py).{% endcomment %}
+<h1 data-preview-title>{{ title }}</h1>
+{% if subtitle %}<p class="essay-subtitle" data-preview-subtitle>{{ subtitle }}</p>{% endif %}
+<div data-preview-body>{{ preview }}</div>
+<p class="essay-note mt-4" data-word-count>{{ words }} words. {{ word_rule }}</p>

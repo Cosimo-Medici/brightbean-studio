@@ -383,8 +383,8 @@ written from (`written_from`: argument or research), and the step it failed at
   idea's research record.
 - **Also write as** appears on a written LinkedIn post's review page, on a
   written tweet's card, and on the idea's card in Written
-  (`ideas/<id>/also/<format>/`). It lists the formats not yet written, and
-  Essay disabled with "Essays arrive in a later update". The chosen format is
+  (`ideas/<id>/also/<format>/`). It lists the formats not yet written,
+  Essay among them since phase 7. The chosen format is
   queued with `uses_argument`, and the card moves to Writing. A post still
   being written, or an item with no idea behind it, shows no action. The chat
   calls `POST /api/v1/review/chat/ideas/{id}/also`, and the chat calendar
@@ -401,6 +401,86 @@ it claims the tweet at once and writes it from the research record, as in
 phase 5. Against an older hub, the Mac's argument reports and the chat's
 `also` action get 404: the Mac writes from the shared file all the same, and
 the chat says the hub needs its update.
+
+## Long-form essays — EXE-282 phase 7, 8 December 2026
+
+Essays for Substack and Medium are the third format. Eliot's decisions of 8
+December 2026: an essay uses the LinkedIn cartoon style and shares its cartoon
+with the LinkedIn post that introduces it; essays go out on Wednesdays by
+default; the Mac writes them on Monday, which gives two days of review; a post
+and a tweet introduce each one. Publishing to Substack from Chrome and the
+Medium import are phase 8.
+
+- **The toggle.** Essay on an idea's card, or "Also write as: Essay", ticks
+  and locks the LinkedIn post and the tweet with the note "The post and tweet
+  introduce the essay". A pick with Essay queues one output, the essay. Its
+  writer writes the two introduction pieces, so they have no outputs of their
+  own. A post or a tweet already written from the idea stays as it is. A
+  research suggestion of an essay isn't ticked for the owner.
+- **Monday.** The essay output holds `IdeaOutput.not_before`: 6:00 a.m. New
+  York time on the next Monday (`posting_days.essay_write_release`). A pick on
+  a Monday before 6:00 p.m. is written that day. The card waits in Writing with
+  "Essay: written on Monday, 14 December". Only a Mac that sends `essays: true`
+  in the jobs claim gets an essay, and only from that time.
+  `POST /api/v1/review/chat/ideas/{id}/essay-today` releases one at once ("write
+  the essay today").
+- **The written essay.** The Mac submits the introduction post to the Review
+  board as an item, then calls `POST /api/v1/review/outputs/{id}/essay` with the
+  title, the subtitle, the Markdown body, the context (the argument and the
+  sources), the cartoon's media ID, the post's ID, and the tweet. The hub stores
+  an `Essay` (table `review_essay`) and adds the tweet to the Tweets page.
+- **The hold.** Both introduction pieces hold `[ESSAY LINK]` where the essay's
+  address goes; a tweet counts it as a 23-character link. Schedule refuses both
+  with "Waits for the essay's address" until the essay has its Substack
+  address, and their pages say so with a link to the essay.
+- **The Essays area.** A nav item between Ideas and LinkedIn posts, with a
+  count of essays ready for review or ready to publish. `essays/` lists Writing,
+  Ready for review, Scheduled, and Published. `essays/<id>/` shows the cartoon,
+  the title, the subtitle, and the Markdown body in an editor with a live,
+  sanitized preview (`apps/review/markdown.py` escapes every character before
+  it adds a tag), Save edit and Cancel, the checks after a direct edit, one
+  chat for changes that GPT makes, the sources and the argument, the
+  introduction pieces with their times, and the Schedule panel.
+- **Direct edits and changes.** A direct edit keeps the schedule. The hub runs
+  the checks that need no model at once and stores a done `EditCheck` with
+  target `essay`: 1,000 to 1,800 words, a title of at most 14 words, a
+  subtitle of 6 to 14 words, at most four section headings, every number in
+  the essay GPT wrote or in the argument, and a link to every source GPT
+  linked. A change asked in the essay's chat goes to GPT on the Mac as the job
+  kind `essay` and returns a scheduled essay to review. The Mac answers with
+  `POST /api/v1/review/essays/{id}/changed` or `/change-failed`.
+- **The schedule.** The default is the next Wednesday at 8:00 a.m. New York
+  time that is at least 24 hours away and no other essay holds; a federal
+  holiday is skipped. A picked time on a day another essay holds is refused.
+  Change time and Unschedule work as for posts. Scheduled and published essays
+  show on the Scheduled page.
+- **The introduction pieces' times.** The tweet posts 30 minutes after the
+  essay's time. The LinkedIn post goes in the next open slot on a business day
+  after it. Both defaults follow the essay when it moves. A time the owner
+  picks on the essay's page (`Essay.intro_post_at`, `intro_tweet_at`) stays.
+- **Publishing.** At its time a scheduled essay is "Ready to publish". The
+  Scheduled page's alert area and the essay's page show it ready to paste: the
+  title, the subtitle, the body as rich text and as Markdown, each with a Copy
+  button, and the cartoon to download. "Published at" takes the Substack
+  address and an optional Medium address. Saving the Substack address marks
+  the essay published, puts the address in place of `[ESSAY LINK]` in both
+  pieces, and schedules them at their picked or default times; a tweet whose
+  time is less than 10 minutes away posts immediately. Phase 8 replaces the
+  manual step with `POST /api/v1/review/essays/{id}/published`, which takes
+  the same addresses and calls the same function.
+- **The hub chat.** The chat calendar lists `essays`, with those being written.
+  The chat calls `POST /api/v1/review/chat/essays/{id}/schedule` (with or
+  without `at`), `/unschedule`, and `/change`.
+
+Deploy order: run migration `review.0013_essays` (it follows
+`review.0012_idea_shared_argument`): one table, `review_essay`, and three
+nullable columns, `review_ideaoutput.not_before`, `review_ideaoutput.essay_id`,
+and `review_editcheck.essay_id`, with no data change. Deploy the hub, then
+update the content engine on the Mac. Either side can go first. An older Mac
+never sends `essays`, so an essay waits in Writing until the Mac is updated,
+and it never asks for the kind `essay`. Against an older hub, the Mac's claim
+with the kind `essay` gets 422, and the Mac drops that kind for 10 minutes and
+claims the rest; the older hub refuses an essay pick, as before.
 
 ## Content-engine handoff
 

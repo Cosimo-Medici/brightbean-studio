@@ -1,8 +1,12 @@
-{% comment %}One post or tweet on the Scheduled page. It opens the item's review page. The page is read-only (EXE-282).{% endcomment %}
-<a href="{{ pp.review_url }}" class="post-chip status-{{ pp.status }}" title="Open its review page" data-entry="{% if pp.is_chrome_tweet %}tweet{% else %}post{% endif %}">
+{% comment %}One post, tweet, or essay on the Scheduled page. It opens the item's review page. The page is read-only (EXE-282).{% endcomment %}
+<a href="{{ pp.review_url }}" class="post-chip status-{{ pp.status }}" title="Open its review page" data-entry="{% if pp.entry_kind %}{{ pp.entry_kind }}{% elif pp.is_chrome_tweet %}tweet{% else %}post{% endif %}">
+    {% if pp.entry_kind == "essay" %}
+    <span class="w-4 h-4 rounded flex items-center justify-center bg-orange-600 flex-shrink-0 text-white text-[9px] font-bold" aria-hidden="true">E</span>
+    {% else %}
     <span class="w-4 h-4 rounded flex items-center justify-center pi-{{ pp.social_account.platform }}{% if pp.social_account.platform == "x" %} bg-stone-900{% endif %} flex-shrink-0 text-white">
         {% include "social_accounts/partials/_platform_icon.html" with platform=pp.social_account.platform size="3" %}
     </span>
+    {% endif %}
     {% if not pp.is_chrome_tweet %}
     {% with first_media=pp.post.media_attachments.all.0 %}
     {% if first_media and first_media.media_asset.thumbnail %}

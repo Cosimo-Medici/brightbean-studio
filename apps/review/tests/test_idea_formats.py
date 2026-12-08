@@ -191,7 +191,8 @@ class TestOneRecordShape:
         _ideas(api, "2026-12-08-pm", [_daily(1)], "daily")
         listed = api.get("/api/v1/review/ideas").json()
         assert [f["key"] for f in listed["formats"]] == ["essay", "linkedin", "tweet"]
-        assert [f["enabled"] for f in listed["formats"]] == [False, True, True]
+        # Essays arrived in phase 7: every format is enabled, so the Mac can tell this hub writes them.
+        assert [f["enabled"] for f in listed["formats"]] == [True, True, True]
         assert listed["ideas"][0]["formats_reason"] == "One sharp fact and a short take."
         calendar = api.get("/api/v1/review/chat/calendar").json()
         assert calendar["idea_formats"] == listed["formats"]
@@ -207,13 +208,9 @@ class TestToggles:
         html = r.content.decode()
         assert html.startswith('<div class="idea-card') and 'value="tweet"' in html
         assert ReviewIdea.objects.get(idea_id=idea_id).formats == ["linkedin", "tweet"]
-        # The essay toggle is there, disabled, with its note.
-        assert 'value="essay"' in html and "Essays arrive in a later update" in html
+        # The essay toggle is there and unticked (phase 7).
         essay_input = html.split('value="essay"')[1].split(">")[0]
-        assert "disabled" in essay_input and "checked" not in essay_input
-        refused = _formats(owner_client, workspace, idea_id, ["essay"])
-        assert refused.status_code == 409 and "Essays arrive in a later update" in refused.content.decode()
-        assert ReviewIdea.objects.get(idea_id=idea_id).formats == ["linkedin", "tweet"]
+        assert "disabled" not in essay_input and "checked" not in essay_input
 
     def test_the_suggestion_and_its_reason_show_on_the_card(self, api, owner_client, workspace):
         _ideas(api, "2026-12-08-am", [_daily(1, suggested_formats=["linkedin", "tweet"])], "daily")
@@ -311,14 +308,16 @@ class TestOneJobPerFormat:
         post_request = WorkspaceChatRequest.objects.get(idea_id=ids[3])
         assert post_request.created_by.email == "owner@example.com"
         assert not WorkspaceChatMessage.objects.filter(request=post_request).exists()
-        # An essay can't be picked from the chat.
+        # "write 6 as an essay" queues one essay job: its writer writes the post and the tweet that introduce it.
         request_id = _chat_request(owner_client, api, workspace, "write 6 as an essay")
         r = _post_json(
             api,
             f"/api/v1/review/chat/ideas/{ids[6]}/move",
             {"request_id": request_id, "column": "Write these", "formats": ["essay"]},
         )
-        assert r.status_code == 409 and not IdeaOutput.objects.filter(idea_id=ids[6]).exists()
+        assert r.status_code == 200
+        assert list(IdeaOutput.objects.filter(idea_id=ids[6]).values_list("format", flat=True)) == ["essay"]
+        assert ReviewIdea.objects.get(idea_id=ids[6]).formats == ["essay", "linkedin", "tweet"]
 
 
 @pytest.mark.django_db

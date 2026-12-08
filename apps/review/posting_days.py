@@ -238,6 +238,101 @@ def lock_posting_days(account_ids) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Essays (EXE-282 phase 7): written on Monday, published on Wednesday
+# ---------------------------------------------------------------------------
+
+# Eliot, 8 December 2026: "Essay should write on Monday; I need two days for review to target posting on
+# Wednesday." An essay write job is claimable from 6:00 a.m. New York time on Monday. A pick made on a Monday
+# before 6:00 p.m. is written that day; a later pick waits for the next Monday.
+ESSAY_WRITE_WEEKDAY = 0
+ESSAY_WRITE_TIME = dt.time(6, 0)
+ESSAY_SAME_DAY_CUTOFF = dt.time(18, 0)
+# "essays should drop on wednesdays as default": Wednesday at 8:00 a.m. New York time, at least 24 hours away,
+# one essay a Wednesday. A Wednesday that is a federal holiday is skipped, as the posts skip it.
+ESSAY_WEEKDAY = 2
+ESSAY_TIME = dt.time(8, 0)
+ESSAY_MINIMUM_LEAD = dt.timedelta(hours=24)
+ESSAY_SEARCH_WEEKS = 52
+# The tweet that introduces an essay posts this long after the essay's publish time.
+INTRO_TWEET_DELAY = dt.timedelta(minutes=30)
+
+
+def essay_write_release(picked_at: dt.datetime) -> dt.datetime:
+    """When an essay picked at *picked_at* can be claimed for writing: 6:00 a.m. New York time on a Monday.
+
+    A pick on a Monday before 6:00 p.m. is written that Monday (at once when it is already after 6:00 a.m.).
+    Any other pick waits for the next Monday. The day is counted in New York, so the release stays at 6:00 a.m.
+    local time on either side of a daylight-saving change.
+    """
+    local = picked_at.astimezone(POSTING_ZONE)
+    day = local.date()
+    if day.weekday() == ESSAY_WRITE_WEEKDAY and local.time() < ESSAY_SAME_DAY_CUTOFF:
+        target = day
+    else:
+        target = day + dt.timedelta(days=(ESSAY_WRITE_WEEKDAY - day.weekday()) % 7 or 7)
+    return dt.datetime.combine(target, ESSAY_WRITE_TIME, tzinfo=POSTING_ZONE)
+
+
+def essay_days_taken(workspace_id, *, since: dt.datetime, exclude_essay_id=None) -> set[dt.date]:
+    """New York days from *since* on that hold a scheduled or published essay (on its scheduled day)."""
+    from .models import Essay
+
+    rows = Essay.objects.filter(
+        workspace_id=workspace_id, status__in=(Essay.Status.SCHEDULED, Essay.Status.PUBLISHED)
+    ).filter(Q(scheduled_at__gte=since) | Q(published_at__gte=since))
+    if exclude_essay_id is not None:
+        rows = rows.exclude(id=exclude_essay_id)
+    days = set()
+    for scheduled_at, published_at in rows.values_list("scheduled_at", "published_at"):
+        when = scheduled_at or published_at
+        if when is not None and when >= since:
+            days.add(when.astimezone(POSTING_ZONE).date())
+    return days
+
+
+def next_essay_slot(workspace_id, *, now: dt.datetime | None = None, exclude_essay_id=None) -> dt.datetime | None:
+    """The default time for an essay scheduled at *now*: the next open Wednesday at 8:00 a.m. New York time.
+
+    The Wednesday must be at least ``ESSAY_MINIMUM_LEAD`` away, hold no other scheduled or published essay, and not
+    be a federal holiday. *exclude_essay_id* holds no day, so a scheduled essay can keep its own Wednesday.
+    ``None`` when no Wednesday in the next year is open.
+    """
+    now = now or timezone.now()
+    today = now.astimezone(POSTING_ZONE).date()
+    first = today + dt.timedelta(days=(ESSAY_WEEKDAY - today.weekday()) % 7)
+    since = dt.datetime.combine(first, dt.time.min, tzinfo=POSTING_ZONE)
+    taken = essay_days_taken(workspace_id, since=since, exclude_essay_id=exclude_essay_id)
+    for week in range(ESSAY_SEARCH_WEEKS):
+        day = first + dt.timedelta(weeks=week)
+        slot = dt.datetime.combine(day, ESSAY_TIME, tzinfo=POSTING_ZONE)
+        if slot - now < ESSAY_MINIMUM_LEAD or day in taken or holiday_name(day):
+            continue
+        return slot
+    return None
+
+
+def intro_tweet_default(essay_at: dt.datetime) -> dt.datetime:
+    """The tweet that introduces an essay posts 30 minutes after the essay's publish time."""
+    return essay_at + INTRO_TWEET_DELAY
+
+
+def intro_post_default(
+    account, essay_at: dt.datetime, *, now: dt.datetime | None = None, exclude_post=None
+) -> dt.datetime | None:
+    """The LinkedIn post that introduces an essay: the next open slot on a business day after the essay's day."""
+    now = now or timezone.now()
+    slot = next_open_slot(account, now=max(essay_at, now), exclude_post=exclude_post)
+    return slot.at if slot else None
+
+
+def lock_essay_days(workspace_id) -> None:
+    """Serialize essay scheduling in a workspace until the transaction ends, so two essays can't take one Wednesday."""
+    from .services import _advisory_lock
+
+    _advisory_lock("essay-day", str(workspace_id))
+
+
+# ---------------------------------------------------------------------------
 # Words on screen
 # ---------------------------------------------------------------------------
 
@@ -262,6 +357,12 @@ def sentence(text: str) -> str:
 def slot_label(slot: OpenSlot, tz: str | None = None) -> str:
     """The open slot in words, for example "Wednesday, 9 December at 12:15 p.m."."""
     return when_label(slot.at, tz)
+
+
+def day_label(value: dt.datetime | dt.date) -> str:
+    """For example "Monday, 14 December", in New York time."""
+    local = value.astimezone(POSTING_ZONE).date() if isinstance(value, dt.datetime) else value
+    return f"{local:%A}, {local.day} {local:%B}"
 
 
 def short_label(value: dt.datetime, tz: str | None = None) -> str:

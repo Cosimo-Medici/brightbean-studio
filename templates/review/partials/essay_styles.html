@@ -1,0 +1,37 @@
+<style>
+    .essay-card { background: #fff; border: 1px solid #E7E5E4; border-radius: 12px; padding: 20px; }
+    .essay-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+    @media (min-width: 1100px) { .essay-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+    .essay-field { font-size: 12px; font-weight: 600; color: #44403C; display: block; }
+    .essay-title-input { font-size: 18px; font-weight: 600; }
+    .essay-source {
+        width: 100%; min-height: 520px; field-sizing: content; resize: vertical; overflow: auto;
+        border: 1px solid #D6D3D1; border-radius: 10px; padding: 12px 14px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; line-height: 1.6; color: #1C1917; background: #fff;
+    }
+    .essay-source:focus { outline: 2px solid #FDBA74; outline-offset: 0; border-color: #FB923C; }
+    .essay-prose { font-family: Georgia, "Times New Roman", serif; color: #1C1917; font-size: 17px; line-height: 1.65; overflow-wrap: anywhere; }
+    .essay-prose h1 { font-size: 30px; line-height: 1.2; font-weight: 700; margin: 0 0 6px; }
+    .essay-prose .essay-subtitle { font-size: 19px; line-height: 1.4; color: #57534E; margin: 0 0 20px; }
+    .essay-prose h2 { font-size: 22px; font-weight: 700; margin: 28px 0 8px; }
+    .essay-prose h3, .essay-prose h4 { font-size: 18px; font-weight: 700; margin: 22px 0 6px; }
+    .essay-prose p { margin: 0 0 16px; }
+    .essay-prose a { color: #C2410C; text-decoration: underline; }
+    .essay-prose blockquote { margin: 0 0 16px; padding: 4px 16px; border-left: 3px solid #FDBA74; color: #44403C; }
+    .essay-prose ul, .essay-prose ol { margin: 0 0 16px 24px; }
+    .essay-prose ul { list-style: disc; }
+    .essay-prose ol { list-style: decimal; }
+    .essay-prose code { font-family: ui-monospace, Menlo, monospace; font-size: 14px; background: #F5F5F4; padding: 1px 4px; border-radius: 4px; }
+    .essay-cartoon { width: 100%; border: 1px solid #E7E5E4; border-radius: 8px; display: block; margin-bottom: 20px; }
+    .essay-side h4 { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #78716C; margin: 14px 0 4px; }
+    .essay-side h4:first-child { margin-top: 0; }
+    .essay-side p, .essay-side li { font-size: 14px; line-height: 1.5; color: #292524; overflow-wrap: anywhere; }
+    .essay-side blockquote { margin: 6px 0 0; padding: 6px 12px; border-left: 3px solid #FDBA74; background: #FFFBF5; font-size: 13px; line-height: 1.5; color: #44403C; }
+    .essay-note { font-size: 13px; color: #78716C; }
+    .essay-note.error { color: #B91C1C; }
+    .essay-handoff { border: 1px solid #FED7AA; background: #FFF7ED; border-radius: 12px; padding: 16px 18px; }
+    .essay-handoff .essay-copy-block { background: #fff; border: 1px solid #E7E5E4; border-radius: 8px; padding: 12px 14px; max-height: 340px; overflow: auto; }
+    .essay-handoff pre { white-space: pre-wrap; font-family: ui-monospace, Menlo, monospace; font-size: 12px; line-height: 1.5; color: #292524; margin: 0; }
+    .essay-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; }
+    .essay-working { animation: review-pulse 1.6s ease-in-out infinite; }
+</style>

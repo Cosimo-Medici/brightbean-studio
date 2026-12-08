@@ -9,6 +9,9 @@ the owner picked (``write``: a tweet, EXE-282 phase 5). A Mac that doesn't
 send ``write`` in its kinds never receives one, so an older Mac keeps working.
 A Mac that sends ``shared_argument`` writes every format of an idea from one
 argument file (phase 6), and gets no format that waits for that file.
+A Mac that sends ``essays`` gets an essay to write as a ``write`` job (phase
+7), and a change the owner asked for on an essay as the kind ``essay``. An
+older hub answers 422 to the kind ``essay``, and an older Mac never sends it.
 
 The kinds take turns. The worker sends the kind it received last, and the hub
 starts looking at the kind after it, so one busy kind can't hold the others
@@ -18,9 +21,9 @@ once even when two claim calls run at the same time.
 
 from __future__ import annotations
 
-from . import chat, edits, ideas, services, tweets
+from . import chat, edits, essays, ideas, services, tweets
 
-KINDS = ("chat", "tweet", "revision", "check", "write")
+KINDS = ("chat", "tweet", "revision", "check", "write", "essay")
 
 
 def turn_order(after: str | None = None, kinds=None) -> list[str]:
@@ -44,11 +47,12 @@ def claim_next(
     check_claim_seconds=None,
     write_claim_seconds=None,
     shared_argument=False,
+    essays_enabled=False,
 ):
     """Claim the next job. Returns ``(kind, claimed)`` or ``None``.
 
     ``claimed`` is what that kind's own claim returns: a ``WorkspaceChatRequest``,
-    a ``(job kind, Tweet)`` pair, a ``RevisionRequest``, an ``EditCheck``, or an ``IdeaOutput``.
+    a ``(job kind, Tweet)`` pair, a ``RevisionRequest``, an ``EditCheck``, an ``IdeaOutput``, or an ``Essay``.
     """
     for kind in turn_order(after, kinds):
         if kind == "chat":
@@ -64,7 +68,11 @@ def claim_next(
                 claim_seconds=revision_claim_seconds,
             )
         elif kind == "write":
-            claimed = ideas.claim_write(workspace, write_claim_seconds, shared_argument=shared_argument)
+            claimed = ideas.claim_write(
+                workspace, write_claim_seconds, shared_argument=shared_argument, essays=essays_enabled
+            )
+        elif kind == "essay":
+            claimed = essays.claim_change(workspace)
         else:
             claimed = edits.claim_next(
                 workspace, allowed_account_ids=allowed_account_ids, claim_seconds=check_claim_seconds

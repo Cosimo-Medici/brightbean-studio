@@ -758,11 +758,13 @@ def calendar_view(request, workspace_id):
     else:  # month (and any fallback)
         is_today_in_view = (target_date.year, target_date.month) == (today.year, today.month)
 
-    from apps.review import failures
+    from apps.review import essay_views, failures
 
     context = {
         "workspace": workspace,
         "failures": failures.listing(workspace),
+        # Essays whose time has come: the paste-ready view and "Published at" (EXE-282 phase 7).
+        "essays_ready": essay_views.ready_views(workspace),
         "can_dismiss_failures": membership_permissions(request).get("approve_posts", False),
         "mode": mode,
         "active_tab": active_tab,
@@ -807,12 +809,17 @@ def calendar_view(request, workspace_id):
 
 
 def _with_tweets(workspace, platform_posts, first_day, last_day, display_tz):
-    """The platform posts with their review links, plus the Chrome tweets in the range, oldest first (EXE-282)."""
-    from apps.review.calendar_entries import attach_review_urls, chrome_tweets
+    """The platform posts with their review links, plus the Chrome tweets and the essays in the range, oldest first
+    (EXE-282)."""
+    from apps.review.calendar_entries import attach_review_urls, chrome_tweets, essay_entries
 
     start = datetime.combine(first_day, datetime.min.time(), tzinfo=display_tz)
     end = datetime.combine(last_day + timedelta(days=1), datetime.min.time(), tzinfo=display_tz)
-    entries = attach_review_urls(workspace, platform_posts) + chrome_tweets(workspace, start, end)
+    entries = (
+        attach_review_urls(workspace, platform_posts)
+        + chrome_tweets(workspace, start, end)
+        + essay_entries(workspace, start, end)
+    )
     entries.sort(key=lambda e: e.effective_at)
     return entries
 

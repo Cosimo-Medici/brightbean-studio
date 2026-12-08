@@ -645,11 +645,15 @@ def schedule_post(
     ``DayTakenError`` names the other posts. A scheduled version moves and stays
     scheduled; a failed one is scheduled again. Returns one line per version.
     """
+    from . import essays
+
     workspace = post.workspace
     tz = workspace.effective_timezone or "UTC"
     targets = [pp for pp in _selected(post, platform_post_ids) if pp.status in states]
     if not targets:
         raise ReviewError("Nothing here is waiting to be scheduled.", status=409)
+    # A post that introduces an essay waits for the essay's address (EXE-282 phase 7).
+    essays.refuse_held_post(post)
     if open_revisions(post).exists():
         raise ReviewError("The agent is still changing this post. Schedule it after the change arrives.", status=409)
     now = now or timezone.now()

@@ -48,19 +48,20 @@
             <legend class="text-[11px] font-semibold text-stone-600 mb-1">Write as</legend>
             <div class="flex flex-wrap gap-1.5">
                 {% for toggle in idea.card.toggles %}
-                <label class="idea-format inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-medium {% if not toggle.enabled %}border-stone-200 text-stone-400 cursor-not-allowed{% elif toggle.checked %}border-orange-300 bg-orange-50 text-orange-800 cursor-pointer{% else %}border-stone-200 text-stone-600 cursor-pointer{% endif %}"
-                       {% if toggle.note %}title="{{ toggle.note }}"{% endif %}>
-                    <input type="checkbox" name="formats" value="{{ toggle.key }}" class="h-3 w-3 accent-orange-600"
+                <label class="idea-format inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-medium {% if toggle.locked %}border-orange-200 bg-orange-50 text-orange-700 cursor-not-allowed{% elif toggle.checked %}border-orange-300 bg-orange-50 text-orange-800 cursor-pointer{% else %}border-stone-200 text-stone-600 cursor-pointer{% endif %}"
+                       {% if toggle.locked %}title="{{ idea.card.lock_note }}"{% endif %}>
+                    <input type="checkbox" {% if not toggle.locked %}name="formats"{% endif %} value="{{ toggle.key }}" class="h-3 w-3 accent-orange-600"
                            data-format="{{ toggle.key }}"
-                           {% if toggle.checked and toggle.enabled %}checked{% endif %}
-                           {% if not toggle.enabled %}disabled aria-describedby="idea-format-note-{{ idea.id }}"{% endif %}>
+                           {% if toggle.checked %}checked{% endif %}
+                           {% if toggle.locked %}disabled data-locked aria-describedby="idea-format-note-{{ idea.id }}"{% endif %}>
+                    {% if toggle.locked %}<input type="hidden" name="formats" value="{{ toggle.key }}">{% endif %}
                     {{ toggle.label }}
                 </label>
                 {% endfor %}
             </div>
-            {% for toggle in idea.card.toggles %}{% if toggle.note %}
-            <p id="idea-format-note-{{ idea.id }}" class="idea-format-note mt-1 text-[10px] text-stone-400">Essay: {{ toggle.note }}.</p>
-            {% endif %}{% endfor %}
+            {% if idea.card.lock_note %}
+            <p id="idea-format-note-{{ idea.id }}" class="idea-format-note mt-1 text-[10px] text-stone-500" data-lock-note>{{ idea.card.lock_note }}.</p>
+            {% endif %}
         </fieldset>
         <noscript><button type="submit" class="mt-1 text-[11px] font-semibold text-orange-700">Save the formats</button></noscript>
     </form>

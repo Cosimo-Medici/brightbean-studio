@@ -92,3 +92,42 @@ def chrome_tweets(workspace, start: dt.datetime, end: dt.datetime) -> list[Tweet
         )
     out.sort(key=lambda e: e.effective_at)
     return out
+
+
+@dataclass
+class EssayEntry:
+    """A scheduled or published essay, shaped like a platform post for the calendar's chips (EXE-282 phase 7)."""
+
+    id: str
+    status: str
+    effective_at: dt.datetime
+    review_url: str
+    calendar_title: str
+    social_account: SimpleNamespace = field(default_factory=lambda: SimpleNamespace(platform="essay"))
+    social_account_id: str | None = None
+    is_chrome_tweet: bool = True
+    entry_kind: str = "essay"
+
+
+def essay_entries(workspace, start: dt.datetime, end: dt.datetime) -> list[EssayEntry]:
+    """The essays scheduled or published between *start* and *end*. Each opens the essay's page."""
+    from .models import Essay
+
+    rows = Essay.objects.filter(workspace=workspace, status__in=(Essay.Status.SCHEDULED, Essay.Status.PUBLISHED))
+    out = []
+    for essay in rows:
+        at = essay.scheduled_at or essay.published_at
+        if at is None or not (start <= at < end):
+            continue
+        title = " ".join(essay.title.split())
+        out.append(
+            EssayEntry(
+                id=str(essay.id),
+                status="published" if essay.status == Essay.Status.PUBLISHED else "scheduled",
+                effective_at=at,
+                review_url=reverse("review:essay", kwargs={"workspace_id": workspace.id, "essay_id": essay.id}),
+                calendar_title="Essay: " + (title if len(title) <= TITLE_CHARS else title[: TITLE_CHARS - 3] + "..."),
+            )
+        )
+    out.sort(key=lambda e: e.effective_at)
+    return out

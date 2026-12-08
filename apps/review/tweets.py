@@ -27,7 +27,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from .models import Tweet
+from .models import ESSAY_LINK_PLACEHOLDER, Tweet
 from .services import ReviewError
 
 S = Tweet.Status
@@ -45,9 +45,14 @@ MINIMUM_SCHEDULE_LEAD = dt.timedelta(minutes=10)
 
 
 def weighted_length(text: str) -> int:
-    """A tweet's length as X counts it: every link is 23, and a character outside the Latin ranges is 2."""
+    """A tweet's length as X counts it: every link is 23, and a character outside the Latin ranges is 2.
+
+    The placeholder for an essay's address counts as the link it becomes (EXE-282 phase 7).
+    """
     text = text or ""
-    total = 23 * len(LINK.findall(text))
+    total = 23 * text.count(ESSAY_LINK_PLACEHOLDER)
+    text = text.replace(ESSAY_LINK_PLACEHOLDER, "")
+    total += 23 * len(LINK.findall(text))
     for ch in LINK.sub("", text):
         c = ord(ch)
         latin = c <= 0x10FF or 0x2000 <= c <= 0x200D or 0x2010 <= c <= 0x201F or 0x2032 <= c <= 0x2037
@@ -344,9 +349,12 @@ def schedule(tweet: Tweet, user, *, at: dt.datetime | None = None, text: str | N
     Mac posts it within a minute of the time. A scheduled tweet moves to the
     time; a failed one reuses its hub post.
     """
+    from . import essays
+
     with transaction.atomic():
         tweet = _locked(tweet)
         _editable(tweet)
+        essays.refuse_held_tweet(tweet)
         now = timezone.now()
         if at is not None:
             if at.tzinfo is None:

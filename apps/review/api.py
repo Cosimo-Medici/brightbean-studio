@@ -67,7 +67,7 @@ from apps.api.middleware import log_audit_entry
 from apps.api.routers.posts import _resolve_account
 from apps.composer.models import Idea, Post
 
-from . import chat, edits, ideas, jobs, services, show, tweets
+from . import chat, edits, essays, ideas, jobs, services, show, tweets
 from .models import ReviewItem, RevisionRequest, WorkspaceChatRequest
 from .services import ItemContent, PlatformVersionInput, ReviewError
 
@@ -604,6 +604,8 @@ def chat_calendar(request, days_back: int = 7, days_ahead: int = 60):
     data["idea_formats"] = ideas.format_info()
     # The tweets as the Tweets page lists them, numbered from 1, so "turn tweet 3 into a post" names one (phase 6).
     data["tweets"] = tweets.chat_listing(request.api_key.workspace)
+    # The essays, with those still being written, so "what essays are waiting" has an answer (phase 7).
+    data["essays"] = essays.chat_listing(request.api_key.workspace)
     log_audit_entry(request, action="review.chat.calendar", target_id=None, status_code=200)
     return data
 
@@ -858,6 +860,206 @@ def chat_idea_also(request, idea_id: uuid.UUID, payload: ChatAlsoIn):
     return {"idea": body, "outputs": body["outputs"], "outcome": f"Queued the {label}. {ideas.also_note(idea)}"}
 
 
+# ---------------------------------------------------------------------------
+# Essays (EXE-282 phase 7)
+# ---------------------------------------------------------------------------
+
+
+class OutputEssayIn(Schema):
+    claim_token: uuid.UUID
+    # title, subtitle, body (Markdown), context, cartoon_media_id, cartoon_alt.
+    essay: dict
+    # The LinkedIn post that introduces the essay, which the Mac submitted to the Review board.
+    intro_post_id: uuid.UUID | None = None
+    # The tweet that introduces the essay: its text and context.
+    tweet: dict
+    written_from: str | None = None
+
+
+class EssayChangedIn(Schema):
+    claim_token: uuid.UUID
+    title: str
+    subtitle: str = ""
+    body: str
+    reply: str
+
+
+class EssayPublishedIn(Schema):
+    substack_url: str
+    medium_url: str = ""
+
+
+class ChatEssayScheduleIn(ChatActionIn):
+    at: dt.datetime | None = None
+
+
+class ChatEssayChangeIn(ChatActionIn):
+    body: str
+
+
+def _get_essay(request, essay_id):
+    from .models import Essay
+
+    essay = (
+        Essay.objects.select_related("workspace", "idea")
+        .filter(id=essay_id, workspace_id=request.api_key.workspace_id)
+        .first()
+    )
+    if essay is None:
+        raise Http404()
+    return essay
+
+
+def _essay_body(essay) -> dict:
+    from .models import Essay
+
+    return {"essay": essays.payload(Essay.objects.get(id=essay.id))}
+
+
+@router.post("/outputs/{output_id}/essay", response=dict, summary="Add the essay written from an idea")
+def outputs_essay(request, output_id: uuid.UUID, payload: OutputEssayIn):
+    """The essay with the tweet that introduces it, and the LinkedIn post the Mac submitted for it."""
+    data = {"essay": payload.essay, "tweet": payload.tweet, "intro_post_id": payload.intro_post_id}
+    body = _output_outcome(
+        request, "essay", essays.written, output_id, payload.claim_token, data, payload.written_from
+    )
+    from .models import IdeaOutput
+
+    out = IdeaOutput.objects.select_related("essay").get(id=output_id)
+    if out.essay_id:
+        body["essay"] = essays.payload(out.essay)
+    return body
+
+
+@router.get("/essays", response=dict, summary="List the essays, with those being written")
+def essays_list(request):
+    enforce_http_rate_limits(request, is_write=False)
+    _require_any(request, "submit_content", "claim_revisions")
+    return {"essays": essays.chat_listing(request.api_key.workspace)}
+
+
+@router.post("/essays/{essay_id}/changed", response=dict, summary="Send the essay GPT changed")
+def essays_changed(request, essay_id: uuid.UUID, payload: EssayChangedIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    try:
+        essay = essays.changed(
+            request.api_key.workspace,
+            essay_id,
+            payload.claim_token,
+            title=payload.title,
+            subtitle=payload.subtitle,
+            body=payload.body,
+            reply=payload.reply,
+        )
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.essays.changed", target_id=essay.id, status_code=200)
+    return _essay_body(essay)
+
+
+@router.post("/essays/{essay_id}/change-failed", response=dict, summary="Report that a change to an essay wasn't made")
+def essays_change_failed(request, essay_id: uuid.UUID, payload: FailIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    try:
+        essay = essays.change_failed(request.api_key.workspace, essay_id, payload.claim_token, payload.reason)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.essays.change_failed", target_id=essay.id, status_code=200)
+    return _essay_body(essay)
+
+
+def _publisher(essay):
+    """Who a publish through the API acts as: the person who scheduled the essay, or the workspace's owner."""
+    from apps.members.models import WorkspaceMembership
+
+    if essay.decided_by_id:
+        return essay.decided_by
+    membership = (
+        WorkspaceMembership.objects.filter(workspace_id=essay.workspace_id)
+        .select_related("user")
+        .order_by("workspace_role", "added_at")
+        .filter(workspace_role=WorkspaceMembership.WorkspaceRole.OWNER)
+        .first()
+    )
+    return membership.user if membership else None
+
+
+@router.post("/essays/{essay_id}/published", response=dict, summary="Save the essay's address and release its pieces")
+def essays_published(request, essay_id: uuid.UUID, payload: EssayPublishedIn):
+    """The same step as "Published at" on the essay's page. Phase 8's Chrome step sends the address here."""
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    essay = _get_essay(request, essay_id)
+    try:
+        essay, outcomes = essays.published(
+            essay, _publisher(essay), substack_url=payload.substack_url, medium_url=payload.medium_url
+        )
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.essays.published", target_id=essay.id, status_code=200)
+    return {**_essay_body(essay), "outcomes": outcomes}
+
+
+@router.post("/chat/essays/{essay_id}/schedule", response=dict, summary="Schedule an essay, at the default or a time")
+def chat_essay_schedule(request, essay_id: uuid.UUID, payload: ChatEssayScheduleIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    _, user, _ = _acting(request, payload.request_id)
+    essay = _get_essay(request, essay_id)
+    try:
+        essay = essays.schedule(essay, user, at=payload.at)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.chat.essay_schedule", target_id=essay.id, status_code=200)
+    when = essays.posting_days.when_label(essay.scheduled_at)
+    return {**_essay_body(essay), "outcome": f'The essay "{essay.title}" is scheduled for {when}'}
+
+
+@router.post("/chat/essays/{essay_id}/unschedule", response=dict, summary="Take an essay off the schedule")
+def chat_essay_unschedule(request, essay_id: uuid.UUID, payload: ChatActionIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    _acting(request, payload.request_id)
+    essay = _get_essay(request, essay_id)
+    try:
+        essay = essays.unschedule(essay)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.chat.essay_unschedule", target_id=essay.id, status_code=200)
+    return {**_essay_body(essay), "outcome": f'The essay "{essay.title}" is back in review with no time.'}
+
+
+@router.post("/chat/essays/{essay_id}/change", response=dict, summary="Send a change to an essay to GPT")
+def chat_essay_change(request, essay_id: uuid.UUID, payload: ChatEssayChangeIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    _, user, _ = _acting(request, payload.request_id)
+    essay = _get_essay(request, essay_id)
+    try:
+        essay = essays.request_change(essay, payload.body, user)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.chat.essay_change", target_id=essay.id, status_code=200)
+    return {**_essay_body(essay), "outcome": "GPT makes the change on your Mac. The essay waits for review after it."}
+
+
+@router.post("/chat/ideas/{idea_id}/essay-today", response=dict, summary="Write an idea's queued essay before Monday")
+def chat_idea_essay_today(request, idea_id: uuid.UUID, payload: ChatActionIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    _acting(request, payload.request_id)
+    idea = _get_idea(request, idea_id)
+    try:
+        ideas.write_essay_today(idea)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.chat.essay_today", target_id=idea.id, status_code=200)
+    body = ideas.payload(_get_idea(request, idea_id))
+    return {"idea": body, "outputs": body["outputs"], "outcome": "Your Mac writes the essay today, within a minute."}
+
+
 @router.post("/outputs/{output_id}/fail", response=dict, summary="Report that a format of an idea wasn't written")
 def outputs_fail(request, output_id: uuid.UUID, payload: OutputFailIn):
     if payload.claim_token is None and payload.request_id is None:
@@ -995,6 +1197,8 @@ class JobClaimIn(Schema):
     # True from a Mac that writes every format of an idea from one argument file (EXE-282 phase 6). Such a Mac
     # gets no format that waits for the file. An older Mac sends none.
     shared_argument: bool = False
+    # True from a Mac that writes essays (EXE-282 phase 7). Only such a Mac gets an essay as a write job.
+    essays: bool = False
 
 
 class CheckResultIn(Schema):
@@ -1012,7 +1216,8 @@ def jobs_claim(request, payload: JobClaimIn):
     body that kind's own claim call returns: ``chat`` carries ``request``, ``history``, and
     ``workspace``; ``tweet`` carries ``job``; ``revision`` carries ``revision``, ``item``,
     ``current_version``, ``thread``, and ``rules``; ``check`` carries ``check``; ``write`` carries
-    ``output`` (with its ``claim_token``) and ``idea`` (with its research).
+    ``output`` (with its ``claim_token``) and ``idea`` (with its research); ``essay`` carries ``essay`` (with its
+    ``claim_token`` and ``context``), ``change``, and ``topic_folder``.
     """
     enforce_http_rate_limits(request, is_write=True)
     _require_any(request, "claim_revisions")
@@ -1032,6 +1237,7 @@ def jobs_claim(request, payload: JobClaimIn):
         check_claim_seconds=payload.check_claim_seconds,
         write_claim_seconds=payload.write_claim_seconds,
         shared_argument=payload.shared_argument,
+        essays_enabled=payload.essays,
     )
     if claimed is None:
         return {"job": None}
@@ -1045,6 +1251,8 @@ def jobs_claim(request, payload: JobClaimIn):
         body, target = revision_claim_body(value), value.id
     elif kind == "write":
         body, target = ideas.write_job_body(value), value.id
+    elif kind == "essay":
+        body, target = essays.change_job_body(value), value.id
     else:
         body, target = {"check": edits.payload(value)}, value.id
     log_audit_entry(request, action=f"review.jobs.claim_{kind}", target_id=target, status_code=200)
