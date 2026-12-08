@@ -138,6 +138,11 @@ def claim_next(workspace, claim_seconds=None):
         request.save(
             update_fields=["status", "claim_token", "claimed_at", "claim_expires_at", "claim_count", "updated_at"]
         )
+    if request.idea_id:
+        # The request writes an idea's LinkedIn post: the card shows it being written (EXE-282).
+        from . import ideas
+
+        ideas.request_claimed(request)
     return request
 
 
@@ -196,6 +201,11 @@ def fail(workspace, request_id, claim_token, reason: str):
         request.failure_reason = reason
         request.completed_at = timezone.now()
         request.save(update_fields=["status", "failure_reason", "completed_at", "updated_at"])
+    if request.idea_id:
+        # The card shows the reason beside the LinkedIn post, with "Try again" (EXE-282).
+        from . import ideas
+
+        ideas.request_failed(request, reason)
     return request
 
 

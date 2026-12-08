@@ -10,7 +10,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import models, transaction
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse, StreamingHttpResponse
-from django.shortcuts import get_object_or_404, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
@@ -332,7 +332,7 @@ def _idea_columns(workspace, tag=None):
     ideas_qs = (
         Idea.objects.for_workspace(workspace.id)
         .select_related("author", "media_asset", "group", "review_idea")
-        .prefetch_related("media_attachments__media_asset")
+        .prefetch_related("media_attachments__media_asset", "outputs")
         .order_by("position", "-created_at")
     )
     if tag:
@@ -362,7 +362,11 @@ def _idea_columns(workspace, tag=None):
 
 
 def _idea_moved(request, idea, previous_group_id):
-    """Tell the review app an idea changed column. A move into "Write these" starts the writer on the Mac."""
+    """Tell the review app an idea changed column. A move into "Write these" queues one writing job per format.
+
+    Returns why the move was refused, or ``None``. A card with no format ticked
+    goes back to the column it came from (EXE-282).
+    """
     from apps.review import ideas as review_ideas
 
     idea = Idea.objects.select_related("group", "workspace").get(id=idea.id)
@@ -436,6 +440,8 @@ def _prepare_idea_for_kanban(idea):
 
     labels = review_ideas.card_labels(idea)
     idea.age_label, idea.expiry_label, idea.expired_label = labels["age"], labels["expiry"], labels["expired"]
+    # The formats ticked on the card, and each format's progress (EXE-282 phase 5).
+    idea.card = review_ideas.card_view(idea)
     return idea
 
 
@@ -798,7 +804,7 @@ def idea_move(request, workspace_id, idea_id):
         with contextlib.suppress(ValueError, TypeError):
             idea.position = int(new_position)
     idea.save()
-    _idea_moved(request, idea, previous_group_id)
+    refusal = _idea_moved(request, idea, previous_group_id)
 
     # No HX-Trigger here - the frontend handles the move optimistically. The
     # board asks for JSON to replace the card with its text for the column it moved to.
@@ -806,7 +812,7 @@ def idea_move(request, workspace_id, idea_id):
         idea = (
             Idea.objects.for_workspace(workspace.id)
             .select_related("media_asset", "group", "review_idea")
-            .prefetch_related("media_attachments__media_asset")
+            .prefetch_related("media_attachments__media_asset", "outputs")
             .get(id=idea.id)
         )
         return JsonResponse(
@@ -817,9 +823,65 @@ def idea_move(request, workspace_id, idea_id):
                 "group_id": str(idea.group_id) if idea.group_id else "",
                 "tags": idea.tags or [],
                 "card_html": _render_idea_card_fragment(request, idea),
+                # Set when the card went back because no format is ticked. The board puts the card back.
+                "blocked": refusal or "",
             }
         )
     return HttpResponse(status=204)
+
+
+def _idea_card_response(request, workspace, idea_id, *, changed=False):
+    """The card as it reads after the change, for an HTMX swap. *changed* tells the board to reload: the card changed column."""
+    idea = (
+        Idea.objects.for_workspace(workspace.id)
+        .select_related("media_asset", "group", "review_idea")
+        .prefetch_related("media_attachments__media_asset", "outputs")
+        .get(id=idea_id)
+    )
+    if request.headers.get("HX-Request") != "true":
+        return redirect("composer:create_landing", workspace_id=workspace.id)
+    response = HttpResponse(_render_idea_card_fragment(request, idea))
+    if changed:
+        response["HX-Trigger"] = "ideas-board-changed"
+    return response
+
+
+def _plain_error(exc):
+    return HttpResponse(str(exc), status=exc.status, content_type="text/plain; charset=utf-8")
+
+
+@login_required
+@require_permission("create_posts")
+@require_POST
+def idea_formats(request, workspace_id, idea_id):
+    """Save the formats ticked on a card: Essay, LinkedIn post, Tweet. Answers with the card (EXE-282)."""
+    from apps.review import ideas as review_ideas
+    from apps.review.services import ReviewError
+
+    workspace = _get_workspace(request, workspace_id)
+    idea = get_object_or_404(Idea, id=idea_id, workspace=workspace)
+    try:
+        review_ideas.set_formats(idea, request.POST.getlist("formats"))
+    except ReviewError as exc:
+        return _plain_error(exc)
+    return _idea_card_response(request, workspace, idea.id)
+
+
+@login_required
+@require_permission("approve_posts")
+@require_POST
+def idea_output_retry(request, workspace_id, idea_id, fmt):
+    """Queue a format that wasn't written again. Answers with the card, and the board reloads (EXE-282)."""
+    from apps.review import ideas as review_ideas
+    from apps.review.services import ReviewError
+
+    workspace = _get_workspace(request, workspace_id)
+    idea = get_object_or_404(Idea.objects.select_related("group", "workspace"), id=idea_id, workspace=workspace)
+    try:
+        review_ideas.retry(idea, fmt, request.user, request.path)
+    except ReviewError as exc:
+        return _plain_error(exc)
+    return _idea_card_response(request, workspace, idea.id, changed=True)
 
 
 @login_required

@@ -144,9 +144,11 @@ class TestTimingFields:
         first, second = body.split("\n\n")[1:3]
         assert first == (
             f"1. {_title(1)}\nYour take: Amazon gains either way, 1. Anthropic's investors pay.\n"
-            "Expires on Friday, 18 December."
+            "Fits a post.\nExpires on Friday, 18 December."
         )
-        assert second == f"2. {_title(2)}\nYour take: Amazon gains either way, 2. Anthropic's investors pay."
+        assert second == (
+            f"2. {_title(2)}\nYour take: Amazon gains either way, 2. Anthropic's investors pay.\nFits a post."
+        )
         assert "Expires" not in second
 
 

@@ -8,7 +8,8 @@ Models:
     ReviewItem - Producer details for one Post (type, producer, source ID, sources).
     RevisionRequest - One piece of targeted feedback, queued for a producer to claim.
     FeedbackRule - Standing feedback that every claim for a type and producer receives.
-    ReviewIdea - Research details for one researched ``composer.Idea`` on the Ideas board.
+    ReviewIdea - Research details for one researched ``composer.Idea`` on the Ideas board, and its formats.
+    IdeaOutput - One format (LinkedIn post, tweet, or essay) written from one idea.
     Tweet - One tweet for the owner's X account, reviewed on the Tweets page.
     EditCheck - The checks the Mac runs on a text the owner edited in place.
 """
@@ -382,6 +383,20 @@ class ReviewIdea(models.Model):
         blank=True,
         help_text="When the owner moved the expired idea out of Discarded. It doesn't expire again.",
     )
+    # One ideas queue for every format (EXE-282 phase 5). Nullable so the
+    # migration can run before the code that writes them. Empty means the
+    # defaults of ``ideas.py``: a Sunday idea, suggested and selected as a
+    # LinkedIn post.
+    origin = models.CharField(
+        max_length=16, null=True, blank=True, help_text="The research that found it: weekly, daily, or owner."
+    )
+    suggested_formats = models.JSONField(
+        null=True, blank=True, help_text="The formats the research suggests: essay, linkedin, tweet."
+    )
+    formats_reason = models.TextField(null=True, blank=True, help_text="Why the research suggests those formats.")
+    formats = models.JSONField(
+        null=True, blank=True, help_text="The formats the owner selected. It starts as the suggestion."
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -464,6 +479,63 @@ class Tweet(models.Model):
 
     def __str__(self):
         return f"Tweet({self.status})"
+
+
+class IdeaOutput(models.Model):
+    """One format written from one idea: a LinkedIn post, a tweet, or (from phase 7) an essay (EXE-282).
+
+    Moving a card to **Write these** makes one of these for each format the
+    owner selected, and queues its writing job. A LinkedIn output is written
+    through a ``WorkspaceChatRequest`` that names the idea, as before; its post
+    also fills ``composer.Idea.post``. A tweet output is a job of its own that
+    the Mac claims through ``POST /api/v1/review/jobs/claim`` with the kind
+    ``write``. The card's column follows its outputs.
+    """
+
+    class Format(models.TextChoices):
+        ESSAY = "essay", "Essay"
+        LINKEDIN = "linkedin", "LinkedIn post"
+        TWEET = "tweet", "Tweet"
+
+    class Status(models.TextChoices):
+        QUEUED = "queued", "Queued"
+        WRITING = "writing", "Writing"
+        WRITTEN = "written", "Written"
+        FAILED = "failed", "Not written"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="idea_outputs")
+    idea = models.ForeignKey("composer.Idea", on_delete=models.CASCADE, related_name="outputs")
+    format = models.CharField(max_length=16, choices=Format.choices)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.QUEUED)
+    post = models.ForeignKey(
+        "composer.Post", on_delete=models.SET_NULL, null=True, blank=True, related_name="idea_outputs"
+    )
+    tweet = models.OneToOneField(Tweet, on_delete=models.SET_NULL, null=True, blank=True, related_name="idea_output")
+    # The chat request that writes a LinkedIn output.
+    request = models.ForeignKey(
+        WorkspaceChatRequest, on_delete=models.SET_NULL, null=True, blank=True, related_name="idea_outputs"
+    )
+    claim_token = models.UUIDField(null=True, blank=True)
+    claimed_at = models.DateTimeField(null=True, blank=True)
+    claim_expires_at = models.DateTimeField(null=True, blank=True)
+    claim_count = models.PositiveIntegerField(default=0)
+    failure_reason = models.TextField(blank=True, default="")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    completed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "review_idea_output"
+        ordering = ["created_at"]
+        constraints = [models.UniqueConstraint(fields=["idea", "format"], name="uniq_idea_output_format")]
+        indexes = [models.Index(fields=["workspace", "status", "created_at"], name="idx_idea_output_ws_status")]
+
+    def __str__(self):
+        return f"IdeaOutput({self.format}, {self.status})"
 
 
 class EditCheck(models.Model):

@@ -4,7 +4,9 @@ The worker's API key allows 1,000 calls an hour. One claim call every five
 seconds is 720 an hour, so the worker can't afford a separate claim call for
 each kind of job. ``claim_next`` claims the next job of any kind in one call:
 a workspace chat message, a tweet to post or rewrite, a revision request on a
-LinkedIn post, or the checks on a direct edit.
+LinkedIn post, the checks on a direct edit, or a format to write from an idea
+the owner picked (``write``: a tweet, EXE-282 phase 5). A Mac that doesn't
+send ``write`` in its kinds never receives one, so an older Mac keeps working.
 
 The kinds take turns. The worker sends the kind it received last, and the hub
 starts looking at the kind after it, so one busy kind can't hold the others
@@ -14,9 +16,9 @@ once even when two claim calls run at the same time.
 
 from __future__ import annotations
 
-from . import chat, edits, services, tweets
+from . import chat, edits, ideas, services, tweets
 
-KINDS = ("chat", "tweet", "revision", "check")
+KINDS = ("chat", "tweet", "revision", "check", "write")
 
 
 def turn_order(after: str | None = None, kinds=None) -> list[str]:
@@ -38,11 +40,12 @@ def claim_next(
     revision_claim_seconds=None,
     chat_claim_seconds=None,
     check_claim_seconds=None,
+    write_claim_seconds=None,
 ):
     """Claim the next job. Returns ``(kind, claimed)`` or ``None``.
 
     ``claimed`` is what that kind's own claim returns: a ``WorkspaceChatRequest``,
-    a ``(job kind, Tweet)`` pair, a ``RevisionRequest``, or an ``EditCheck``.
+    a ``(job kind, Tweet)`` pair, a ``RevisionRequest``, an ``EditCheck``, or an ``IdeaOutput``.
     """
     for kind in turn_order(after, kinds):
         if kind == "chat":
@@ -57,6 +60,8 @@ def claim_next(
                 content_type=content_type,
                 claim_seconds=revision_claim_seconds,
             )
+        elif kind == "write":
+            claimed = ideas.claim_write(workspace, write_claim_seconds)
         else:
             claimed = edits.claim_next(
                 workspace, allowed_account_ids=allowed_account_ids, claim_seconds=check_claim_seconds

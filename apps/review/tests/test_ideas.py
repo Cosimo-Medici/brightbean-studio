@@ -72,7 +72,11 @@ class TestBatch:
         assert cards[0].review_idea.research["surprise_url"] == "https://example.com/filing-1"
         message = WorkspaceChatMessage.objects.get(workspace=workspace)
         assert message.role == "agent" and message.changed is True
-        assert "3 post ideas for the week of 2026-12-07" in message.body
+        assert "3 ideas for the week of 2026-12-07" in message.body
+        # An older Mac sends no formats: each idea is a Sunday idea, suggested and selected as a LinkedIn post.
+        assert "\nFits a post.\n" in message.body
+        row = cards[0].review_idea
+        assert (row.origin, row.suggested_formats, row.formats) == ("weekly", ["linkedin"], ["linkedin"])
         assert "2. Anthropic story 2, December 2026" in message.body
 
     def test_a_repeat_submit_makes_no_second_card_and_keeps_a_card_the_owner_moved(self, api, owner_client, workspace):
@@ -137,7 +141,10 @@ class TestPick:
         claimed = _post_json(api, "/api/v1/review/chat/claim", {}).json()
         assert claimed["request"]["idea"]["id"] == idea_id
         assert claimed["request"]["idea"]["research"]["angle"].startswith("Amazon gains either way, 1.")
-        assert claimed["request"]["idea"]["column"] == "Write these"
+        # Once the Mac claims it, the card shows the post being written.
+        assert claimed["request"]["idea"]["column"] == "Writing"
+        assert claimed["request"]["output"]["format"] == "linkedin"
+        assert claimed["request"]["output"]["status"] == "writing"
 
     def test_moving_to_discarded_and_back_to_ideas_queues_nothing(self, api, owner_client, workspace):
         idea_id = _batch(api)["ideas"][0]["id"]

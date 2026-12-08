@@ -206,8 +206,8 @@ your edit", "Checks pass", the warnings, or, after three minutes with no
 report, "Not checked yet; the Mac is offline or busy". A warning never blocks
 scheduling.
 
-The worker claims every kind of job (chat, tweet, revision, check) with one
-call, `POST /api/v1/review/jobs/claim` (`apps/review/jobs.py`): one call every 5
+The worker claims every kind of job (chat, tweet, revision, check, and, since
+phase 5, write) with one call, `POST /api/v1/review/jobs/claim` (`apps/review/jobs.py`): one call every 5
 seconds, 720 an hour, under the key's 1,000. The three older claim calls still
 work, and the worker uses them when the hub answers 404.
 
@@ -258,6 +258,58 @@ Deploy order: run migration `review.0008_tweet_schedule_and_dismissed_failure`
 the hub, then update the content engine on the Mac. Either side can go first:
 with an older hub the engine's chat falls back to move and approve, and says
 that unschedule needs the hub's update.
+
+## One ideas queue for every format — EXE-282 phase 5, 8 December 2026
+
+The Sunday research and the 10:00 a.m. and 2:30 p.m. research send their ideas
+to the same **Ideas** column. Each idea stores one research record
+(`ReviewIdea.research`) with its `origin` (`weekly` or `daily`), the formats the
+research suggests (`suggested_formats`: essay, linkedin, tweet), a one-line
+reason (`formats_reason`), and the formats the owner ticked (`formats`). The
+ticked formats start as the suggestion, without essay.
+
+- Each card in Ideas shows its origin, its age, and its expiry, and three
+  toggles: Essay, LinkedIn post, and Tweet. A toggle saves at once through
+  HTMX, with no page reload (`ideas/<id>/formats/`). Essay is visible and
+  disabled, labeled "Essays arrive in a later update". The research
+  suggestion and its reason open under the toggles.
+- A card with no format ticked can't move to **Write these**. The card goes
+  back to Ideas and says "Tick a format before you move this card to Write
+  these."
+- A move to **Write these**, by a drag or from the chat, queues one
+  `IdeaOutput` per ticked format (`apps/review/ideas.py`). A LinkedIn post
+  queues a chat request, and the Mac writes it with the post writer, as
+  before. A tweet queues a job of the kind `write` in the one claim call. The
+  Mac writes it with the GPT tweet writer and the voice check, and sends it to
+  `POST /api/v1/review/outputs/{id}/tweet`. It lands on the Tweets page with a
+  link back to its idea.
+- The card stays in **Writing** while any format is in progress, and moves to
+  **Written** when every ticked format exists. A Written card links to each:
+  "Open the post" and "Open the tweet".
+- A format the Mac can't write shows "Not written:" with the reason in plain
+  words and a **Try again** button (`ideas/<id>/outputs/<format>/retry/`). It
+  doesn't stop the other format.
+- A move to Ideas or Discarded, or the expiry, cancels the formats not yet
+  started. A tweet finished for an idea discarded meanwhile is refused with
+  409 and never reaches the Tweets page.
+- The Sunday chat message says what each idea fits ("Fits a post and a
+  tweet."). Each daily message lists one line per idea: "1. Title (fits a
+  tweet)".
+- A client that sends no origin or formats gets what it got before: a Sunday
+  idea written as a LinkedIn post. `GET /api/v1/review/ideas` returns
+  `formats`, and the chat calendar returns `idea_formats`. The Mac reads them
+  to tell this hub from an older one.
+- Tweets already on the Tweets page stay as they are.
+
+Deploy order: run migration `review.0009_idea_formats_and_outputs` (four
+nullable `ReviewIdea` columns and the `review_idea_output` table), then
+`review.0010_idea_outputs_backfill`. The backfill marks every existing idea as
+a Sunday LinkedIn idea, and gives each written or open idea its LinkedIn
+output. It runs twice with no change, and it has no reverse step. Deploy the
+hub, then update the content engine on the Mac. Either side can go first. An
+older Mac never claims a `write` job, so a picked tweet waits as "Queued"
+until the Mac updates. Against an older hub, the Mac's daily research writes
+tweets to the Tweets page as before, and the worker claims without `write`.
 
 ## Content-engine handoff
 

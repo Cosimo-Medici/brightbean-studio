@@ -1237,6 +1237,8 @@ function kanbanBoard() {
                 if (this.editingIdea || this.draggedIdeaId || this.showCreateModal) return;
                 this.refreshBoardHard().catch(function() {});
             };
+            // "Try again" on a card queues a format again, and the card can change column (EXE-282).
+            document.body.addEventListener('ideas-board-changed', () => window.refreshIdeasBoard());
         },
 
         _getCsrfToken() {
@@ -1671,8 +1673,17 @@ function kanbanBoard() {
             var ideaId = event.dataTransfer.getData('text/plain');
             if (!ideaId) return;
 
-            // Optimistic UI: move the card in the DOM immediately
+            // A card with no format ticked can't go to Write these. It stays put, and it says why (EXE-282).
             var card = this._findCardById(ideaId);
+            var target = dropZone.closest('.kanban-column');
+            var targetLabel = target ? (target.querySelector('.group-label')?.textContent || '').trim() : '';
+            if (card && card.dataset.noFormat === 'true' && targetLabel === 'Write these') {
+                card.classList.remove('dragging');
+                card.querySelector('.idea-no-format')?.scrollIntoView({ block: 'nearest' });
+                return;
+            }
+
+            // Optimistic UI: move the card in the DOM immediately
             if (card) {
                 card.classList.remove('dragging');
                 dropZone.prepend(card);
@@ -1696,9 +1707,10 @@ function kanbanBoard() {
               .then((payload) => {
                   if (!payload || !payload.card_html) return;
                   // A card dragged again before this reply arrived stays where the owner put it.
+                  // A refused move puts the card back where the hub kept it.
                   var current = this._findCardById(payload.idea_id);
                   var column = current && current.closest('.kanban-column');
-                  if (column && (column.dataset.groupId || '') === payload.group_id) {
+                  if (payload.blocked || (column && (column.dataset.groupId || '') === payload.group_id)) {
                       this._upsertIdeaCard(payload, { prepend: true });
                   }
               })

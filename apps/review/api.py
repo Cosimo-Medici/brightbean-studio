@@ -12,10 +12,19 @@ answer them. Scopes:
   ``/schedule``, and ``/unschedule``. ``/approve`` schedules at the default.
   Each action names the chat request it carries out and runs as the person who
   sent it, with that person's permissions.
-* ``submit_content`` — ``POST /ideas`` puts a research batch on the Ideas board.
-* Either scope — ``GET /ideas`` lists the ideas in the board's five columns.
+* ``submit_content`` — ``POST /ideas`` puts a research batch on the Ideas board,
+  with its ``origin``: ``weekly`` (the Sunday research, the default) or
+  ``daily`` (the 10 a.m. and 2:30 p.m. runs). Each idea can carry
+  ``suggested_formats`` and ``formats_reason`` (EXE-282 phase 5).
+* Either scope — ``GET /ideas`` lists the ideas in the board's five columns, and
+  ``formats``: the formats an idea can be written in. A Mac reads ``formats`` to
+  tell this hub from one without the single ideas queue.
 * ``claim_revisions`` — ``POST /chat/ideas/{id}/move`` moves an idea to a
-  column, or links the post written from it.
+  column, sets its formats, or links the post written from it. A move to
+  "Write these" queues one writing job per selected format.
+* ``claim_revisions`` — ``POST /outputs/{id}/tweet`` puts the tweet written for
+  a claimed ``write`` job on the Tweets page, linked to its idea, and
+  ``POST /outputs/{id}/fail`` marks a format not written, with the reason.
 * ``submit_content`` — ``POST /tweets`` adds written tweets to the Tweets page.
 * Either scope — ``GET /tweets`` lists the tweets of the last two weeks.
 * ``claim_revisions`` — ``POST /tweets/claim`` hands the Mac its next tweet
@@ -23,7 +32,8 @@ answer them. Scopes:
   answers with ``/tweets/{id}/posted``, ``/post-failed``, ``/rewritten``, or
   ``/rewrite-failed``.
 * ``claim_revisions`` — ``POST /jobs/claim`` claims the next job of any kind
-  (chat, tweet, revision, or the checks on a direct edit) in one call. The
+  (chat, tweet, revision, the checks on a direct edit, or ``write``: a tweet
+  from a picked idea) in one call. The
   three claim calls above still work. The Mac answers a check with
   ``POST /checks/{id}/result`` or ``/checks/{id}/fail``.
 
@@ -475,6 +485,8 @@ def chat_request_payload(request) -> dict:
         "failure_reason": request.failure_reason,
         # Set when the owner moved this idea to "Write these": write a post from it.
         "idea": ideas.payload(request.idea) if request.idea_id else None,
+        # The idea's LinkedIn output this request writes. The Mac reports a failed writer against it (EXE-282).
+        "output": ideas.output_payload(output) if (output := request.idea_outputs.first()) else None,
     }
 
 
@@ -575,6 +587,7 @@ def chat_calendar(request, days_back: int = 7, days_ahead: int = 60):
     end = now + dt.timedelta(days=max(1, min(days_ahead, 365)))
     data = chat.calendar(request.api_key.workspace, allowed_account_ids=_allowed_ids(request), start=start, end=end)
     data["ideas"] = ideas.listing(request.api_key.workspace)
+    data["idea_formats"] = ideas.format_info()
     log_audit_entry(request, action="review.chat.calendar", target_id=None, status_code=200)
     return data
 
@@ -676,16 +689,33 @@ class IdeaBatchIn(Schema):
     batch: str
     ideas: list[dict]
     announce: bool = True
+    # The research run: "weekly" (Sunday) or "daily" (10 a.m. and 2:30 p.m.). An older Mac sends none.
+    origin: str = "weekly"
 
 
 class ChatIdeaMoveIn(ChatActionIn):
     column: str = ""
     post_id: uuid.UUID | None = None
+    # The formats to write, such as ["tweet"] for "write 5 as a tweet only". Leave it out to keep the card's.
+    formats: list[str] | None = None
+
+
+class OutputTweetIn(Schema):
+    claim_token: uuid.UUID
+    tweet: dict
+
+
+class OutputFailIn(Schema):
+    claim_token: uuid.UUID | None = None
+    # The chat request that wrote a LinkedIn output, for a writer that has no claim of its own.
+    request_id: uuid.UUID | None = None
+    reason: str
 
 
 def _get_idea(request, idea_id) -> Idea:
     idea = (
         Idea.objects.select_related("group", "workspace", "review_idea")
+        .prefetch_related("outputs")
         .filter(id=idea_id, workspace_id=request.api_key.workspace_id)
         .first()
     )
@@ -699,7 +729,9 @@ def ideas_submit(request, payload: IdeaBatchIn):
     enforce_http_rate_limits(request, is_write=True)
     _require_any(request, "submit_content")
     try:
-        result = ideas.submit_batch(request.api_key.workspace, payload.batch, payload.ideas, announce=payload.announce)
+        result = ideas.submit_batch(
+            request.api_key.workspace, payload.batch, payload.ideas, origin=payload.origin, announce=payload.announce
+        )
     except ReviewError as exc:
         _raise(exc)
     log_audit_entry(request, action="review.ideas.submit", target_id=None, status_code=200)
@@ -713,23 +745,62 @@ def ideas_submit(request, payload: IdeaBatchIn):
 def ideas_list(request):
     enforce_http_rate_limits(request, is_write=False)
     _require_any(request, "submit_content", "claim_revisions")
-    return {"ideas": ideas.listing(request.api_key.workspace)}
+    return {"ideas": ideas.listing(request.api_key.workspace), "formats": ideas.format_info()}
 
 
-@router.post("/chat/ideas/{idea_id}/move", response=dict, summary="Move an idea to a column, or link its post")
+@router.post(
+    "/chat/ideas/{idea_id}/move", response=dict, summary="Move an idea to a column, set its formats, or link its post"
+)
 def chat_idea_move(request, idea_id: uuid.UUID, payload: ChatIdeaMoveIn):
+    """A move to "Write these" queues one writing job per selected format, and answers with them in ``outputs``."""
     enforce_http_rate_limits(request, is_write=True)
     _require_any(request, "claim_revisions")
     origin, user, _perms_ = _acting(request, payload.request_id)
     idea = _get_idea(request, idea_id)
     post = _get_post(request, payload.post_id) if payload.post_id else None
     try:
-        ideas.move(idea, payload.column, post=post)
+        ideas.move(idea, payload.column, post=post, user=user, formats=payload.formats)
     except ReviewError as exc:
         _raise(exc)
     log_audit_entry(request, action="review.chat.idea_move", target_id=idea.id, status_code=200)
     idea = _get_idea(request, idea_id)
-    return {"idea": ideas.payload(idea), "outcome": f"Moved to {ideas.column_of(idea)}."}
+    body = ideas.payload(idea)
+    return {"idea": body, "outputs": body["outputs"], "outcome": f"Moved to {ideas.column_of(idea)}."}
+
+
+def _output_outcome(request, action, fn, *args, **kwargs):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    try:
+        out = fn(request.api_key.workspace, *args, **kwargs)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action=f"review.outputs.{action}", target_id=out.id, status_code=200)
+    idea = _get_idea(request, out.idea_id)
+    body = {"output": ideas.output_payload(out), "idea": ideas.payload(idea)}
+    if out.tweet_id:
+        body["tweet"] = tweets.payload(out.tweet)
+    return body
+
+
+@router.post("/outputs/{output_id}/tweet", response=dict, summary="Add the tweet written from an idea")
+def outputs_tweet(request, output_id: uuid.UUID, payload: OutputTweetIn):
+    return _output_outcome(request, "tweet", ideas.tweet_written, output_id, payload.claim_token, payload.tweet)
+
+
+@router.post("/outputs/{output_id}/fail", response=dict, summary="Report that a format of an idea wasn't written")
+def outputs_fail(request, output_id: uuid.UUID, payload: OutputFailIn):
+    if payload.claim_token is None and payload.request_id is None:
+        raise HttpError(422, "Send the claim_token of the write job, or the request_id of the chat request.")
+    return _output_outcome(
+        request,
+        "fail",
+        ideas.output_failed,
+        output_id,
+        payload.reason,
+        claim_token=payload.claim_token,
+        request_id=payload.request_id,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -850,6 +921,7 @@ class JobClaimIn(Schema):
     claim_seconds: int | None = None
     chat_claim_seconds: int | None = None
     check_claim_seconds: int | None = None
+    write_claim_seconds: int | None = None
 
 
 class CheckResultIn(Schema):
@@ -866,7 +938,8 @@ def jobs_claim(request, payload: JobClaimIn):
     Answers ``{"job": null}`` when nothing is waiting, or ``{"job": {"kind": ..., ...}}`` with the
     body that kind's own claim call returns: ``chat`` carries ``request``, ``history``, and
     ``workspace``; ``tweet`` carries ``job``; ``revision`` carries ``revision``, ``item``,
-    ``current_version``, ``thread``, and ``rules``; ``check`` carries ``check``.
+    ``current_version``, ``thread``, and ``rules``; ``check`` carries ``check``; ``write`` carries
+    ``output`` (with its ``claim_token``) and ``idea`` (with its research).
     """
     enforce_http_rate_limits(request, is_write=True)
     _require_any(request, "claim_revisions")
@@ -884,6 +957,7 @@ def jobs_claim(request, payload: JobClaimIn):
         revision_claim_seconds=payload.claim_seconds,
         chat_claim_seconds=payload.chat_claim_seconds,
         check_claim_seconds=payload.check_claim_seconds,
+        write_claim_seconds=payload.write_claim_seconds,
     )
     if claimed is None:
         return {"job": None}
@@ -895,6 +969,8 @@ def jobs_claim(request, payload: JobClaimIn):
         body, target = {"job": tweet_job_body(tweet_kind, tweet)}, tweet.id
     elif kind == "revision":
         body, target = revision_claim_body(value), value.id
+    elif kind == "write":
+        body, target = ideas.write_job_body(value), value.id
     else:
         body, target = {"check": edits.payload(value)}, value.id
     log_audit_entry(request, action=f"review.jobs.claim_{kind}", target_id=target, status_code=200)

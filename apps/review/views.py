@@ -19,7 +19,7 @@ from apps.members.models import WorkspaceMembership
 from apps.workspaces.models import Workspace
 
 from . import chat, edits, posting_days, services, tweets
-from .models import ReviewItem, RevisionRequest, Tweet, content_type_label
+from .models import IdeaOutput, ReviewItem, RevisionRequest, Tweet, content_type_label
 from .services import ReviewError
 
 BOARD_LIMIT = 300
@@ -463,6 +463,11 @@ def _http_url(value) -> str:
     return value if value.startswith(("https://", "http://")) else ""
 
 
+def _tweet_idea(tweet: Tweet):
+    output = IdeaOutput.objects.filter(tweet=tweet).select_related("idea").first()
+    return output.idea if output else None
+
+
 def _tweet_view(tweet: Tweet) -> dict:
     """A tweet with its background laid out for the page. Only http and https links become links."""
     c = tweet.context if isinstance(tweet.context, dict) else {}
@@ -495,6 +500,8 @@ def _tweet_view(tweet: Tweet) -> dict:
         if tweet.status == Tweet.Status.SCHEDULED and tweet.scheduled_at
         else "",
         **_picker_values(tweet.scheduled_at if tweet.status == Tweet.Status.SCHEDULED else None),
+        # The idea on the Ideas board this tweet was written from, when the owner picked one (EXE-282).
+        "idea": _tweet_idea(tweet),
         # The Mac's checks on the owner's last direct edit, while the owner can still change the tweet.
         "check": edits.tweet_state(tweet) if tweet.status in tweets.EDITABLE and not tweet.change_request else None,
     }

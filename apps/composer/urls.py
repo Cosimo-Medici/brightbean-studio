@@ -16,6 +16,9 @@ urlpatterns = [
     path("ideas/<uuid:idea_id>/edit/", views.idea_edit, name="idea_edit"),
     path("ideas/<uuid:idea_id>/delete/", views.idea_delete, name="idea_delete"),
     path("ideas/<uuid:idea_id>/move/", views.idea_move, name="idea_move"),
+    # The formats ticked on a card, and "Try again" for a format that wasn't written (EXE-282)
+    path("ideas/<uuid:idea_id>/formats/", views.idea_formats, name="idea_formats"),
+    path("ideas/<uuid:idea_id>/outputs/<str:fmt>/retry/", views.idea_output_retry, name="idea_output_retry"),
     path("ideas/board/", views.idea_board, name="idea_board"),
     # Idea groups (Kanban columns)
     path("ideas/groups/create/", views.idea_group_create, name="idea_group_create"),

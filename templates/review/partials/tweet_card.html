@@ -9,6 +9,7 @@
                 <span class="review-chip" data-state>{% if t.change_request %}Being rewritten{% else %}{{ t.get_status_display }}{% endif %}</span>
                 {% if edited and t.status != "posted" %}<span class="review-chip">Edited by you</span>{% endif %}
                 <span class="text-[11px] text-stone-500">Written {{ t.created_at|date:"D j M, g:i a" }}</span>
+                {% if idea %}<a class="text-[11px] font-semibold text-orange-700 hover:underline" data-tweet-idea href="{% url 'composer:create_landing' workspace_id=workspace.id %}">From the idea "{{ idea.title }}"</a>{% endif %}
             </div>
 
             {% if editable and can_review %}
