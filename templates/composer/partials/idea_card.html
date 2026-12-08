@@ -91,6 +91,16 @@
                 <button type="submit" class="ml-1 font-semibold text-orange-700 hover:underline">Try again</button>
             </form>
             {% endif %}
+            {% if out.piece_retry %}
+            {# An essay's introduction piece the Mac couldn't write: Try again writes only that piece (EXE-282). #}
+            <form class="inline" method="post" @click.stop
+                  action="{% url 'composer:idea_piece_retry' workspace_id=idea.workspace_id idea_id=idea.id piece=out.piece %}"
+                  hx-post="{% url 'composer:idea_piece_retry' workspace_id=idea.workspace_id idea_id=idea.id piece=out.piece %}"
+                  hx-target="closest .idea-card" hx-swap="outerHTML">
+                {% csrf_token %}
+                <button type="submit" class="ml-1 font-semibold text-orange-700 hover:underline" data-piece-retry>Try again</button>
+            </form>
+            {% endif %}
         </li>
         {% endfor %}
     </ul>

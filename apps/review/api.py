@@ -871,9 +871,28 @@ class OutputEssayIn(Schema):
     essay: dict
     # The LinkedIn post that introduces the essay, which the Mac submitted to the Review board.
     intro_post_id: uuid.UUID | None = None
-    # The tweet that introduces the essay: its text and context.
-    tweet: dict
+    # The tweet that introduces the essay: its text and context. Empty when it is listed in ``missing``.
+    tweet: dict | None = None
     written_from: str | None = None
+    # A piece the Mac couldn't write, each as {"piece": "post" or "tweet", "reason": "..."}. The essay is
+    # written without it, and its page offers Try again (EXE-282, 8 December 2026).
+    missing: list[dict] | None = None
+
+
+class EssayPieceWrittenIn(Schema):
+    claim_token: uuid.UUID
+    # The tweet written again: its text and context. Or the ID of the post the Mac submitted to the Review board.
+    tweet: dict | None = None
+    intro_post_id: uuid.UUID | None = None
+
+
+class EssayPieceFailedIn(Schema):
+    claim_token: uuid.UUID
+    reason: str
+
+
+class ChatEssayPieceIn(ChatActionIn):
+    piece: str
 
 
 class EssayChangedIn(Schema):
@@ -919,7 +938,12 @@ def _essay_body(essay) -> dict:
 @router.post("/outputs/{output_id}/essay", response=dict, summary="Add the essay written from an idea")
 def outputs_essay(request, output_id: uuid.UUID, payload: OutputEssayIn):
     """The essay with the tweet that introduces it, and the LinkedIn post the Mac submitted for it."""
-    data = {"essay": payload.essay, "tweet": payload.tweet, "intro_post_id": payload.intro_post_id}
+    data = {
+        "essay": payload.essay,
+        "tweet": payload.tweet,
+        "intro_post_id": payload.intro_post_id,
+        "missing": payload.missing,
+    }
     body = _output_outcome(request, "essay", essays.written, output_id, payload.claim_token, data, payload.written_from)
     from .models import IdeaOutput
 
@@ -1111,6 +1135,52 @@ def chat_essay_medium(request, essay_id: uuid.UUID, payload: ChatEssayMediumIn):
         _raise(exc)
     log_audit_entry(request, action="review.chat.essay_medium", target_id=essay.id, status_code=200)
     return {**_essay_body(essay), "outcome": outcome}
+
+
+@router.post("/essays/{essay_id}/pieces/{job_id}/written", response=dict, summary="Send a piece written again")
+def essays_piece_written(request, essay_id: uuid.UUID, job_id: uuid.UUID, payload: EssayPieceWrittenIn):
+    """The Mac wrote a missing introduction piece again: the tweet, or the post it submitted."""
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    data = {"tweet": payload.tweet, "intro_post_id": str(payload.intro_post_id) if payload.intro_post_id else None}
+    try:
+        essay = essays.piece_written(request.api_key.workspace, essay_id, job_id, payload.claim_token, data)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.essays.piece_written", target_id=job_id, status_code=200)
+    return _essay_body(essay)
+
+
+@router.post("/essays/{essay_id}/pieces/{job_id}/failed", response=dict, summary="Report a piece not written again")
+def essays_piece_failed(request, essay_id: uuid.UUID, job_id: uuid.UUID, payload: EssayPieceFailedIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    try:
+        essay = essays.piece_failed(request.api_key.workspace, essay_id, job_id, payload.claim_token, payload.reason)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.essays.piece_failed", target_id=job_id, status_code=200)
+    return _essay_body(essay)
+
+
+@router.post("/chat/essays/{essay_id}/piece", response=dict, summary="Write an essay's missing post or tweet again")
+def chat_essay_piece(request, essay_id: uuid.UUID, payload: ChatEssayPieceIn):
+    """ "Write the essay's tweet again": queue the missing piece for the Mac."""
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    _, user, _ = _acting(request, payload.request_id)
+    essay = _get_essay(request, essay_id)
+    try:
+        essays.retry_piece(essay, payload.piece, user)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.chat.essay_piece", target_id=essay.id, status_code=200)
+    word = essays.PIECE_WORDS.get(payload.piece, payload.piece)
+    return {
+        **_essay_body(essay),
+        "outcome": f'Your Mac writes the {word} for "{essay.title}" again within a minute when it\'s on. '
+        "It reuses the essay and its cartoon.",
+    }
 
 
 @router.post("/chat/essays/{essay_id}/schedule", response=dict, summary="Schedule an essay, at the default or a time")
@@ -1331,7 +1401,8 @@ def jobs_claim(request, payload: JobClaimIn):
     ``workspace``; ``tweet`` carries ``job``; ``revision`` carries ``revision``, ``item``,
     ``current_version``, ``thread``, and ``rules``; ``check`` carries ``check``; ``write`` carries
     ``output`` (with its ``claim_token``) and ``idea`` (with its research); ``essay`` carries ``essay`` (with its
-    ``claim_token`` and ``context``), ``change``, and ``topic_folder``.
+    ``claim_token`` and ``context``), ``change``, and ``topic_folder``; ``piece`` carries ``job`` (the piece
+    and its ``claim_token``), ``essay`` (with its cartoon), ``idea``, and ``topic_folder``.
     """
     enforce_http_rate_limits(request, is_write=True)
     _require_any(request, "claim_revisions")
@@ -1372,6 +1443,8 @@ def jobs_claim(request, payload: JobClaimIn):
         body, target = essays.change_job_body(value), value.id
     elif kind == "publish":
         body, target = essay_publishing.job_body(value), value.id
+    elif kind == "piece":
+        body, target = essays.piece_job_body(value), value.id
     else:
         body, target = {"check": edits.payload(value)}, value.id
     log_audit_entry(request, action=f"review.jobs.claim_{kind}", target_id=target, status_code=200)

@@ -15,7 +15,9 @@ older hub answers 422 to the kind ``essay``, and an older Mac never sends it.
 A Mac that sends ``essay_publish`` (its Substack and Medium settings) and the
 kind ``publish`` gets the browser jobs that schedule an essay on Substack,
 check its public page, and import it into Medium (phase 8). An older hub
-answers 422 to the kind ``publish``.
+answers 422 to the kind ``publish``. A Mac that sends the kind ``piece`` writes
+one missing introduction piece of an essay again, from the essay's folder; an
+older hub answers 422 to it.
 
 The kinds take turns. The worker sends the kind it received last, and the hub
 starts looking at the kind after it, so one busy kind can't hold the others
@@ -27,7 +29,7 @@ from __future__ import annotations
 
 from . import chat, edits, essay_publishing, essays, ideas, services, tweets
 
-KINDS = ("chat", "tweet", "revision", "check", "write", "essay", "publish")
+KINDS = ("chat", "tweet", "revision", "check", "write", "essay", "publish", "piece")
 
 
 def turn_order(after: str | None = None, kinds=None) -> list[str]:
@@ -58,7 +60,7 @@ def claim_next(
 
     ``claimed`` is what that kind's own claim returns: a ``WorkspaceChatRequest``,
     a ``(job kind, Tweet)`` pair, a ``RevisionRequest``, an ``EditCheck``, an ``IdeaOutput``, an ``Essay``, or
-    an ``EssayPublishJob``. ``publish`` jobs go only to a Mac whose ``essay_publish`` names a Substack publication.
+    an ``EssayPublishJob``, or an ``EssayPieceJob``. ``publish`` jobs go only to a Mac whose ``essay_publish`` names a Substack publication.
     """
     for kind in turn_order(after, kinds):
         if kind == "chat":
@@ -79,6 +81,8 @@ def claim_next(
             )
         elif kind == "essay":
             claimed = essays.claim_change(workspace)
+        elif kind == "piece":
+            claimed = essays.claim_piece(workspace)
         elif kind == "publish":
             ready = isinstance(essay_publish, dict) and bool(essay_publish.get("substack_url"))
             claimed = essay_publishing.claim(workspace) if ready else None

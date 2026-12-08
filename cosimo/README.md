@@ -563,6 +563,53 @@ already scheduled with no draft whose time is at least 30 minutes away
 Against an older hub, the Mac's claim with the kind `publish` gets 422, and the
 Mac drops that kind for 10 minutes; the older hub ignores `essay_publish`.
 
+## An essay with a piece missing — EXE-282, 8 December 2026
+
+A failed introduction post or tweet doesn't fail the essay. A live scratch run
+wrote the essay, the post, and the cartoon, and then the tweet writer stopped:
+three drafts failed the voice check.
+
+- **The Mac sends what passed.** `POST /api/v1/review/outputs/{id}/essay`
+  takes `missing`, a list of `{"piece": "post" or "tweet", "reason": "..."}`.
+  A listed piece is left out: `tweet` is optional when it is listed, and a
+  piece listed and sent too is refused. The essay output counts as written.
+  The hub stores the reasons in `Essay.missing_pieces`, and the chat message
+  says which piece wasn't written and why.
+- **The essay page and the Ideas board.** The essay page lists the piece as
+  "Tweet: not written. <reason>" with **Try again**. The Written card on the
+  Ideas board shows the same line after the essay's line, with Try again
+  (`composer:idea_piece_retry`). While the Mac works on it, both read "not
+  written yet. Your Mac is writing it again from the essay's folder."
+- **Try again.** It queues an `EssayPieceJob` (table
+  `review_essay_piece_job`), which the Mac claims as the kind `piece` through
+  the one claim call. The job carries the piece, the essay with its cartoon's
+  media ID, and the idea. The Mac writes only that piece from the essay's
+  folder: it reuses the saved essay and the hub's cartoon, and never rewrites
+  the essay or redraws the cartoon. It answers with
+  `POST /api/v1/review/essays/{id}/pieces/{job_id}/written` (the tweet, or the
+  ID of the post it submitted) or `/failed` (the reason, which replaces the
+  last one). A piece written after the essay has its address gets the address
+  in place of `[ESSAY LINK]`. It waits for review; nothing is scheduled.
+- **Scheduling and publishing.** The essay schedules and publishes with a
+  piece missing. Saving the address, and the Substack and Medium steps of
+  phase 8, skip the missing piece.
+- **The chat.** "Write the essay's tweet again" is the action `essay_piece`,
+  which calls `POST /api/v1/review/chat/essays/{id}/piece`. The chat's essay
+  list carries `missing_pieces` and `pieces_writing`.
+
+Deploy order: run migration `review.0016_essay_missing_pieces` (it follows
+`review.0015_essay_publishing`): one table, `review_essay_piece_job`, and one
+nullable column, `review_essay.missing_pieces`, with no data change. Deploy the
+hub first, then update the content engine on the Mac. The hub first is the
+safe order: an older Mac never sends `missing` and never asks for the kind
+`piece`, so nothing changes until the Mac updates. A Mac updated first sends
+`missing` to an older hub, which answers 422; the Mac then sends the essay
+again without the list. An older hub takes an essay with no post that way. It
+refuses an essay with no tweet, because its route requires the tweet, so that
+output fails with "this hub needs its update to take an essay without its
+tweet". An older hub also answers 422 to the kind `piece`, and the Mac drops
+that kind for 10 minutes.
+
 ## Content-engine handoff
 
 ```sh

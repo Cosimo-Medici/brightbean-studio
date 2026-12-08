@@ -106,19 +106,29 @@ def _intro_post(api, linkedin, idea_id, media_id):
 
 
 def _write_essay(
-    api, linkedin, workspace, idea_id, *, body=None, title="Amazon wins the Anthropic chip deal either way"
+    api,
+    linkedin,
+    workspace,
+    idea_id,
+    *,
+    body=None,
+    title="Amazon wins the Anthropic chip deal either way",
+    missing=None,
 ):
-    """Do what the Mac does: claim the essay, upload the cartoon, submit the post, then send the essay and tweet."""
+    """Do what the Mac does: claim the essay, upload the cartoon, submit the post, then send the essay and tweet.
+
+    *missing* maps a piece the Mac couldn't write ("post" or "tweet") to its reason: that piece isn't sent."""
+    missing = missing or {}
     _release(idea_id)
     job = _claim(api, kinds=["write"], shared_argument=True, essays=True)
     assert job["output"]["format"] == "essay"
     cartoon = _asset(workspace, name="essay-cartoon.png")
     cartoon.file.save("essay-cartoon.png", ContentFile(PNG), save=True)
-    post = _intro_post(api, linkedin, idea_id, cartoon.id)
+    post = None if "post" in missing else _intro_post(api, linkedin, idea_id, cartoon.id)
     payload = {
         "claim_token": job["output"]["claim_token"],
         "written_from": "argument",
-        "intro_post_id": str(post.id),
+        "intro_post_id": str(post.id) if post else None,
         "essay": {
             "title": title,
             "subtitle": "The chip floor protects Amazon and leaves the risk with investors",
@@ -129,6 +139,10 @@ def _write_essay(
         },
         "tweet": {"text": f"Amazon wins the Anthropic chip deal either way. {PH}", "context": {"story": "Chips"}},
     }
+    if "tweet" in missing:
+        del payload["tweet"]
+    if missing:
+        payload["missing"] = [{"piece": k, "reason": v} for k, v in missing.items()]
     r = _post_json(api, f"/api/v1/review/outputs/{job['output']['id']}/essay", payload)
     assert r.status_code == 200, r.content
     return Essay.objects.get(id=r.json()["essay"]["id"]), post, cartoon

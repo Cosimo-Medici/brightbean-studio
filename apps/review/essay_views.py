@@ -25,7 +25,7 @@ from .models import Essay, EssayPublishJob, IdeaOutput, Tweet
 from .services import ReviewError
 from .views import _picked_time, _picker_values, _workspace
 
-ESSAY_ACTIONS = ("save", "schedule", "unschedule", "change", "published", "retry", "dismiss", "medium")
+ESSAY_ACTIONS = ("save", "schedule", "unschedule", "change", "published", "retry", "dismiss", "medium", "piece")
 
 
 def _essay(workspace, essay_id) -> Essay:
@@ -176,6 +176,18 @@ def _intro_rows(essay: Essay, now: dt.datetime) -> list[dict]:
                 "early": bool(held and essays.intro_scheduled(essay, which) and essays.intro_early(essay, which)),
             }
         )
+    # A piece the Mac couldn't write: "Tweet: not written. <reason>", with Try again (EXE-282).
+    for which in essays.PIECES:
+        line = essays.missing_line(essay, which)
+        if line:
+            rows.append(
+                {
+                    "which": which,
+                    "label": "LinkedIn post" if which == "post" else "Tweet",
+                    "missing": line,
+                    "retry": essays.open_piece_job(essay, which) is None and essay.status != Essay.Status.DISCARDED,
+                }
+            )
     return rows
 
 
@@ -384,6 +396,15 @@ def essay_action(request, workspace_id, essay_id, action):
                 messages.info(request, "Dismissed.")
             if request.POST.get("next") == "calendar":
                 back = reverse("calendar:calendar", kwargs={"workspace_id": workspace.id})
+        elif action == "piece":
+            # Try again on a piece the Mac couldn't write: the Mac writes only that piece (EXE-282).
+            piece = request.POST.get("piece", "")
+            essays.retry_piece(essay, piece, request.user)
+            word = essays.PIECE_WORDS.get(piece, piece)
+            messages.success(
+                request,
+                f"Your Mac writes the {word} again within a minute when it's on. It reuses the essay and its cartoon.",
+            )
         elif action == "medium":
             on = request.POST.get("on") == "1"
             messages.success(request, essay_publishing.set_medium(essay, on, user=request.user))

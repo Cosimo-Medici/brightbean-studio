@@ -442,6 +442,14 @@ def _prepare_idea_for_kanban(idea):
     idea.age_label, idea.expiry_label, idea.expired_label = labels["age"], labels["expiry"], labels["expired"]
     # The formats ticked on the card, and each format's progress (EXE-282 phase 5).
     idea.card = review_ideas.card_view(idea)
+    # An essay's introduction piece the Mac couldn't write, after the essay's line, with Try again (EXE-282).
+    from apps.review import essays as review_essays
+
+    pieces = review_essays.card_rows(idea)
+    if pieces:
+        at = next((i + 1 for i, o in enumerate(idea.card["outputs"]) if o["format"] == "essay"), None)
+        outputs = idea.card["outputs"]
+        idea.card["outputs"] = outputs[:at] + pieces + outputs[at:] if at is not None else outputs + pieces
     return idea
 
 
@@ -879,6 +887,27 @@ def idea_output_retry(request, workspace_id, idea_id, fmt):
     idea = get_object_or_404(Idea.objects.select_related("group", "workspace"), id=idea_id, workspace=workspace)
     try:
         review_ideas.retry(idea, fmt, request.user, request.path)
+    except ReviewError as exc:
+        return _plain_error(exc)
+    return _idea_card_response(request, workspace, idea.id, changed=True)
+
+
+@login_required
+@require_permission("approve_posts")
+@require_POST
+def idea_piece_retry(request, workspace_id, idea_id, piece):
+    """Write an essay's missing introduction piece again: the card's Try again (EXE-282). Answers with the card."""
+    from apps.review import essays as review_essays
+    from apps.review.models import Essay
+    from apps.review.services import ReviewError
+
+    workspace = _get_workspace(request, workspace_id)
+    idea = get_object_or_404(Idea.objects.select_related("group", "workspace"), id=idea_id, workspace=workspace)
+    essay = Essay.objects.filter(idea=idea).exclude(status=Essay.Status.DISCARDED).first()
+    try:
+        if essay is None:
+            raise ReviewError("This idea has no essay.", status=404)
+        review_essays.retry_piece(essay, piece, request.user)
     except ReviewError as exc:
         return _plain_error(exc)
     return _idea_card_response(request, workspace, idea.id, changed=True)

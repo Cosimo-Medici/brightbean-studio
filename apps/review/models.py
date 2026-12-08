@@ -644,6 +644,9 @@ class Essay(models.Model):
     intro_tweet_scheduled_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
+    # The introduction pieces the Mac couldn't write, each with its plain reason: {"tweet": "...", "post": "..."}.
+    # Empty means both were written. The essay is written all the same (EXE-282, 8 December 2026).
+    missing_pieces = models.JSONField(null=True, blank=True)
     decided_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
@@ -738,6 +741,50 @@ class EssayPublishJob(models.Model):
 
     def __str__(self):
         return f"EssayPublishJob({self.kind}, {self.status})"
+
+
+class EssayPieceJob(models.Model):
+    """Writing one introduction piece of an essay again on the Mac: the owner's Try again (EXE-282).
+
+    The Mac claims it as the kind ``piece`` and writes only that piece from the essay's folder: it reuses the saved
+    essay and cartoon, and never rewrites the essay or redraws the cartoon.
+    """
+
+    class Piece(models.TextChoices):
+        POST = "post", "LinkedIn post"
+        TWEET = "tweet", "Tweet"
+
+    class Status(models.TextChoices):
+        QUEUED = "queued", "Queued"
+        CLAIMED = "claimed", "Claimed"
+        DONE = "done", "Done"
+        FAILED = "failed", "Failed"
+
+    OPEN_STATUSES = (Status.QUEUED, Status.CLAIMED)
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="essay_piece_jobs")
+    essay = models.ForeignKey(Essay, on_delete=models.CASCADE, related_name="piece_jobs")
+    piece = models.CharField(max_length=8, choices=Piece.choices)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.QUEUED)
+    claim_token = models.UUIDField(null=True, blank=True)
+    claim_expires_at = models.DateTimeField(null=True, blank=True)
+    claim_count = models.PositiveIntegerField(default=0)
+    reason = models.TextField(blank=True, default="")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    completed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "review_essay_piece_job"
+        ordering = ["created_at"]
+        indexes = [models.Index(fields=["workspace", "status"], name="idx_essaypiece_ws_status")]
+
+    def __str__(self):
+        return f"EssayPieceJob({self.piece}, {self.status})"
 
 
 class EssayPublishSetup(models.Model):
