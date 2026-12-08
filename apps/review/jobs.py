@@ -7,6 +7,8 @@ a workspace chat message, a tweet to post or rewrite, a revision request on a
 LinkedIn post, the checks on a direct edit, or a format to write from an idea
 the owner picked (``write``: a tweet, EXE-282 phase 5). A Mac that doesn't
 send ``write`` in its kinds never receives one, so an older Mac keeps working.
+A Mac that sends ``shared_argument`` writes every format of an idea from one
+argument file (phase 6), and gets no format that waits for that file.
 
 The kinds take turns. The worker sends the kind it received last, and the hub
 starts looking at the kind after it, so one busy kind can't hold the others
@@ -41,6 +43,7 @@ def claim_next(
     chat_claim_seconds=None,
     check_claim_seconds=None,
     write_claim_seconds=None,
+    shared_argument=False,
 ):
     """Claim the next job. Returns ``(kind, claimed)`` or ``None``.
 
@@ -61,7 +64,7 @@ def claim_next(
                 claim_seconds=revision_claim_seconds,
             )
         elif kind == "write":
-            claimed = ideas.claim_write(workspace, write_claim_seconds)
+            claimed = ideas.claim_write(workspace, write_claim_seconds, shared_argument=shared_argument)
         else:
             claimed = edits.claim_next(
                 workspace, allowed_account_ids=allowed_account_ids, claim_seconds=check_claim_seconds

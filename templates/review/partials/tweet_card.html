@@ -11,6 +11,10 @@
                 <span class="text-[11px] text-stone-500">Written {{ t.created_at|date:"D j M, g:i a" }}</span>
                 {% if idea %}<a class="text-[11px] font-semibold text-orange-700 hover:underline" data-tweet-idea href="{% url 'composer:create_landing' workspace_id=workspace.id %}">From the idea "{{ idea.title }}"</a>{% endif %}
             </div>
+            {% if related %}
+            {% url 'review:tweets' workspace_id=workspace.id as tweets_url %}
+            {% with tid=t.id|stringformat:"s" %}<div class="mb-3">{% include "review/partials/idea_related.html" with back=tweets_url|add:"#tweet-"|add:tid %}</div>{% endwith %}
+            {% endif %}
 
             {% if editable and can_review %}
             <form data-tweet-form>
@@ -111,6 +115,7 @@
             {% if c.common_take %}<h4>What everyone says</h4><p>{{ c.common_take }}</p>{% endif %}
             {% if c.take %}<h4>{% if c.story %}The take{% else %}Your take{% endif %}</h4><p>{{ c.take }}</p>{% endif %}
             {% if c.direction %}<h4>Your steer</h4><p>{{ c.direction }}</p>{% endif %}
+            {% if from_argument %}<h4>Written from</h4><p data-from-argument>The same research and argument as the post from this idea: the same facts and the same take.</p>{% endif %}
             {% if voice.verdict %}<h4>Voice check</h4><p>{{ voice.verdict }}</p>{% endif %}
             {% if visual.why and has_image %}<h4>Why this picture</h4><p>{{ visual.why }}</p>{% endif %}
             {% if checks %}<h4>Facts checked on their pages</h4>

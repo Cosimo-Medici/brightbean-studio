@@ -54,6 +54,9 @@
     .review-schedule-pick { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid #F5F5F4; padding-top: 10px; }
     .review-schedule-pick label .review-input { margin-top: 2px; padding: 6px 8px; }
     .review-btn.w-full { justify-content: center; }
+    /* "Also write as" sits at the left of a page, so its panel opens to the right (EXE-282 phase 6). */
+    .idea-also .review-schedule-panel { left: 0; right: auto; width: 17rem; }
+    .idea-also > summary { padding-top: 4px; padding-bottom: 4px; font-size: 12px; }
     .review-chat {
         display: flex; flex-direction: column; min-width: 0;
         border: 1px solid #E7E5E4; border-radius: 12px; background: #fff;

@@ -19,7 +19,7 @@ from apps.members.decorators import membership_permissions, require_permission
 from apps.members.models import WorkspaceMembership
 from apps.workspaces.models import Workspace
 
-from . import chat, edits, posting_days, services, show, tweets
+from . import chat, edits, ideas, posting_days, services, show, tweets
 from .models import IdeaOutput, ReviewItem, RevisionRequest, ShowCard, Tweet, content_type_label
 from .services import ReviewError
 
@@ -212,6 +212,9 @@ def _item_context(request, workspace, post):
         "post_text": edits.post_text(post, pps),
         "can_edit": can_edit,
         "check": edits.post_state(post, pps=pps) if can_edit else None,
+        # The other formats of the idea this post was written from, and "Also write as" once the post is written.
+        "related": ideas.related_view(ideas.idea_of_post(post), ideas.LINKEDIN, written=not ideas.in_production(post)),
+        "here": request.get_full_path(),
     }
 
 
@@ -464,14 +467,15 @@ def _http_url(value) -> str:
     return value if value.startswith(("https://", "http://")) else ""
 
 
-def _tweet_idea(tweet: Tweet):
-    output = IdeaOutput.objects.filter(tweet=tweet).select_related("idea").first()
-    return output.idea if output else None
+def _tweet_output(tweet: Tweet):
+    return IdeaOutput.objects.filter(tweet=tweet).select_related("idea").first()
 
 
 def _tweet_view(tweet: Tweet) -> dict:
     """A tweet with its background laid out for the page. Only http and https links become links."""
     c = tweet.context if isinstance(tweet.context, dict) else {}
+    output = _tweet_output(tweet)
+    idea = output.idea if output else None
     checks = [
         {"claim": k.get("claim", ""), "quote": k.get("quote", ""), "url": _http_url(k.get("url"))}
         for k in c.get("checks") or []
@@ -502,16 +506,17 @@ def _tweet_view(tweet: Tweet) -> dict:
         else "",
         **_picker_values(tweet.scheduled_at if tweet.status == Tweet.Status.SCHEDULED else None),
         # The idea on the Ideas board this tweet was written from, when the owner picked one (EXE-282).
-        "idea": _tweet_idea(tweet),
+        "idea": idea,
+        # The other formats of that idea, and "Also write as" (phase 6). None for a tweet with no idea.
+        "related": ideas.related_view(idea, ideas.TWEET),
+        # True when the tweet was written from the same research and argument as the idea's post.
+        "from_argument": bool(output and output.written_from == ideas.ARGUMENT),
         # The Mac's checks on the owner's last direct edit, while the owner can still change the tweet.
         "check": edits.tweet_state(tweet) if tweet.status in tweets.EDITABLE and not tweet.change_request else None,
     }
 
 
-def _newest_batch_first(rows) -> list[Tweet]:
-    """The newest research batch first, and inside a batch the researcher's order."""
-    in_order = sorted(rows, key=lambda t: (t.number, t.created_at))
-    return sorted(in_order, key=lambda t: t.batch or t.created_at.isoformat(), reverse=True)
+_newest_batch_first = tweets.newest_batch_first
 
 
 def _tweet(workspace, tweet_id) -> Tweet:
@@ -530,13 +535,7 @@ def tweets_page(request, workspace_id):
     workspace = _workspace(request, workspace_id)
     tweets.expire_stale(workspace)
     rows = Tweet.objects.filter(workspace=workspace)
-    open_statuses = (
-        Tweet.Status.REVIEW,
-        Tweet.Status.FAILED,
-        Tweet.Status.SCHEDULED,
-        Tweet.Status.APPROVED,
-        Tweet.Status.POSTING,
-    )
+    open_statuses = tweets.OPEN_STATUSES
     context = {
         "workspace": workspace,
         "can_review": membership_permissions(request).get("approve_posts", False),

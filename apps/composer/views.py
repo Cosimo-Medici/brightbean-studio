@@ -885,6 +885,42 @@ def idea_output_retry(request, workspace_id, idea_id, fmt):
 
 
 @login_required
+@require_permission("approve_posts")
+@require_POST
+def idea_also(request, workspace_id, idea_id, fmt):
+    """Write a written idea in one more format: "Also write as" (EXE-282 phase 6).
+
+    From the board, it answers with the card and the board reloads. From a post's page or a tweet's card, it
+    goes back to that page, given as ``next``, with a message that says what happens.
+    """
+    from django.contrib import messages
+    from django.utils.http import url_has_allowed_host_and_scheme
+
+    from apps.review import ideas as review_ideas
+    from apps.review.services import ReviewError
+
+    workspace = _get_workspace(request, workspace_id)
+    idea = get_object_or_404(Idea.objects.select_related("group", "workspace"), id=idea_id, workspace=workspace)
+    target = request.POST.get("next", "")
+    if not url_has_allowed_host_and_scheme(target, allowed_hosts={request.get_host()}, require_https=False):
+        target = ""
+    htmx = request.headers.get("HX-Request") == "true"
+    try:
+        review_ideas.also_write(idea, fmt, request.user, request.path)
+    except ReviewError as exc:
+        if htmx or not target:
+            return _plain_error(exc)
+        messages.error(request, str(exc))
+        return redirect(target)
+    if htmx or not target:
+        return _idea_card_response(request, workspace, idea.id, changed=True)
+    idea = Idea.objects.select_related("review_idea").get(id=idea.id)
+    label = review_ideas.FORMAT_LABELS[fmt].lower()
+    messages.success(request, f"Queued the {label}. {review_ideas.also_note(idea)} The chat says when it's ready.")
+    return redirect(target)
+
+
+@login_required
 @require_permission("create_posts")
 @require_GET
 def idea_board(request, workspace_id):

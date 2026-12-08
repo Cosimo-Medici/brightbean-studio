@@ -25,6 +25,10 @@ answer them. Scopes:
 * ``claim_revisions`` — ``POST /outputs/{id}/tweet`` puts the tweet written for
   a claimed ``write`` job on the Tweets page, linked to its idea, and
   ``POST /outputs/{id}/fail`` marks a format not written, with the reason.
+* ``claim_revisions`` — ``POST /ideas/{id}/argument`` records the Mac's report
+  on the idea's shared research and argument: its topic folder and the argument
+  gate's result. A failed gate fails every format written from it (phase 6).
+  ``POST /chat/ideas/{id}/also`` writes a written idea in one more format.
 * ``submit_content`` — ``POST /tweets`` adds written tweets to the Tweets page.
 * Either scope — ``GET /tweets`` lists the tweets of the last two weeks.
 * ``claim_revisions`` — ``POST /tweets/claim`` hands the Mac its next tweet
@@ -101,6 +105,8 @@ class SubmitItemIn(Schema):
     captions_vtt: str | None = None
     thumbnail_media_id: uuid.UUID | None = None
     ready: bool = True
+    # What the post was written from: "argument" for an idea's shared argument file (EXE-282 phase 6).
+    written_from: str | None = None
 
 
 class ClaimIn(Schema):
@@ -313,7 +319,7 @@ def submit(request, payload: SubmitItemIn):
         )
     except ReviewError as exc:
         _raise(exc)
-    ideas.post_submitted(post)
+    ideas.post_submitted(post, written_from=payload.written_from)
     status = 201 if created else 200
     log_audit_entry(request, action="review.item.submit", target_id=post.id, status_code=status)
     return status, {"created": created, "version": version.version_number, "item": item_payload(post)}
@@ -596,6 +602,8 @@ def chat_calendar(request, days_back: int = 7, days_ahead: int = 60):
     data = chat.calendar(request.api_key.workspace, allowed_account_ids=_allowed_ids(request), start=start, end=end)
     data["ideas"] = ideas.listing(request.api_key.workspace)
     data["idea_formats"] = ideas.format_info()
+    # The tweets as the Tweets page lists them, numbered from 1, so "turn tweet 3 into a post" names one (phase 6).
+    data["tweets"] = tweets.chat_listing(request.api_key.workspace)
     log_audit_entry(request, action="review.chat.calendar", target_id=None, status_code=200)
     return data
 
@@ -711,6 +719,21 @@ class ChatIdeaMoveIn(ChatActionIn):
 class OutputTweetIn(Schema):
     claim_token: uuid.UUID
     tweet: dict
+    # What the Mac wrote it from: "argument" (the idea's shared argument file) or "research" (its research record).
+    written_from: str | None = None
+
+
+class ArgumentIn(Schema):
+    # running, passed, failed, or missing.
+    status: str
+    # The idea's topic folder on the Mac.
+    folder: str = ""
+    # Why the gate failed, in plain words.
+    reason: str = ""
+
+
+class ChatAlsoIn(ChatActionIn):
+    format: str
 
 
 class OutputFailIn(Schema):
@@ -793,7 +816,46 @@ def _output_outcome(request, action, fn, *args, **kwargs):
 
 @router.post("/outputs/{output_id}/tweet", response=dict, summary="Add the tweet written from an idea")
 def outputs_tweet(request, output_id: uuid.UUID, payload: OutputTweetIn):
-    return _output_outcome(request, "tweet", ideas.tweet_written, output_id, payload.claim_token, payload.tweet)
+    return _output_outcome(
+        request, "tweet", ideas.tweet_written, output_id, payload.claim_token, payload.tweet, payload.written_from
+    )
+
+
+@router.post("/ideas/{idea_id}/argument", response=dict, summary="Report an idea's shared research and argument")
+def ideas_argument(request, idea_id: uuid.UUID, payload: ArgumentIn):
+    """The Mac reports the idea's topic folder and the argument gate's result (EXE-282 phase 6).
+
+    ``failed`` fails every format written from the argument that isn't written yet, with the reason.
+    """
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    idea = _get_idea(request, idea_id)
+    try:
+        ideas.argument_reported(
+            request.api_key.workspace, idea, payload.status, folder=payload.folder, reason=payload.reason
+        )
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.ideas.argument", target_id=idea.id, status_code=200)
+    return {"idea": ideas.payload(_get_idea(request, idea_id))}
+
+
+@router.post("/chat/ideas/{idea_id}/also", response=dict, summary="Write a written idea in one more format")
+def chat_idea_also(request, idea_id: uuid.UUID, payload: ChatAlsoIn):
+    """"Also write the Apple post as a tweet": queues the format from the idea's shared argument (phase 6)."""
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    _origin, user, _perms_ = _acting(request, payload.request_id)
+    idea = _get_idea(request, idea_id)
+    try:
+        ideas.also_write(idea, payload.format, user, announce=False)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.chat.idea_also", target_id=idea.id, status_code=200)
+    idea = _get_idea(request, idea_id)
+    body = ideas.payload(idea)
+    label = ideas.FORMAT_LABELS[payload.format].lower()
+    return {"idea": body, "outputs": body["outputs"], "outcome": f"Queued the {label}. {ideas.also_note(idea)}"}
 
 
 @router.post("/outputs/{output_id}/fail", response=dict, summary="Report that a format of an idea wasn't written")
@@ -930,6 +992,9 @@ class JobClaimIn(Schema):
     chat_claim_seconds: int | None = None
     check_claim_seconds: int | None = None
     write_claim_seconds: int | None = None
+    # True from a Mac that writes every format of an idea from one argument file (EXE-282 phase 6). Such a Mac
+    # gets no format that waits for the file. An older Mac sends none.
+    shared_argument: bool = False
 
 
 class CheckResultIn(Schema):
@@ -966,6 +1031,7 @@ def jobs_claim(request, payload: JobClaimIn):
         chat_claim_seconds=payload.chat_claim_seconds,
         check_claim_seconds=payload.check_claim_seconds,
         write_claim_seconds=payload.write_claim_seconds,
+        shared_argument=payload.shared_argument,
     )
     if claimed is None:
         return {"job": None}

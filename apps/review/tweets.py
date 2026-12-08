@@ -607,3 +607,46 @@ def listing(workspace, days: int = 14) -> list[Tweet]:
     since = timezone.now() - dt.timedelta(days=days)
     rows = Tweet.objects.filter(workspace=workspace, created_at__gte=since)
     return list(rows.order_by("-created_at", "number"))
+
+
+# The statuses the Tweets page lists at the top, in its order: the newest research batch first.
+OPEN_STATUSES = (
+    Tweet.Status.REVIEW,
+    Tweet.Status.FAILED,
+    Tweet.Status.SCHEDULED,
+    Tweet.Status.APPROVED,
+    Tweet.Status.POSTING,
+)
+
+
+def newest_batch_first(rows) -> list[Tweet]:
+    """The newest research batch first, and inside a batch the researcher's order."""
+    in_order = sorted(rows, key=lambda t: (t.number, t.created_at))
+    return sorted(in_order, key=lambda t: t.batch or t.created_at.isoformat(), reverse=True)
+
+
+def chat_listing(workspace, posted: int = 30) -> list[dict]:
+    """The tweets as the Tweets page lists them, numbered from 1, for the workspace chat (EXE-282 phase 6).
+
+    "Tweet 3" in the chat is the third tweet on the page: the open tweets first, then the posted ones. Each
+    names the idea it was written from, if any, so "turn tweet 3 into a post" can write that idea as a post.
+    """
+    from .models import IdeaOutput
+
+    rows = Tweet.objects.filter(workspace=workspace)
+    shown = newest_batch_first(rows.filter(status__in=OPEN_STATUSES)) + list(
+        rows.filter(status=Tweet.Status.POSTED).order_by("-posted_at")[:posted]
+    )
+    ideas = dict(
+        IdeaOutput.objects.filter(tweet_id__in=[t.id for t in shown]).values_list("tweet_id", "idea_id")
+    )
+    return [
+        {
+            "n": n,
+            "id": str(t.id),
+            "text": t.text,
+            "status": t.status,
+            "idea_id": str(ideas[t.id]) if t.id in ideas else None,
+        }
+        for n, t in enumerate(shown, start=1)
+    ]

@@ -27,6 +27,16 @@ card with a "Try again" control, and doesn't stop the other format.
 The owner moves cards by dragging them, by picking a column in the card's
 editor, or by saying so in the workspace chat ("write 3 as a tweet and a post").
 
+Every format of one idea is written from one shared research and argument file
+(phase 6). The Mac keeps one topic folder per idea, with ``topic.json``, the
+sources, and ``argument.json``, and reports its path and the argument gate's
+result (``argument_reported``). A pick of more than one format marks each
+output ``uses_argument``: the LinkedIn writer runs the argument step first, and
+the hub holds the tweet from a Mac that sends ``shared_argument`` until the gate
+passes. A failed gate fails every such format with the gate's reason, and one
+"Try again" queues them all again, so the step runs once. A written item offers
+"Also write as" for the formats not yet written (``also_write``).
+
 Each card in **Ideas** shows its age, counted in New York days from the day it
 reached the board. The research marks an idea as time-sensitive with
 ``expires_on``, the last day the idea is current. A time-sensitive card shows
@@ -43,7 +53,7 @@ import re
 import uuid
 
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import Exists, F, OuterRef, Q
 from django.urls import reverse
 from django.utils import timezone
 
@@ -89,6 +99,11 @@ NO_FORMAT = "Tick a format before you move this card to Write these."
 MAX_FORMATS_REASON = 500
 WRITE_CLAIM_SECONDS = 60 * 60
 MAX_WRITE_CLAIM_SECONDS = 4 * 60 * 60
+# Phase 6: what a format was written from, the states of the shared argument the Mac reports, and the step
+# that failed when the argument gate failed for every format of an idea.
+ARGUMENT, RESEARCH = "argument", "research"
+WRITTEN_FROM = (ARGUMENT, RESEARCH)
+ARGUMENT_STATES = ("running", "passed", "failed", "missing")
 
 
 def format_info() -> list[dict]:
@@ -573,18 +588,28 @@ def _write_request(idea, user, page_path: str, *, announce: bool) -> WorkspaceCh
     )
 
 
-def start_writing(idea, user, page_path: str = "", *, announce: bool = True) -> list[IdeaOutput]:
+def start_writing(
+    idea, user, page_path: str = "", *, announce: bool = True, shared: bool = False, only=None
+) -> list[IdeaOutput]:
     """Queue one writing job for each selected format of *idea*. Returns the outputs queued by this call.
 
     A format already queued, being written, or written isn't queued again. A
     failed one is queued again. The LinkedIn job is a chat request that names
     the idea, which the Mac writes with the post writer. The tweet job waits for
     the Mac's claim with the kind ``write``.
+
+    A pick of more than one format, or *shared*, marks each output it queues
+    ``uses_argument``: every format is written from the idea's one research and
+    argument file (phase 6). *only* limits the call to those formats.
     """
     queued = []
     with transaction.atomic():
         idea = Idea.objects.select_for_update(of=("self",)).select_related("group", "workspace").get(id=idea.id)
-        for fmt in selected_formats(idea):
+        selected = selected_formats(idea)
+        uses = shared or len(selected) > 1
+        for fmt in selected:
+            if only is not None and fmt not in only:
+                continue
             out = IdeaOutput.objects.select_for_update().filter(idea=idea, format=fmt).first()
             if out is not None and out.status != OUT.FAILED:
                 continue
@@ -605,7 +630,9 @@ def start_writing(idea, user, page_path: str = "", *, announce: bool = True) -> 
                 out.request = open_write_request(idea) or _write_request(idea, user, page_path, announce=announce)
             out.status, out.failure_reason = OUT.QUEUED, ""
             out.claim_token = out.claimed_at = out.claim_expires_at = None
-            out.completed_at = None
+            out.completed_at = out.failed_step = out.written_from = None
+            if uses:
+                out.uses_argument = True
             out.save()
             queued.append(out)
     settle(idea)
@@ -747,15 +774,24 @@ def in_production(post) -> bool:
     return not statuses or statuses == {"draft"}
 
 
-def post_submitted(post) -> Idea | None:
-    """Call after a producer submits *post*. Its LinkedIn output is written once the post is ready."""
+def _written_from(value) -> str | None:
+    """``argument`` or ``research`` as the Mac reported it. Anything else, as an older Mac sends, is not recorded."""
+    return value if value in WRITTEN_FROM else None
+
+
+def post_submitted(post, written_from: str | None = None) -> Idea | None:
+    """Call after a producer submits *post*. Its LinkedIn output is written once the post is ready.
+
+    *written_from* is what the Mac wrote it from (phase 6): ``argument`` for the idea's shared argument file.
+    """
     outs = list(IdeaOutput.objects.filter(post=post, format=LINKEDIN).exclude(status=OUT.WRITTEN))
     legacy = Idea.objects.filter(post=post, group__name=WRITING).first()
     if (not outs and legacy is None) or in_production(post):
         return None
     for out in outs:
         out.status, out.completed_at, out.failure_reason = OUT.WRITTEN, timezone.now(), ""
-        out.save(update_fields=["status", "completed_at", "failure_reason", "updated_at"])
+        out.written_from = _written_from(written_from) or out.written_from
+        out.save(update_fields=["status", "completed_at", "failure_reason", "written_from", "updated_at"])
     idea = Idea.objects.filter(post=post).first()
     if idea is None:
         return None
@@ -790,25 +826,57 @@ def request_failed(request, reason: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def claim_write(workspace, claim_seconds=None) -> IdeaOutput | None:
+def _argument_passed(idea) -> bool:
+    row = _row(idea)
+    return bool(row and row.argument_status == "passed")
+
+
+def _post_in_progress():
+    """The idea's LinkedIn post is queued or being written: its writer runs the argument step first."""
+    return IdeaOutput.objects.filter(idea=OuterRef("idea"), format=LINKEDIN, status__in=(OUT.QUEUED, OUT.WRITING))
+
+
+def held(workspace):
+    """The formats that wait for the shared argument: written from it, while the idea's post writer runs the step.
+
+    Each waits until the Mac reports that the gate passed, or until the post's
+    writer stops, after which the format's own job runs the step.
+    """
+    return (
+        IdeaOutput.objects.filter(workspace=workspace, uses_argument=True)
+        .exclude(format=LINKEDIN)
+        .annotate(post_in_progress=Exists(_post_in_progress()))
+        .filter(post_in_progress=True)
+        .exclude(idea__review_idea__argument_status="passed")
+    )
+
+
+def claim_write(workspace, claim_seconds=None, *, shared_argument: bool = False) -> IdeaOutput | None:
     """Claim the oldest queued format the Mac writes as a job of its own (a tweet), or one whose claim ran out.
 
     Only an idea in **Write these** or **Writing** is written: a discarded or
-    expired idea never is.
+    expired idea never is. A Mac that sends *shared_argument* writes every
+    format of an idea from one argument file (phase 6), so a format the idea's
+    post writer is building that file for waits (``held``). A format that builds
+    the file itself gets the longest claim: the argument step takes up to hours.
+    An older Mac sends no *shared_argument* and gets every queued format, as before.
     """
     seconds = max(5 * 60, min(int(claim_seconds or WRITE_CLAIM_SECONDS), MAX_WRITE_CLAIM_SECONDS))
     now = timezone.now()
     with transaction.atomic():
-        out = (
+        candidates = (
             IdeaOutput.objects.select_for_update(skip_locked=True, of=("self",))
             .filter(workspace=workspace, format__in=[f for f in ENABLED_FORMATS if f != LINKEDIN])
             .filter(Q(status=OUT.QUEUED) | Q(status=OUT.WRITING, claim_expires_at__lt=now))
             .filter(idea__group__name__in=(WRITE, WRITING))
-            .order_by("created_at", "id")
-            .first()
         )
+        if shared_argument:
+            candidates = candidates.exclude(id__in=held(workspace).values("id"))
+        out = candidates.order_by("created_at", "id").first()
         if out is None:
             return None
+        if shared_argument and out.uses_argument and not _argument_passed(out.idea):
+            seconds = MAX_WRITE_CLAIM_SECONDS
         out.status = OUT.WRITING
         out.claim_token = uuid.uuid4()
         out.claimed_at = now
@@ -835,7 +903,7 @@ def _claimed_output(workspace, output_id, claim_token=None, request_id=None) -> 
     return out
 
 
-def tweet_written(workspace, output_id, claim_token, row: dict) -> IdeaOutput:
+def tweet_written(workspace, output_id, claim_token, row: dict, written_from: str | None = None) -> IdeaOutput:
     """Put the tweet the Mac wrote from an idea on the Tweets page, linked to its idea, and mark the output written.
 
     A repeat of the same call returns the same output. An idea discarded while
@@ -869,7 +937,8 @@ def tweet_written(workspace, output_id, claim_token, row: dict) -> IdeaOutput:
         )["tweets"][0]
         out.tweet, out.status, out.failure_reason = tweet, OUT.WRITTEN, ""
         out.completed_at = timezone.now()
-        out.save(update_fields=["tweet", "status", "failure_reason", "completed_at", "updated_at"])
+        out.written_from = _written_from(written_from)
+        out.save(update_fields=["tweet", "status", "failure_reason", "completed_at", "written_from", "updated_at"])
     settle(idea)
     chat.agent_message(
         workspace, f'The tweet from the idea "{idea.title}" is ready to review on the Tweets page.', changed=True
@@ -903,19 +972,227 @@ def output_failed(workspace, output_id, reason: str, *, claim_token=None, reques
 
 
 def retry(idea, fmt: str, user, page_path: str = "") -> list[IdeaOutput]:
-    """Queue a failed format again. The card moves back to **Write these** or stays in **Writing**."""
-    if not IdeaOutput.objects.filter(idea=idea, format=fmt, status=OUT.FAILED).exists():
+    """Queue a failed format again. The card moves back to **Write these** or stays in **Writing**.
+
+    When the argument gate failed, every format it failed is queued again with
+    this one, and the idea's argument state is cleared, so the Mac runs the
+    argument step once for all of them (phase 6).
+    """
+    failed = IdeaOutput.objects.filter(idea=idea, format=fmt, status=OUT.FAILED).first()
+    if failed is None:
         raise ReviewError("Only a format that wasn't written can be tried again.", status=409)
+    formats = [fmt]
+    if failed.failed_step == ARGUMENT:
+        formats = list(
+            IdeaOutput.objects.filter(idea=idea, status=OUT.FAILED, failed_step=ARGUMENT).values_list("format", flat=True)
+        )
+        ReviewIdea.objects.filter(idea_id=idea.id, argument_status="failed").update(
+            argument_status=None, argument_reason=None, updated_at=timezone.now()
+        )
     with transaction.atomic():
-        row = ensure_row(idea) if fmt not in selected_formats(idea) else None
-        if row is not None:
-            row.formats = [f for f in ENABLED_FORMATS if f in [*selected_of(row), fmt]]
+        missing = [f for f in formats if f not in selected_formats(idea)]
+        if missing:
+            row = ensure_row(idea)
+            row.formats = [f for f in ENABLED_FORMATS if f in [*selected_of(row), *missing]]
             row.save(update_fields=["formats", "updated_at"])
             idea = Idea.objects.select_related("group", "workspace", "review_idea").get(id=idea.id)
     if column_of(idea) not in WRITE_FLOW:
         idea.group = ensure_columns(idea.workspace)[WRITE]
         idea.save(update_fields=["group", "updated_at"])
-    return start_writing(idea, user, page_path)
+    return start_writing(idea, user, page_path, only=formats)
+
+
+# ---------------------------------------------------------------------------
+# The shared research and argument, and "Also write as" (phase 6)
+# ---------------------------------------------------------------------------
+
+
+_FORMAT_NOUNS = {ESSAY: "essay", LINKEDIN: "LinkedIn post", TWEET: "tweet"}
+
+
+def _format_list(formats) -> str:
+    """The formats in words: "the LinkedIn post and the tweet"."""
+    words = [f"the {_FORMAT_NOUNS[f]}" for f in FORMATS if f in formats]
+    return " and ".join(words) if len(words) < 3 else f"{', '.join(words[:-1])}, and {words[-1]}"
+
+
+def argument_reported(workspace, idea, status: str, *, folder: str = "", reason: str = "") -> ReviewIdea:
+    """Record the Mac's report on the idea's shared research and argument.
+
+    *status* is ``running`` while the Mac checks the sources and the argument,
+    ``passed`` or ``failed`` with the gate's result, or ``missing`` when the
+    folder the hub recorded is no longer on the Mac. *folder* is the idea's
+    topic folder. A failed gate fails every format written from the argument
+    that isn't written yet, with the gate's reason in plain words; one "Try
+    again" queues them all again.
+    """
+    status = (status or "").strip()
+    if status not in ARGUMENT_STATES:
+        raise ReviewError(f"The argument status must be one of: {', '.join(ARGUMENT_STATES)}.")
+    reason = " ".join(str(reason or "").split())
+    if status == "failed" and not reason:
+        raise ReviewError("Say in plain words why the argument gate failed.")
+    failed = []
+    with transaction.atomic():
+        ensure_row(idea)
+        row = ReviewIdea.objects.select_for_update().get(idea_id=idea.id)
+        row.argument_status = status
+        row.argument_reason = reason if status == "failed" else None
+        row.argument_at = timezone.now()
+        if folder:
+            row.topic_folder = str(folder)[:1024]
+        row.save(update_fields=["argument_status", "argument_reason", "argument_at", "topic_folder", "updated_at"])
+        if status == "failed":
+            outs = IdeaOutput.objects.select_for_update().filter(
+                idea_id=idea.id, status__in=(OUT.QUEUED, OUT.WRITING)
+            ).filter(Q(uses_argument=True) | Q(format=LINKEDIN))
+            for out in outs:
+                out.status, out.failure_reason, out.failed_step = OUT.FAILED, reason, ARGUMENT
+                out.claim_token = None
+                out.save(update_fields=["status", "failure_reason", "failed_step", "claim_token", "updated_at"])
+                failed.append(out.format)
+    if failed:
+        settle(idea)
+        verb = "weren't" if len(failed) > 1 else "wasn't"
+        what = _format_list(failed)
+        chat.agent_message(
+            workspace,
+            f'{what[0].upper()}{what[1:]} from the idea "{idea.title}" {verb} written: {reason} '
+            "Press Try again on the card to check the sources and the argument again.",
+        )
+    return row
+
+
+def _done_formats(idea) -> dict:
+    """Each format of the idea with its output's status. A post linked before outputs existed counts as written."""
+    found = {o.format: o.status for o in idea.outputs.all()}
+    if idea.post_id and LINKEDIN not in found:
+        found[LINKEDIN] = OUT.WRITTEN
+    return found
+
+
+def also_options(idea) -> list[dict]:
+    """The formats a written idea can also be written as: those with no output, or whose output failed.
+
+    Essay is listed, disabled, until essays arrive in phase 7.
+    """
+    found = _done_formats(idea)
+    options = []
+    for f in FORMATS:
+        if f == ESSAY:
+            options.append({"key": f, "label": FORMAT_LABELS[f], "enabled": False, "note": ESSAY_LATER})
+        elif found.get(f) in (None, OUT.FAILED):
+            options.append({"key": f, "label": FORMAT_LABELS[f], "enabled": True, "note": ""})
+    return options
+
+
+def also_note(idea) -> str:
+    """What "Also write as" does for this idea, from what the Mac last reported about its shared argument."""
+    row = _row(idea)
+    status = row.argument_status if row else None
+    if status == "passed" and row.topic_folder:
+        return (
+            "Your Mac writes it from the research and argument behind this idea, "
+            "so it states the same facts and the same take."
+        )
+    if status == "running":
+        return "Your Mac is checking the sources and the argument for this idea. It writes this format after they pass."
+    return "Your Mac checks the sources and the argument from the idea's research first, then writes it."
+
+
+def also_write(idea, fmt: str, user, page_path: str = "", *, announce: bool = True) -> list[IdeaOutput]:
+    """Write a written idea in one more format, from the same research and argument (phase 6).
+
+    The format is added to the idea's selection and queued as a pick queues
+    it: a LinkedIn post through a chat request, a tweet as a ``write`` job. It
+    is marked ``uses_argument``, so the Mac writes it from the idea's shared
+    argument file, or runs the argument step from the idea's research first when
+    that file doesn't exist. The card moves to **Writing** until it is written.
+    """
+    if fmt == ESSAY:
+        raise ReviewError(f"{ESSAY_LATER}.", status=409)
+    if fmt not in ENABLED_FORMATS:
+        raise ReviewError("An idea is also written as a LinkedIn post or a tweet.")
+    found = _done_formats(idea)
+    if OUT.WRITTEN not in found.values():
+        raise ReviewError("Nothing is written from this idea yet. Move it to Write these to write it.", status=409)
+    if found.get(fmt) in (OUT.QUEUED, OUT.WRITING):
+        raise ReviewError(f"The {FORMAT_LABELS[fmt].lower()} from this idea is being written.", status=409)
+    if found.get(fmt) == OUT.WRITTEN:
+        raise ReviewError(f"The {FORMAT_LABELS[fmt].lower()} from this idea is already written.", status=409)
+    with transaction.atomic():
+        if idea.post_id and not IdeaOutput.objects.filter(idea=idea, format=LINKEDIN).exists():
+            # A post linked before outputs existed: record it, so the card counts it as written.
+            IdeaOutput.objects.create(
+                workspace_id=idea.workspace_id, idea=idea, format=LINKEDIN, post_id=idea.post_id, status=OUT.WRITTEN
+            )
+        row = ensure_row(idea)
+        row.formats = [f for f in ENABLED_FORMATS if f in [*selected_of(row), *found, fmt]]
+        row.save(update_fields=["formats", "updated_at"])
+    idea = Idea.objects.select_related("group", "workspace", "review_idea").get(id=idea.id)
+    if column_of(idea) not in WRITE_FLOW:
+        idea.group = ensure_columns(idea.workspace)[WRITING]
+        idea.save(update_fields=["group", "updated_at"])
+    return start_writing(idea, user, page_path, announce=announce, shared=True, only=[fmt])
+
+
+def idea_of_post(post) -> Idea | None:
+    """The idea a LinkedIn post was written from, or ``None`` for a post with no idea behind it."""
+    out = IdeaOutput.objects.filter(post=post, format=LINKEDIN).select_related("idea").first()
+    if out is not None:
+        return out.idea
+    return Idea.objects.filter(post=post).first()
+
+
+def idea_of_tweet(tweet) -> Idea | None:
+    """The idea a tweet was written from, or ``None`` for a tweet from before the single ideas queue."""
+    out = IdeaOutput.objects.filter(tweet=tweet).select_related("idea").first()
+    return out.idea if out else None
+
+
+_SIBLING_WORDS = {LINKEDIN: "post", TWEET: "tweet", ESSAY: "essay"}
+
+
+def related_view(idea, current: str, *, written: bool = True) -> dict | None:
+    """What a written post's page or a tweet's card shows about the other formats of its idea.
+
+    ``siblings`` links each other format ("Also written as: tweet"), or says it
+    is queued, being written, or not written. ``also`` lists the formats not yet
+    written, for "Also write as", when *written* is true. ``None`` for an item
+    with no idea behind it.
+    """
+    if idea is None:
+        return None
+    idea = Idea.objects.select_related("group", "workspace", "review_idea").prefetch_related("outputs").get(id=idea.id)
+    siblings = []
+    outs = _outputs(idea)
+    if idea.post_id and not any(o.format == LINKEDIN for o in outs):
+        outs = [IdeaOutput(idea=idea, format=LINKEDIN, post_id=idea.post_id, status=OUT.WRITTEN), *outs]
+    for out in outs:
+        if out.format == current:
+            continue
+        word = _SIBLING_WORDS.get(out.format, out.format)
+        view = {"format": out.format, "word": word, "status": out.status, "link": ""}
+        if out.status == OUT.WRITTEN:
+            view["link"] = _output_link(out, idea.workspace_id)
+        elif out.status == OUT.FAILED:
+            view["text"] = f"The {word} wasn't written: {out.failure_reason or 'the Mac gave no reason.'}"
+        elif out.status == OUT.WRITING:
+            view["text"] = f"The {word} is being written."
+        else:
+            view["text"] = f"The {word} is queued."
+        siblings.append(view)
+    also = also_options(idea) if written else []
+    return {
+        "idea": idea,
+        "idea_id": str(idea.id),
+        "board_url": reverse("composer:create_landing", kwargs={"workspace_id": idea.workspace_id}),
+        "written_links": [s for s in siblings if s["link"]],
+        "others": [s for s in siblings if not s["link"]],
+        "also": also,
+        "also_open": any(o["enabled"] for o in also),
+        "also_note": also_note(idea),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -937,6 +1214,10 @@ def output_payload(out: IdeaOutput) -> dict:
         "tweet_id": str(out.tweet_id) if out.tweet_id else None,
         "request_id": str(out.request_id) if out.request_id else None,
         "failure_reason": out.failure_reason,
+        # Phase 6: written from the idea's shared argument file, what the Mac wrote it from, and the failed step.
+        "uses_argument": bool(out.uses_argument),
+        "written_from": out.written_from,
+        "failed_step": out.failed_step,
         "created_at": out.created_at.isoformat(),
     }
 
@@ -973,6 +1254,10 @@ def payload(idea) -> dict:
         "formats_reason": (row.formats_reason or None) if row else None,
         "formats": selected_of(row),
         "outputs": [output_payload(o) for o in _outputs(idea)],
+        # The idea's shared research and argument on the Mac, as the Mac last reported it (phase 6).
+        "topic_folder": (row.topic_folder or None) if row else None,
+        "argument_status": (row.argument_status or None) if row else None,
+        "argument_reason": (row.argument_reason or None) if row else None,
         "created_at": idea.created_at.isoformat(),
     }
 
@@ -1006,6 +1291,10 @@ _WORKING_TEXT = {
     LINKEDIN: "Your Mac is writing this post. The chat says when it's ready to review. Nothing is scheduled.",
     TWEET: "Your Mac is writing this tweet. The chat says when it's on the Tweets page.",
 }
+_CHECKING_TEXT = (
+    "Your Mac is checking the sources and the argument first. Every format of this idea is written from them."
+)
+_HELD_TEXT = "Waits for the sources and the argument. Your Mac writes it after they pass."
 _OPEN_TEXT = {LINKEDIN: "Open the post", TWEET: "Open the tweet"}
 
 
@@ -1028,20 +1317,29 @@ def card_view(idea) -> dict:
     if not found and idea.post_id:
         # A card linked to a post before outputs existed.
         found = [IdeaOutput(idea=idea, format=LINKEDIN, post_id=idea.post_id, status=OUT.WRITTEN)]
+    checking = bool(row and row.argument_status == "running")
+    post_busy = any(o.format == LINKEDIN and o.status in (OUT.QUEUED, OUT.WRITING) for o in found)
     for out in found:
         url = _output_link(out, idea.workspace_id)
         view = {"format": out.format, "label": FORMAT_LABELS.get(out.format, out.format), "status": out.status}
         if out.status == OUT.WRITTEN:
             view.update(link=url, link_text=_OPEN_TEXT.get(out.format, "Open it"))
         elif out.status == OUT.WRITING:
-            view.update(text=_WORKING_TEXT.get(out.format, "Your Mac is writing it."))
+            text = _CHECKING_TEXT if checking else _WORKING_TEXT.get(out.format, "Your Mac is writing it.")
+            view.update(text=text)
             if url:
                 view.update(link=url, link_text="Open its place on the Review board")
         elif out.status == OUT.FAILED:
             view.update(text=f"Not written: {out.failure_reason or 'the Mac gave no reason.'}", retry=True)
+        elif out.uses_argument and out.format != LINKEDIN and post_busy and not _argument_passed(idea):
+            view.update(text=_HELD_TEXT)
         else:
             view.update(text="Queued. Your Mac starts it within a minute when it's on.")
         outputs.append(view)
+    # A card in Written offers the formats not yet written (phase 6). Essay shows, disabled, beside them.
+    also = also_options(idea) if column == WRITTEN else []
+    if not any(o["enabled"] for o in also):
+        also = []
     return {
         "origin": ORIGIN_LABELS.get(origin_of(row), ""),
         "editable": editable,
@@ -1059,4 +1357,6 @@ def card_view(idea) -> dict:
         "reason": (row.formats_reason or "") if row else "",
         "no_format": NO_FORMAT if editable and not selected else "",
         "outputs": outputs,
+        "also": also,
+        "also_note": also_note(idea) if also else "",
     }

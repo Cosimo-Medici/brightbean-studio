@@ -94,6 +94,31 @@
         {% endfor %}
     </ul>
     {% endif %}
+    {% if idea.card.also %}
+    {# "Also write as": the formats not yet written, from the same research and argument (EXE-282 phase 6). #}
+    <details class="idea-card-also mt-2 text-[11px]" data-also @click.stop>
+        <summary class="cursor-pointer font-semibold text-orange-700">Also write as</summary>
+        <p class="mt-1 text-stone-500" data-also-note>{{ idea.card.also_note }}</p>
+        <div class="mt-1.5 flex flex-wrap gap-1.5">
+            {% for opt in idea.card.also %}
+            {% if opt.enabled %}
+            <form class="inline" method="post"
+                  action="{% url 'composer:idea_also' workspace_id=idea.workspace_id idea_id=idea.id fmt=opt.key %}"
+                  hx-post="{% url 'composer:idea_also' workspace_id=idea.workspace_id idea_id=idea.id fmt=opt.key %}"
+                  hx-target="closest .idea-card" hx-swap="outerHTML">
+                {% csrf_token %}
+                <button type="submit" class="px-2 py-0.5 rounded-full border border-orange-300 bg-orange-50 font-medium text-orange-800 hover:bg-orange-100" data-also-format="{{ opt.key }}">{{ opt.label }}</button>
+            </form>
+            {% else %}
+            <button type="button" disabled class="px-2 py-0.5 rounded-full border border-stone-200 font-medium text-stone-400 cursor-not-allowed" data-also-format="{{ opt.key }}" aria-describedby="idea-also-note-{{ idea.id }}-{{ opt.key }}">{{ opt.label }}</button>
+            {% endif %}
+            {% endfor %}
+        </div>
+        {% for opt in idea.card.also %}{% if not opt.enabled %}
+        <p id="idea-also-note-{{ idea.id }}-{{ opt.key }}" class="mt-1 text-[10px] text-stone-400">{{ opt.label }}: {{ opt.note }}.</p>
+        {% endif %}{% endfor %}
+    </details>
+    {% endif %}
     {% if idea.tags %}
     <div class="flex flex-wrap gap-1 mt-2">
         {% for tag in idea.tags %}

@@ -1,0 +1,36 @@
+{% comment %}The other formats of the idea a written post or tweet came from, with links, and "Also write as" for the
+formats not yet written (EXE-282 phase 6). `related` comes from apps/review/ideas.py related_view; nothing shows for an
+item with no idea behind it. `back` is the page to return to after "Also write as". `show_idea` names the idea.{% endcomment %}
+{% if related %}
+<div class="idea-related flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-600" data-idea-related>
+    {% if show_idea %}<span>From the idea <a class="review-link" href="{{ related.board_url }}" data-related-idea>{{ related.idea.title|truncatechars:90 }}</a></span>{% endif %}
+    {% if related.written_links %}
+    <span data-also-written>Also written as:
+        {% for s in related.written_links %}<a class="review-link" href="{{ s.link }}" data-sibling="{{ s.format }}">{{ s.word }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}
+    </span>
+    {% endif %}
+    {% for s in related.others %}<span data-sibling-state="{{ s.format }}">{{ s.text }}</span>{% endfor %}
+    {% if related.also_open and can_review %}
+    <details class="review-schedule idea-also" data-also>
+        <summary class="review-btn">Also write as</summary>
+        <div class="review-schedule-panel" role="group" aria-label="Also write as">
+            <p class="text-xs text-stone-600" data-also-note>{{ related.also_note }}</p>
+            {% for opt in related.also %}
+            {% if opt.enabled %}
+            <form method="post" action="{% url 'composer:idea_also' workspace_id=workspace.id idea_id=related.idea_id fmt=opt.key %}">
+                {% csrf_token %}
+                <input type="hidden" name="next" value="{{ back }}">
+                <button type="submit" class="review-btn w-full" data-also-format="{{ opt.key }}">{{ opt.label }}</button>
+            </form>
+            {% else %}
+            <div>
+                <button type="button" class="review-btn w-full" disabled aria-describedby="also-note-{{ related.idea_id }}-{{ opt.key }}" data-also-format="{{ opt.key }}">{{ opt.label }}</button>
+                <p id="also-note-{{ related.idea_id }}-{{ opt.key }}" class="mt-1 text-[11px] text-stone-400">{{ opt.note }}.</p>
+            </div>
+            {% endif %}
+            {% endfor %}
+        </div>
+    </details>
+    {% endif %}
+</div>
+{% endif %}

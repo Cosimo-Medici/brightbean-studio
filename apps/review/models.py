@@ -397,6 +397,21 @@ class ReviewIdea(models.Model):
     formats = models.JSONField(
         null=True, blank=True, help_text="The formats the owner selected. It starts as the suggestion."
     )
+    # The idea's shared research and argument on the Mac (EXE-282 phase 6): one topic folder that every
+    # format of the idea is written from. The Mac reports its path and the argument gate's result. All
+    # empty until a Mac that writes from the shared file reports, and nullable so the migration can run
+    # before the code that writes them.
+    topic_folder = models.CharField(
+        max_length=1024, null=True, blank=True, help_text="The idea's topic folder on the Mac, as the Mac reported it."
+    )
+    argument_status = models.CharField(
+        max_length=16,
+        null=True,
+        blank=True,
+        help_text="The argument gate as the Mac last reported it: running, passed, failed, or missing.",
+    )
+    argument_reason = models.TextField(null=True, blank=True, help_text="Why the argument gate failed, in plain words.")
+    argument_at = models.DateTimeField(null=True, blank=True, help_text="When the Mac last reported the argument.")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -521,6 +536,15 @@ class IdeaOutput(models.Model):
     claim_expires_at = models.DateTimeField(null=True, blank=True)
     claim_count = models.PositiveIntegerField(default=0)
     failure_reason = models.TextField(blank=True, default="")
+    # EXE-282 phase 6. True when this format is written from the idea's shared research and argument:
+    # a pick of more than one format, or "Also write as". Empty for a pick of one format.
+    uses_argument = models.BooleanField(
+        null=True, blank=True, help_text="Written from the idea's shared research and argument."
+    )
+    # What the Mac wrote it from: "argument" (the shared argument.json) or "research" (the idea's research record).
+    written_from = models.CharField(max_length=16, null=True, blank=True)
+    # The step that failed: "argument" when the argument gate failed for every format of the idea.
+    failed_step = models.CharField(max_length=16, null=True, blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )

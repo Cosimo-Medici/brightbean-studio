@@ -19,6 +19,8 @@ urlpatterns = [
     # The formats ticked on a card, and "Try again" for a format that wasn't written (EXE-282)
     path("ideas/<uuid:idea_id>/formats/", views.idea_formats, name="idea_formats"),
     path("ideas/<uuid:idea_id>/outputs/<str:fmt>/retry/", views.idea_output_retry, name="idea_output_retry"),
+    # "Also write as": a written idea in one more format (EXE-282 phase 6)
+    path("ideas/<uuid:idea_id>/also/<str:fmt>/", views.idea_also, name="idea_also"),
     path("ideas/board/", views.idea_board, name="idea_board"),
     # Idea groups (Kanban columns)
     path("ideas/groups/create/", views.idea_group_create, name="idea_group_create"),

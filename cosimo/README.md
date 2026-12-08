@@ -355,6 +355,53 @@ Show jobs have their own claim call. The one claim call for the review worker
 unaffected. Deploy order: run migration `review.0011_show_board` (two new
 tables), then deploy the hub to web and worker.
 
+## One research and argument file for every format — EXE-282 phase 6, 8 December 2026
+
+Every format of one idea is written from one shared research and argument file
+on the Mac: the idea's topic folder, named after the idea's ID. It holds
+`topic.json`, the saved sources, and `argument.json` (the claim, the checked
+facts and quotes, and the point of view). The hub stores the folder's path and
+the argument step's state on the idea (`ReviewIdea.topic_folder`,
+`argument_status`, `argument_reason`, `argument_at`), and on each output
+whether it uses the shared file (`IdeaOutput.uses_argument`), which file it was
+written from (`written_from`: argument or research), and the step it failed at
+(`failed_step`).
+
+- A pick of more than one format marks each output `uses_argument`. The
+  post writer runs the argument step first and reports each state to
+  `POST /api/v1/review/ideas/{id}/argument` (running, passed, failed, or
+  missing). A Mac that sends `shared_argument: true` in the jobs claim gets no
+  tweet that uses the argument while the idea's post is queued or writing and
+  the argument hasn't passed. The card says "Waits for the sources and the
+  argument." A tweet claimed before the argument exists gets a four-hour claim,
+  because its own job runs the step.
+- A failed gate fails every selected format with the gate's reason, writes one
+  chat message, and leaves the card in Write these. **Try again** on any of
+  them queues them all again, clears the gate's result, and makes one post
+  request, so the argument step runs once more.
+- A tweet-only pick doesn't use the argument: the Mac writes it from the
+  idea's research record.
+- **Also write as** appears on a written LinkedIn post's review page, on a
+  written tweet's card, and on the idea's card in Written
+  (`ideas/<id>/also/<format>/`). It lists the formats not yet written, and
+  Essay disabled with "Essays arrive in a later update". The chosen format is
+  queued with `uses_argument`, and the card moves to Writing. A post still
+  being written, or an item with no idea behind it, shows no action. The chat
+  calls `POST /api/v1/review/chat/ideas/{id}/also`, and the chat calendar
+  lists the tweets numbered in the Tweets page's order with their `idea_id`,
+  so "turn tweet 3 into a post" names one idea.
+- The post's page and the tweet's card link the idea's other formats ("Also
+  written as: tweet"), or say that one is queued, being written, or not
+  written, with the reason.
+
+Deploy order: run migration `review.0012_idea_shared_argument` (seven nullable
+columns, no data change; it follows `review.0011_show_board`). Deploy the hub, then update the content engine on the
+Mac. Either side can go first. An older Mac never sends `shared_argument`, so
+it claims the tweet at once and writes it from the research record, as in
+phase 5. Against an older hub, the Mac's argument reports and the chat's
+`also` action get 404: the Mac writes from the shared file all the same, and
+the chat says the hub needs its update.
+
 ## Content-engine handoff
 
 ```sh
