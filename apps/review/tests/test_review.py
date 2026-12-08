@@ -700,10 +700,12 @@ class TestReviewPages:
             assert b"Nothing is scheduled. If you approve it, it goes out on " in r.content  # set time
             assert b"data-approve" in r.content
             assert b'id="review-composer"' in r.content
-            # One message box and one Approve button: no pickers, checkboxes, or second form.
+            # The post text in one editor, one message box, and one Approve button: no pickers, checkboxes, or
+            # other form (EXE-282 added the editor).
             page = r.content[r.content.index(b"data-item-title") : r.content.index(b'id="review-live"')]
             assert b"<select" not in page and b'type="checkbox"' not in page
-            assert page.count(b"<textarea") == 1 and page.count(b"<form") == 2
+            assert page.count(b"<textarea") == 2 and page.count(b"<form") == 3
+            assert page.count(b"data-edit-text") == 1 and b"First draft</textarea>" in page
 
         captions = owner_client.get(_url("captions", workspace, cases["video"][0]))
         assert captions["Content-Type"].startswith("text/vtt")

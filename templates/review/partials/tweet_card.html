@@ -18,6 +18,7 @@
                 <div class="mt-2 flex flex-wrap items-center gap-2">
                     <span class="tweet-count" data-count>{{ length }} of {{ t.max_chars }} characters</span>
                     <span class="ml-auto"></span>
+                    <button type="reset" class="review-btn" data-cancel>Cancel</button>
                     <button type="button" class="review-btn danger" data-discard
                             hx-post="{% url 'review:tweet_action' workspace_id=workspace.id tweet_id=t.id action='discard' %}" hx-target="#tweet-{{ t.id }}" hx-swap="outerHTML">Discard</button>
                     <button type="button" class="review-btn" data-save hx-include="closest form"
@@ -25,6 +26,8 @@
                     <button type="button" class="review-btn primary" data-approve hx-include="closest form"
                             hx-post="{% url 'review:tweet_action' workspace_id=workspace.id tweet_id=t.id action='approve' %}" hx-target="#tweet-{{ t.id }}" hx-swap="outerHTML">{% if t.status == "failed" %}Approve and try again{% else %}Approve and post{% endif %}</button>
                 </div>
+                {% url 'review:tweet_check' workspace_id=workspace.id tweet_id=t.id as check_url %}
+                {% with tid=t.id|stringformat:"s" %}{% include "review/partials/edit_check.html" with check=check check_id="tweet-check-"|add:tid check_url=check_url %}{% endwith %}
                 {% if t.status == "failed" and t.failure_reason %}<p class="mt-2 tweet-note error" data-failure>Not posted. {{ t.failure_reason }}</p>{% endif %}
                 {% if t.change_note %}<p class="mt-2 tweet-note error" data-change-note>{{ t.change_note }}</p>{% endif %}
                 <div class="mt-4 flex items-end gap-2">

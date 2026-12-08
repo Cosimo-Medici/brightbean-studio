@@ -9,6 +9,8 @@ Models:
     RevisionRequest - One piece of targeted feedback, queued for a producer to claim.
     FeedbackRule - Standing feedback that every claim for a type and producer receives.
     ReviewIdea - Research details for one researched ``composer.Idea`` on the Ideas board.
+    Tweet - One tweet for the owner's X account, reviewed on the Tweets page.
+    EditCheck - The checks the Mac runs on a text the owner edited in place.
 """
 
 import uuid
@@ -456,3 +458,69 @@ class Tweet(models.Model):
 
     def __str__(self):
         return f"Tweet({self.status})"
+
+
+class EditCheck(models.Model):
+    """The checks on one text the owner edited in place: a LinkedIn post's text or a tweet (EXE-282).
+
+    The hub can't run the checks, because they read the post's research on the
+    owner's Mac. Saving a direct edit queues one of these for that exact text.
+    The Mac review worker claims it, runs the checks that need no model, and
+    reports the warnings. The page shows a result only while the text it checked
+    is the text that publishes. A warning never blocks approval.
+    """
+
+    class Status(models.TextChoices):
+        QUEUED = "queued", "Queued"
+        CLAIMED = "claimed", "Claimed"
+        DONE = "done", "Done"
+        FAILED = "failed", "Failed"
+        SKIPPED = "skipped", "Replaced by a later edit"
+
+    OPEN_STATUSES = (Status.QUEUED, Status.CLAIMED)
+
+    class Target(models.TextChoices):
+        LINKEDIN = "linkedin", "LinkedIn post"
+        TWEET = "tweet", "Tweet"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="edit_checks")
+    target = models.CharField(max_length=16, choices=Target.choices)
+    post = models.ForeignKey(
+        "composer.Post", on_delete=models.CASCADE, null=True, blank=True, related_name="edit_checks"
+    )
+    version = models.ForeignKey(
+        "composer.PostVersion",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="edit_checks",
+        help_text="The version the owner's edit saved.",
+    )
+    tweet = models.ForeignKey(Tweet, on_delete=models.CASCADE, null=True, blank=True, related_name="edit_checks")
+    text = models.TextField(help_text="The exact text the checks ran on.")
+    max_chars = models.PositiveIntegerField(null=True, blank=True, help_text="A tweet's character limit.")
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.QUEUED)
+    claim_token = models.UUIDField(null=True, blank=True)
+    claimed_at = models.DateTimeField(null=True, blank=True)
+    claim_expires_at = models.DateTimeField(null=True, blank=True)
+    claim_count = models.PositiveIntegerField(default=0)
+    warnings = models.JSONField(default=list, blank=True, help_text="Each warning in plain words.")
+    sources_available = models.BooleanField(
+        null=True, blank=True, help_text="False when the post's run folder isn't on the Mac, so only the length ran."
+    )
+    failure_reason = models.TextField(blank=True, default="")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="edit_checks"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "review_edit_check"
+        ordering = ["created_at"]
+        indexes = [models.Index(fields=["workspace", "status", "created_at"], name="idx_edit_check_ws_status")]
+
+    def __str__(self):
+        return f"EditCheck({self.target}, {self.status})"

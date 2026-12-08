@@ -272,12 +272,23 @@ def _editable(tweet: Tweet) -> None:
         )
 
 
+def _queue_check(tweet: Tweet, before: str, user=None) -> None:
+    """Queue the Mac's checks of the owner's text when it changed (EXE-282). The checks warn; they never block."""
+    if tweet.text != before:
+        from . import edits
+
+        edits.queue_tweet_check(tweet, user)
+
+
 @transaction.atomic
-def save_text(tweet: Tweet, text: str) -> Tweet:
+def save_text(tweet: Tweet, text: str, user=None) -> Tweet:
+    """Save the owner's direct edit and queue its checks on the Mac. A direct edit doesn't go to the agent."""
     tweet = Tweet.objects.select_for_update().get(id=tweet.id)
     _editable(tweet)
+    before = tweet.text
     tweet.text = _check_text(text)
     tweet.save(update_fields=["text", "updated_at"])
+    _queue_check(tweet, before, user)
     return tweet
 
 
@@ -290,6 +301,7 @@ def approve(tweet: Tweet, user, text: str | None = None) -> Tweet:
     """
     tweet = Tweet.objects.select_for_update().get(id=tweet.id)
     _editable(tweet)
+    before = tweet.text
     tweet.text = _check_text(tweet.text if text is None else text, tweet.max_chars)
     tweet.status, tweet.decided_by, tweet.failure_reason, tweet.change_note = S.APPROVED, user, "", ""
     tweet.claim_token, tweet.claim_expires_at, tweet.platform_post = None, None, None
@@ -310,6 +322,7 @@ def approve(tweet: Tweet, user, text: str | None = None) -> Tweet:
             "updated_at",
         ]
     )
+    _queue_check(tweet, before, user)
     return tweet
 
 
@@ -394,17 +407,19 @@ def restore(tweet: Tweet) -> Tweet:
 
 
 @transaction.atomic
-def request_change(tweet: Tweet, body: str, text: str | None = None) -> Tweet:
+def request_change(tweet: Tweet, body: str, text: str | None = None, user=None) -> Tweet:
     """Ask the agent on the Mac to rewrite the tweet. The owner's own edits are saved first, so the agent starts from them."""
     tweet = Tweet.objects.select_for_update().get(id=tweet.id)
     _editable(tweet)
     body = (body or "").strip()
     if not body:
         raise ReviewError("Say what to change.")
+    before = tweet.text
     if text is not None and _clean(text):
         tweet.text = _check_text(text)
     tweet.change_request, tweet.change_note, tweet.claim_token = body, "", None
     tweet.save(update_fields=["text", "change_request", "change_note", "claim_token", "updated_at"])
+    _queue_check(tweet, before, user)
     return tweet
 
 

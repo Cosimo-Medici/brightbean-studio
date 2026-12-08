@@ -36,7 +36,7 @@
                 <button type="submit" class="review-btn primary">Send</button>
             </form>
             {% elif not item %}
-            <p class="review-chat-note">This item was made in the hub, so no agent can change it. <a class="review-link" href="{% url 'composer:compose_edit' workspace_id=workspace.id post_id=post.id %}">Edit it in the composer</a></p>
+            <p class="review-chat-note">This post was made in the hub, so no agent can change it.{% if can_edit %} Edit its text in place, then save.{% endif %}</p>
             {% endif %}
         </section>
     </div>
@@ -94,9 +94,42 @@
             if (e.detail.elt === form && e.detail.successful) { box.value = ''; box.focus(); }
         });
     }
-    document.body.addEventListener('htmx:afterSettle', function () { scrollChat(); renderPdfs(); });
+    // The post editor: the character count, the box height where field-sizing isn't supported, and the Approve
+    // button, which waits while an edit isn't saved. The production script policy blocks inline handlers, so this is here.
+    function syncEditor() {
+        var box = document.querySelector('[data-edit-text]');
+        var dirty = !!box && box.value !== box.defaultValue;
+        if (box) {
+            if (!(window.CSS && CSS.supports('field-sizing', 'content'))) {
+                box.style.height = 'auto';
+                box.style.height = (box.scrollHeight + 2) + 'px';
+            }
+            var count = document.querySelector('[data-edit-count]');
+            if (count) count.textContent = Array.from(box.value.trim()).length.toLocaleString('en-US') + ' characters';
+            var unsaved = document.querySelector('[data-edit-unsaved]');
+            if (unsaved) unsaved.hidden = !dirty;
+        }
+        document.querySelectorAll('#review-actions button[type="submit"]').forEach(function (button) {
+            if (dirty && !button.disabled) {
+                button.disabled = true;
+                button.dataset.waitsForEdit = '1';
+                button.title = 'Save or cancel your edit first';
+            } else if (!dirty && button.dataset.waitsForEdit) {
+                button.disabled = false;
+                delete button.dataset.waitsForEdit;
+                button.removeAttribute('title');
+            }
+        });
+    }
+    document.addEventListener('input', function (e) { if (e.target.matches('[data-edit-text]')) syncEditor(); });
+    // A reset puts the saved text back after the event, so the editor is read again on the next turn.
+    document.addEventListener('reset', function (e) { if (e.target.matches('[data-post-editor]')) setTimeout(syncEditor, 0); });
+
+    document.body.addEventListener('htmx:afterSettle', function () { scrollChat(); renderPdfs(); syncEditor(); });
     scrollChat();
     renderPdfs();
+    syncEditor();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(syncEditor);
 })();
 </script>
 {% endblock %}

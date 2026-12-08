@@ -44,7 +44,7 @@
         {% include "review/partials/tweets_poll.html" %}
 
         <div id="tweets-open" class="mt-4 flex flex-col gap-4">
-            {% for card in open %}{% include "review/partials/tweet_card.html" with t=card.t c=card.c fact_url=card.fact_url posted_url=card.posted_url checks=card.checks sources=card.sources length=card.length edited=card.edited editable=card.editable working=card.working voice=card.voice visual=card.visual has_image=card.has_image image_alt=card.image_alt image_version=card.image_version %}{% endfor %}
+            {% for card in open %}{% include "review/partials/tweet_card.html" with t=card.t c=card.c fact_url=card.fact_url posted_url=card.posted_url checks=card.checks sources=card.sources length=card.length edited=card.edited editable=card.editable working=card.working voice=card.voice visual=card.visual has_image=card.has_image image_alt=card.image_alt image_version=card.image_version check=card.check %}{% endfor %}
         </div>
         {% if not open %}<p id="tweets-empty" class="mt-6 text-sm text-stone-500">No tweets are waiting. The next ones arrive at 7:30 a.m. and 1:00 p.m. New York time, when there is a story worth one.</p>{% endif %}
 
@@ -52,7 +52,7 @@
         <details class="mt-8">
             <summary class="text-sm font-semibold text-stone-700 cursor-pointer">Posted ({{ posted|length }})</summary>
             <div class="mt-3 flex flex-col gap-4">
-                {% for card in posted %}{% include "review/partials/tweet_card.html" with t=card.t c=card.c fact_url=card.fact_url posted_url=card.posted_url checks=card.checks sources=card.sources length=card.length edited=card.edited editable=card.editable working=card.working voice=card.voice visual=card.visual has_image=card.has_image image_alt=card.image_alt image_version=card.image_version %}{% endfor %}
+                {% for card in posted %}{% include "review/partials/tweet_card.html" with t=card.t c=card.c fact_url=card.fact_url posted_url=card.posted_url checks=card.checks sources=card.sources length=card.length edited=card.edited editable=card.editable working=card.working voice=card.voice visual=card.visual has_image=card.has_image image_alt=card.image_alt image_version=card.image_version check=card.check %}{% endfor %}
             </div>
         </details>
         {% endif %}
@@ -60,7 +60,7 @@
         <details class="mt-4">
             <summary class="text-sm font-semibold text-stone-700 cursor-pointer">Discarded ({{ discarded|length }})</summary>
             <div class="mt-3 flex flex-col gap-4">
-                {% for card in discarded %}{% include "review/partials/tweet_card.html" with t=card.t c=card.c fact_url=card.fact_url posted_url=card.posted_url checks=card.checks sources=card.sources length=card.length edited=card.edited editable=card.editable working=card.working voice=card.voice visual=card.visual has_image=card.has_image image_alt=card.image_alt image_version=card.image_version %}{% endfor %}
+                {% for card in discarded %}{% include "review/partials/tweet_card.html" with t=card.t c=card.c fact_url=card.fact_url posted_url=card.posted_url checks=card.checks sources=card.sources length=card.length edited=card.edited editable=card.editable working=card.working voice=card.voice visual=card.visual has_image=card.has_image image_alt=card.image_alt image_version=card.image_version check=card.check %}{% endfor %}
             </div>
         </details>
         {% endif %}
@@ -98,6 +98,11 @@
         // inline handlers, so this is here and not on the form.
         document.addEventListener('submit', function (e) { if (e.target.matches('[data-tweet-form]')) e.preventDefault(); });
         document.addEventListener('input', function (e) { if (e.target.matches('[data-tweet-text]')) count(e.target); });
+        // Cancel puts the saved text back after the event, so the count is read again on the next turn.
+        document.addEventListener('reset', function (e) {
+            if (!e.target.matches('[data-tweet-form]')) return;
+            setTimeout(function () { e.target.querySelectorAll('[data-tweet-text]').forEach(count); }, 0);
+        });
         document.body.addEventListener('htmx:afterSwap', function () { document.querySelectorAll('[data-tweet-text]').forEach(count); });
         var all = function () { document.querySelectorAll('[data-tweet-text]').forEach(count); };
         all();

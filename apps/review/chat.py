@@ -375,7 +375,7 @@ def revise_post(post, *, user, body: str):
     """
     if not ReviewItem.objects.filter(post=post).exists():
         raise ReviewError(
-            "This post wasn't made by an agent on the Mac, so the chat can't rewrite it. Edit it in the composer.",
+            "This post wasn't made by an agent on the Mac, so the chat can't rewrite it. Edit its text on the post's page.",
             status=409,
         )
     note = ""

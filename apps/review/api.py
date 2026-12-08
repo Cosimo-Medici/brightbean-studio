@@ -21,6 +21,10 @@ answer them. Scopes:
   job: an approved tweet to post, or a change the owner asked for. The Mac
   answers with ``/tweets/{id}/posted``, ``/post-failed``, ``/rewritten``, or
   ``/rewrite-failed``.
+* ``claim_revisions`` — ``POST /jobs/claim`` claims the next job of any kind
+  (chat, tweet, revision, or the checks on a direct edit) in one call. The
+  three claim calls above still work. The Mac answers a check with
+  ``POST /checks/{id}/result`` or ``/checks/{id}/fail``.
 
 Every account an item touches must be in the key's allowlist, as with
 ``/posts``. Upload media first with ``POST /media/`` and pass the IDs.
@@ -40,7 +44,7 @@ from apps.api.middleware import log_audit_entry
 from apps.api.routers.posts import _resolve_account
 from apps.composer.models import Idea, Post
 
-from . import chat, ideas, services, tweets
+from . import chat, edits, ideas, jobs, services, tweets
 from .models import ReviewItem, RevisionRequest, WorkspaceChatRequest
 from .services import ItemContent, PlatformVersionInput, ReviewError
 
@@ -309,10 +313,15 @@ def claim(request, payload: ClaimIn):
     )
     if revision is None:
         return {"revision": None}
+    log_audit_entry(request, action="review.revision.claim", target_id=revision.id, status_code=200)
+    return revision_claim_body(revision)
+
+
+def revision_claim_body(revision: RevisionRequest) -> dict:
+    """What a claimed revision request carries: the request, the item, its latest version, its thread, and the rules."""
     post = revision.post
     item = ReviewItem.objects.filter(post=post).first()
     latest = post.versions.order_by("-version_number").first()
-    log_audit_entry(request, action="review.revision.claim", target_id=revision.id, status_code=200)
     return {
         "revision": revision_payload(revision),
         "item": item_payload(post),
@@ -497,6 +506,10 @@ def chat_claim(request, payload: ChatClaimIn):
     if claimed is None:
         return {"request": None}
     log_audit_entry(request, action="review.chat.claim", target_id=claimed.id, status_code=200)
+    return chat_claim_body(workspace, claimed)
+
+
+def chat_claim_body(workspace, claimed) -> dict:
     return {
         "request": chat_request_payload(claimed),
         "history": chat_history_payload(workspace),
@@ -739,7 +752,11 @@ def tweets_claim(request):
         return {"job": None}
     kind, tweet = claimed
     log_audit_entry(request, action=f"review.tweets.claim_{kind}", target_id=tweet.id, status_code=200)
-    return {"job": {"kind": kind, "claim_token": str(tweet.claim_token), "tweet": tweets.claim_payload(tweet)}}
+    return {"job": tweet_job_body(kind, tweet)}
+
+
+def tweet_job_body(kind: str, tweet) -> dict:
+    return {"kind": kind, "claim_token": str(tweet.claim_token), "tweet": tweets.claim_payload(tweet)}
 
 
 def _tweet_outcome(request, action, fn, *args):
@@ -782,3 +799,99 @@ def tweets_rewrite_failed(request, tweet_id: uuid.UUID, payload: FailIn):
     return _tweet_outcome(
         request, "rewrite_failed", tweets.rewrite_failed, tweet_id, payload.claim_token, payload.reason
     )
+
+
+# ---------------------------------------------------------------------------
+# One claim call for every job, and the checks on a direct edit (EXE-282)
+# ---------------------------------------------------------------------------
+
+
+class JobClaimIn(Schema):
+    # The kinds the worker takes now. Leave it out for every kind. The worker
+    # leaves out "revision" while the Sunday research holds its lock.
+    kinds: list[str] | None = None
+    # The kind the worker received last. The hub starts looking at the kind after it.
+    after: str | None = None
+    producer: str | None = None
+    type: str | None = None
+    claim_seconds: int | None = None
+    chat_claim_seconds: int | None = None
+    check_claim_seconds: int | None = None
+
+
+class CheckResultIn(Schema):
+    claim_token: uuid.UUID
+    warnings: list[str] = []
+    # False when the post's run folder isn't on the Mac, so only the length ran.
+    sources_available: bool | None = None
+
+
+@router.post("/jobs/claim", response=dict, summary="Claim the next job of any kind: chat, tweet, revision, or check")
+def jobs_claim(request, payload: JobClaimIn):
+    """One call per cycle for the Mac review worker. The kinds take turns, starting after ``after``.
+
+    Answers ``{"job": null}`` when nothing is waiting, or ``{"job": {"kind": ..., ...}}`` with the
+    body that kind's own claim call returns: ``chat`` carries ``request``, ``history``, and
+    ``workspace``; ``tweet`` carries ``job``; ``revision`` carries ``revision``, ``item``,
+    ``current_version``, ``thread``, and ``rules``; ``check`` carries ``check``.
+    """
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    unknown = sorted(set(payload.kinds or []) - set(jobs.KINDS))
+    if unknown:
+        raise HttpError(422, f"Unknown job kinds: {', '.join(unknown)}. The kinds are {', '.join(jobs.KINDS)}.")
+    workspace = request.api_key.workspace
+    claimed = jobs.claim_next(
+        workspace,
+        allowed_account_ids=_allowed_ids(request),
+        kinds=payload.kinds,
+        after=payload.after,
+        producer=payload.producer,
+        content_type=payload.type,
+        revision_claim_seconds=payload.claim_seconds,
+        chat_claim_seconds=payload.chat_claim_seconds,
+        check_claim_seconds=payload.check_claim_seconds,
+    )
+    if claimed is None:
+        return {"job": None}
+    kind, value = claimed
+    if kind == "chat":
+        body, target = chat_claim_body(workspace, value), value.id
+    elif kind == "tweet":
+        tweet_kind, tweet = value
+        body, target = {"job": tweet_job_body(tweet_kind, tweet)}, tweet.id
+    elif kind == "revision":
+        body, target = revision_claim_body(value), value.id
+    else:
+        body, target = {"check": edits.payload(value)}, value.id
+    log_audit_entry(request, action=f"review.jobs.claim_{kind}", target_id=target, status_code=200)
+    return {"job": {"kind": kind, **body}}
+
+
+def _check_outcome(request, action, fn, *args, **kwargs):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    try:
+        check = fn(request.api_key.workspace, *args, **kwargs)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action=f"review.checks.{action}", target_id=check.id, status_code=200)
+    return {"check": edits.payload(check), "status": check.status}
+
+
+@router.post("/checks/{check_id}/result", response=dict, summary="Report the checks on a direct edit")
+def checks_result(request, check_id: uuid.UUID, payload: CheckResultIn):
+    return _check_outcome(
+        request,
+        "result",
+        edits.report,
+        check_id,
+        payload.claim_token,
+        warnings=payload.warnings,
+        sources_available=payload.sources_available,
+    )
+
+
+@router.post("/checks/{check_id}/fail", response=dict, summary="Report that the checks on a direct edit didn't run")
+def checks_fail(request, check_id: uuid.UUID, payload: FailIn):
+    return _check_outcome(request, "fail", edits.fail, check_id, payload.claim_token, payload.reason)

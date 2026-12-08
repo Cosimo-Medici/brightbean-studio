@@ -15,7 +15,7 @@ from apps.members.decorators import membership_permissions, require_permission
 from apps.members.models import WorkspaceMembership
 from apps.workspaces.models import Workspace
 
-from . import chat, services, tweets
+from . import chat, edits, services, tweets
 from .models import ReviewItem, RevisionRequest, Tweet, content_type_label
 from .services import ReviewError
 
@@ -97,6 +97,9 @@ def _item_context(request, workspace, post):
         comment.is_producer = services.is_producer_user(comment.author)
 
     can_review = membership_permissions(request).get("approve_posts", False)
+    # The owner edits the text in place while no agent is changing it and some version is still to go out.
+    refusal = edits.edit_refusal(post, pps, working=bool(working))
+    can_edit = bool(can_review and not refusal)
     # Versions the Approve button covers. While the agent works they wait in rework and the button is off.
     approve_targets = [
         pp for pp in pps if pp.status in services.APPROVABLE_STATES or (working and pp.status == "changes_requested")
@@ -121,6 +124,11 @@ def _item_context(request, workspace, post):
         "can_chat": bool(can_review and item and any(pp.status in services.FEEDBACK_STATES for pp in pps)),
         "state_token": services.state_token(post),
         "version_number": services.latest_version_number(post),
+        "post_text": edits.post_text(post, pps),
+        "can_edit": can_edit,
+        # Saving an edit to a scheduled or approved post sends it back to review, as a chat change does.
+        "edit_reopens": can_edit and any(pp.status in edits.REOPENED_STATUSES for pp in pps),
+        "check": edits.post_state(post, pps=pps) if can_edit else None,
     }
 
 
@@ -182,6 +190,50 @@ def message(request, workspace_id, post_id):
     if is_htmx:
         return _live(request, workspace, post, seen_version=services.latest_version_number(post))
     return redirect(_item_url(workspace, post))
+
+
+@login_required
+@require_permission("approve_posts")
+@require_POST
+def edit(request, workspace_id, post_id):
+    """Save the owner's direct edit of the post text. It doesn't go to the agent; the Mac checks it."""
+    workspace = _workspace(request, workspace_id)
+    post = _post(workspace, post_id)
+    is_htmx = request.headers.get("HX-Request") == "true"
+    note = ""
+    try:
+        _check, note = edits.save_post_text(post, request.user, request.POST.get("text", ""))
+    except ReviewError as exc:
+        if is_htmx:
+            return HttpResponse(str(exc), status=exc.status, content_type="text/plain; charset=utf-8")
+        messages.error(request, str(exc))
+        return redirect(_item_url(workspace, post))
+    if is_htmx:
+        post = _post(workspace, post_id)
+        context = _item_context(request, workspace, post)
+        context.update(oob=True, preview_changed=True, edit_note=note)
+        return render(request, "review/partials/live.html", context)
+    if note:
+        messages.success(request, note)
+    return redirect(_item_url(workspace, post))
+
+
+@login_required
+@require_permission("create_posts")
+@require_GET
+def item_check(request, workspace_id, post_id):
+    """HTMX poll target: the label beside the post editor while the Mac checks the owner's edit."""
+    workspace = _workspace(request, workspace_id)
+    post = _post(workspace, post_id)
+    return render(
+        request,
+        "review/partials/edit_check.html",
+        {
+            "check": edits.post_state(post),
+            "check_id": "review-edit-check",
+            "check_url": reverse("review:item_check", kwargs={"workspace_id": workspace.id, "post_id": post.id}),
+        },
+    )
 
 
 @login_required
@@ -292,6 +344,8 @@ def _tweet_view(tweet: Tweet) -> dict:
         else "",
         "image_version": int(tweet.updated_at.timestamp()),
         "working": working,
+        # The Mac's checks on the owner's last direct edit, while the owner can still change the tweet.
+        "check": edits.tweet_state(tweet) if tweet.status in tweets.EDITABLE and not tweet.change_request else None,
     }
 
 
@@ -346,6 +400,25 @@ def tweet_card(request, workspace_id, tweet_id):
 @login_required
 @require_permission("create_posts")
 @require_GET
+def tweet_check(request, workspace_id, tweet_id):
+    """HTMX poll target: the label beside one tweet while the Mac checks the owner's edit."""
+    workspace = _workspace(request, workspace_id)
+    tweet = _tweet(workspace, tweet_id)
+    view = _tweet_view(tweet)
+    return render(
+        request,
+        "review/partials/edit_check.html",
+        {
+            "check": view["check"],
+            "check_id": f"tweet-check-{tweet.id}",
+            "check_url": reverse("review:tweet_check", kwargs={"workspace_id": workspace.id, "tweet_id": tweet.id}),
+        },
+    )
+
+
+@login_required
+@require_permission("create_posts")
+@require_GET
 def tweet_image(request, workspace_id, tweet_id):
     """The tweet's picture, for the page."""
     tweet = _tweet(_workspace(request, workspace_id), tweet_id)
@@ -391,7 +464,7 @@ def tweet_action(request, workspace_id, tweet_id, action):
     text = request.POST.get("text")
     try:
         if action == "save":
-            tweet = tweets.save_text(tweet, text or "")
+            tweet = tweets.save_text(tweet, text or "", request.user)
         elif action == "approve":
             tweet = tweets.approve(tweet, request.user, text)
         elif action == "discard":
@@ -401,7 +474,7 @@ def tweet_action(request, workspace_id, tweet_id, action):
         elif action in ("picture-off", "picture-on"):
             tweet = tweets.set_picture(tweet, action == "picture-on")
         else:
-            tweet = tweets.request_change(tweet, request.POST.get("body", ""), text)
+            tweet = tweets.request_change(tweet, request.POST.get("body", ""), text, request.user)
     except ReviewError as exc:
         if request.headers.get("HX-Request") == "true":
             return HttpResponse(str(exc), status=exc.status, content_type="text/plain; charset=utf-8")

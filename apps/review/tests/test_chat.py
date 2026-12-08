@@ -234,7 +234,8 @@ class TestActions:
         rid = self._request(owner_client, workspace, api)
         r = _post_json(api, f"/api/v1/review/chat/posts/{post.id}/revise", {"request_id": rid, "body": "Shorter."})
         assert r.status_code == 409
-        assert "composer" in r.json()["detail"]
+        # The owner edits a hub-made post's text in place on its page (EXE-282).
+        assert "Edit its text on the post's page" in r.json()["detail"]
 
     def test_approve_schedules_at_the_planned_slot(self, owner_client, workspace, api, linkedin):
         post = _submit(api, linkedin, source_id="weekly:2026-11-30:2")

@@ -189,6 +189,33 @@ Create a workspace API key allowlisted to the intended account with
 does not require `publish_directly` and cannot schedule or publish. Scheduling
 uses a second key; see the schedule section below.
 
+## Direct edits and the Mac's one claim call — EXE-282, 8 December 2026
+
+On a LinkedIn post's page the text is a box the owner edits in place, like a
+tweet on the Tweets page: **Save edit** stores a `PostVersion` and sets the
+text every platform version publishes, and **Cancel** puts the saved text back.
+A direct edit doesn't go to the agent; a chat message still does. Editing a
+scheduled or approved post sends it back to review, as a chat change does. A
+published post can't be edited, and the box waits while the agent makes a change.
+
+Saving a direct edit of a post or a tweet queues an `EditCheck` for that exact
+text (`apps/review/edits.py`). The Mac review worker claims it, runs the checks
+that need no model, and reports the warnings to `POST
+/api/v1/review/checks/{id}/result`. Beside the box the page shows "Checking
+your edit", "Checks pass", the warnings, or, after three minutes with no
+report, "Not checked yet; the Mac is offline or busy". A warning never blocks
+approval.
+
+The worker claims every kind of job (chat, tweet, revision, check) with one
+call, `POST /api/v1/review/jobs/claim` (`apps/review/jobs.py`): one call every 5
+seconds, 720 an hour, under the key's 1,000. The three older claim calls still
+work, and the worker uses them when the hub answers 404.
+
+Deploy order: run migration `review.0007_edit_check` (it only adds a table),
+deploy the hub, then update the content engine on the Mac. Either side can go
+first: the old worker keeps using the older claim calls, and the new worker
+falls back to them until the hub has the new call.
+
 ## Content-engine handoff
 
 ```sh

@@ -1,0 +1,13 @@
+{% comment %}
+The Mac's checks on the owner's last direct edit. While the Mac hasn't reported, this element reloads itself:
+every 3 seconds while the check is new, and every 15 seconds once the Mac is late. A warning never blocks approval.
+{% endcomment %}
+<div id="{{ check_id }}" class="edit-check{% if check %} edit-check-{{ check.state }}{% endif %}" role="status" aria-live="polite"
+     data-edit-check="{% if check %}{{ check.state }}{% else %}none{% endif %}"
+     {% if check.waiting %}hx-get="{{ check_url }}" hx-trigger="every {% if check.state == 'pending' %}3s{% else %}15s{% endif %}" hx-target="this" hx-swap="outerHTML"{% endif %}>
+    {% if check %}
+    <p class="edit-check-label" data-edit-check-label>{{ check.label }}</p>
+    {% if check.warnings %}<ul class="edit-check-list">{% for warning in check.warnings %}<li data-edit-warning>{{ warning }}</li>{% endfor %}</ul>{% endif %}
+    {% if check.note %}<p class="edit-check-note" data-edit-check-note>{{ check.note }}</p>{% endif %}
+    {% endif %}
+</div>
