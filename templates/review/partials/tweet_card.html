@@ -29,28 +29,35 @@
                             hx-post="{% url 'review:tweet_action' workspace_id=workspace.id tweet_id=t.id action='discard' %}" hx-target="#tweet-{{ t.id }}" hx-swap="outerHTML">Discard</button>
                     <button type="button" class="review-btn" data-save hx-include="closest form"
                             hx-post="{% url 'review:tweet_action' workspace_id=workspace.id tweet_id=t.id action='save' %}" hx-target="#tweet-{{ t.id }}" hx-swap="outerHTML">Save edit</button>
-                    {% if t.status == "scheduled" %}
+                    {# A tweet that introduces an essay with no address yet: its state and Schedule on a row of their own, so the panel opens rightward (EXE-282 phase 7). #}
+                    {% if essay_held %}<div class="tweet-hold flex w-full flex-wrap items-center gap-3">
+                    <span class="text-sm font-semibold text-stone-700" data-held>{% if intro_scheduled %}Scheduled: waits for the essay's address{% else %}Not scheduled{% endif %}</span>
+                    {% endif %}
+                    {% if t.status == "scheduled" or intro_scheduled %}
                     <button type="button" class="review-btn" data-unschedule
                             hx-post="{% url 'review:tweet_action' workspace_id=workspace.id tweet_id=t.id action='unschedule' %}" hx-target="#tweet-{{ t.id }}" hx-swap="outerHTML">Unschedule</button>
                     {% endif %}
-                    {% if essay_held %}
-                    <span class="text-sm font-semibold text-stone-700" data-held>Waits for the essay's address</span>
-                    {% else %}
                     {% url 'review:tweet_action' workspace_id=workspace.id tweet_id=t.id action='schedule' as schedule_url %}
                     <details class="review-schedule" data-schedule-panel>
-                        <summary class="review-btn{% if t.status != 'scheduled' %} primary{% endif %}" data-schedule>{% if t.status == "scheduled" %}Change time{% else %}Schedule{% endif %}</summary>
+                        <summary class="review-btn{% if t.status != 'scheduled' and not intro_scheduled %} primary{% endif %}" data-schedule>{% if t.status == "scheduled" or intro_scheduled %}Change time{% else %}Schedule{% endif %}</summary>
                         <div class="review-schedule-panel" role="group" aria-label="Schedule">
+                            {% if essay_held %}
+                            <p class="text-xs text-stone-600" data-slots>{% for note in hold_panel.notes %}{{ note }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</p>
+                            <button type="button" class="review-btn primary w-full" data-approve data-schedule-default hx-include="closest form" hx-vals='{"when": "default"}'
+                                    hx-post="{{ schedule_url }}" hx-target="#tweet-{{ t.id }}" hx-swap="outerHTML">{{ hold_panel.default_button }}</button>
+                            {% else %}
                             <p class="text-xs text-stone-600" data-slots>The default posts it immediately.</p>
                             <button type="button" class="review-btn primary w-full" data-approve data-schedule-default hx-include="closest form" hx-vals='{"when": "now"}'
                                     hx-post="{{ schedule_url }}" hx-target="#tweet-{{ t.id }}" hx-swap="outerHTML">Post immediately</button>
+                            {% endif %}
                             <div class="review-schedule-pick">
                                 <p class="text-xs font-semibold text-stone-700">Or pick a day and time (New York time)</p>
                                 <div class="flex gap-2">
                                     <label class="flex-1 text-xs text-stone-600">Day
-                                        <input type="date" name="date" class="review-input" value="{{ pick_date }}" min="{{ min_date }}">
+                                        <input type="date" name="date" class="review-input" value="{% if essay_held %}{{ hold_panel.pick_date }}{% else %}{{ pick_date }}{% endif %}" min="{{ min_date }}">
                                     </label>
                                     <label class="flex-1 text-xs text-stone-600">Time
-                                        <input type="time" name="time" class="review-input" value="{{ pick_time }}" step="60">
+                                        <input type="time" name="time" class="review-input" value="{% if essay_held %}{{ hold_panel.pick_time }}{% else %}{{ pick_time }}{% endif %}" step="60">
                                     </label>
                                 </div>
                                 <button type="button" class="review-btn w-full" data-schedule-at hx-include="closest form" hx-vals='{"when": "pick"}'
@@ -58,9 +65,9 @@
                             </div>
                         </div>
                     </details>
-                    {% endif %}
+                    {% if essay_held %}</div>{% endif %}
                 </div>
-                {% if essay_held %}<p class="mt-2 tweet-note" data-held-note>It can't post until you save the essay's Substack address. Then it posts {% if intro_when %}at {{ intro_when }}{% else %}30 minutes after the essay's time.{% endif %} <a class="review-link" href="{{ introduces_url }}">Open the essay</a></p>{% endif %}
+                {% if essay_held %}<p class="mt-2 tweet-note" data-held-note>{% if intro_scheduled %}Scheduled: waits for the essay's address. {{ intro_when }}{% else %}Not scheduled. It introduces an essay and posts nothing until you press Schedule here. Scheduling holds no slot until the essay has its address.{% endif %} <a class="review-link" href="{{ introduces_url }}">Open the essay</a></p>{% endif %}
                 {% if scheduled_label %}<p class="mt-2 tweet-note" data-scheduled>{{ scheduled_label }} {% if t.platform_post_id %}The hub posts it through the X API.{% else %}Your Mac posts it through Chrome within a minute of that time while the Mac is on.{% endif %} Edits you save here post with it.</p>{% endif %}
                 {% url 'review:tweet_check' workspace_id=workspace.id tweet_id=t.id as check_url %}
                 {% with tid=t.id|stringformat:"s" %}{% include "review/partials/edit_check.html" with check=check check_id="tweet-check-"|add:tid check_url=check_url %}{% endwith %}

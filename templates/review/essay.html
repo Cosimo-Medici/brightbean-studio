@@ -106,36 +106,13 @@
 
             <section class="essay-card essay-side" aria-label="The introduction pieces and the sources">
                 <h4>The post and the tweet that introduce it</h4>
-                {% if held %}<p class="essay-note" data-held>Both wait for the essay's address. When you save its Substack address, the tweet posts 30 minutes after the essay's time and the LinkedIn post goes in the next open slot on a business day after it, unless you pick their times here.</p>{% endif %}
+                <p class="essay-note" data-intro-rule>Publishing the essay doesn't post them. Each one posts only after you press Schedule on its own page{% if held %}, and not before the essay has its address{% endif %}.</p>
                 <ul class="mt-2 flex flex-col gap-3">
                     {% for r in intro %}
                     <li data-intro="{{ r.which }}">
                         <a class="font-semibold text-orange-700 hover:underline" href="{{ r.url }}">{{ r.link }}</a>
-                        <span class="text-xs text-stone-500">({{ r.state }})</span>
-                        {% if not r.released %}
-                        <p class="text-sm" data-intro-time>{% if r.when %}Posts {% if r.picked %}at the time you picked: {% else %}by default {% endif %}{{ r.when }}{% else %}Its time follows the essay's time once the essay is scheduled.{% endif %}</p>
-                        {% if can_review and held %}
-                        <details class="mt-1">
-                            <summary class="text-xs font-semibold text-orange-700 cursor-pointer">Pick its time</summary>
-                            <form method="post" action="{% url 'review:essay_action' workspace_id=workspace.id essay_id=e.id action='intro-time' %}" class="mt-2 flex flex-wrap items-end gap-2">
-                                {% csrf_token %}
-                                <input type="hidden" name="which" value="{{ r.which }}">
-                                <input type="hidden" name="when" value="pick">
-                                <label class="text-xs text-stone-600">Day <input type="date" name="date" class="review-input" value="{{ r.pick_date }}" min="{{ r.min_date }}" required></label>
-                                <label class="text-xs text-stone-600">Time <input type="time" name="time" class="review-input" value="{{ r.pick_time }}" step="60" required></label>
-                                <button type="submit" class="review-btn" data-intro-pick>Hold this time</button>
-                            </form>
-                            {% if r.picked %}
-                            <form method="post" action="{% url 'review:essay_action' workspace_id=workspace.id essay_id=e.id action='intro-time' %}" class="mt-2">
-                                {% csrf_token %}
-                                <input type="hidden" name="which" value="{{ r.which }}">
-                                <input type="hidden" name="when" value="default">
-                                <button type="submit" class="review-link">Go back to the default time</button>
-                            </form>
-                            {% endif %}
-                        </details>
-                        {% endif %}
-                        {% endif %}
+                        <p class="text-sm font-semibold text-stone-700" data-intro-state>{{ r.state }}</p>
+                        {% if r.detail %}<p class="text-sm{% if r.early %} text-amber-800{% endif %}" data-intro-time{% if r.early %} data-intro-early{% endif %}>{{ r.detail }}</p>{% endif %}
                     </li>
                     {% empty %}
                     <li class="essay-note">This essay came with no introduction pieces.</li>

@@ -652,8 +652,6 @@ def schedule_post(
     targets = [pp for pp in _selected(post, platform_post_ids) if pp.status in states]
     if not targets:
         raise ReviewError("Nothing here is waiting to be scheduled.", status=409)
-    # A post that introduces an essay waits for the essay's address (EXE-282 phase 7).
-    essays.refuse_held_post(post)
     if open_revisions(post).exists():
         raise ReviewError("The agent is still changing this post. Schedule it after the change arrives.", status=409)
     now = now or timezone.now()
@@ -664,6 +662,12 @@ def schedule_post(
             raise ReviewError("Pick a time at least 10 minutes from now.")
     if not can_schedule and any(pp.status in UNSCHEDULABLE_STATES for pp in targets):
         raise ReviewError("You don't have permission to schedule posts.", status=403)
+    # A post that introduces an essay with no address yet (EXE-282 phase 7): Schedule records the owner's press
+    # on the essay, and the post holds no slot until the essay has its address.
+    held = essays.hold_post(post, user, at=at, now=now)
+    if held is not None:
+        return held
+    essays.fill_post_address(post, user)
 
     outcomes = []
     with transaction.atomic():
@@ -740,8 +744,14 @@ def unschedule_post(post, user=None) -> str:
     """Take *post* off the schedule and back to review. Its day opens for another post.
 
     A scheduled, approved, or failed version goes to Ready for review with no
-    time held. A published version stays where it is.
+    time held. A published version stays where it is. A post that introduces an
+    essay with no address yet, scheduled by the owner, goes back to not scheduled.
     """
+    from . import essays
+
+    held = essays.unhold_post(post)
+    if held is not None:
+        return held
     with transaction.atomic():
         post = Post.objects.select_for_update().get(id=post.id)
         pps = list(post.platform_posts.select_related("social_account").order_by("created_at"))

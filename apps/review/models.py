@@ -634,6 +634,16 @@ class Essay(models.Model):
     # Times the owner picked for the introduction pieces before the essay had its address. Empty means the default.
     intro_post_at = models.DateTimeField(null=True, blank=True)
     intro_tweet_at = models.DateTimeField(null=True, blank=True)
+    # When the owner pressed Schedule on each introduction piece before the essay had its address, and who did.
+    # Empty means not scheduled: the piece posts nothing, even after the address arrives.
+    intro_post_scheduled_at = models.DateTimeField(null=True, blank=True)
+    intro_post_scheduled_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    intro_tweet_scheduled_at = models.DateTimeField(null=True, blank=True)
+    intro_tweet_scheduled_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
     decided_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )

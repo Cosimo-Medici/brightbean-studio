@@ -986,7 +986,7 @@ def _publisher(essay):
     return membership.user if membership else None
 
 
-@router.post("/essays/{essay_id}/published", response=dict, summary="Save the essay's address and release its pieces")
+@router.post("/essays/{essay_id}/published", response=dict, summary="Save the essay's address and schedule the pieces the owner scheduled")
 def essays_published(request, essay_id: uuid.UUID, payload: EssayPublishedIn):
     """The same step as "Published at" on the essay's page. Phase 8's Chrome step sends the address here."""
     enforce_http_rate_limits(request, is_write=True)

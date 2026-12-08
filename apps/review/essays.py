@@ -12,9 +12,14 @@ checks that need no model (``check_text``). A change the owner asks for in the e
 
 The essay's default time is the next open Wednesday at 8:00 a.m. New York time, one essay a Wednesday. At that
 time it is "Ready to publish": until phase 8 posts it from Chrome, the owner copies it into Substack and saves its
-address under "Published at" (``published``). Saving the Substack address fills the address into the introduction
-pieces and releases them: the tweet 30 minutes after the essay's time, the LinkedIn post in the next open slot on
-a business day after it, or at the times the owner picked. Until then neither can be scheduled.
+address under "Published at" (``published``).
+
+Publishing the essay doesn't approve the LinkedIn post or the tweet that introduce it. Each one posts only after
+the owner presses Schedule on its own page. He can press it before the essay has its address: the piece is then
+"Scheduled: waits for the essay's address" and holds no slot. Its time is the default (the tweet 30 minutes after
+the essay is published, the post in the next open business-day slot after it) or a time he picked, never before
+the essay's time. Saving the Substack address fills the address into both pieces and schedules only the pieces he
+scheduled. A piece he didn't schedule stays in review with the address and posts nothing.
 """
 
 from __future__ import annotations
@@ -39,9 +44,14 @@ from .services import ReviewError
 S = Essay.Status
 PLACEHOLDER = ESSAY_LINK_PLACEHOLDER
 HOLD = "Waits for the essay's address"
-HOLD_SENTENCE = (
-    "Waits for the essay's address. It can't post until you save the essay's Substack address on the essay's page."
-)
+SCHEDULED_HELD = "Scheduled: waits for the essay's address"
+NOT_SCHEDULED = "Not scheduled"
+PIECE_WORDS = {"post": "LinkedIn post", "tweet": "tweet"}
+# The default time of each introduction piece in words, as its Schedule panel says it.
+DEFAULT_WORDS = {
+    "tweet": "30 minutes after the essay is published",
+    "post": "the next open business-day slot after the essay is published",
+}
 # The essay rules the hub checks after a direct edit. The Mac's essay check uses the same numbers
 # (content-engine/weekly-posts/essay.cjs). The length is the orchestrator's assumption of 8 December 2026.
 ESSAY_WORDS = (1000, 1800)
@@ -93,9 +103,8 @@ def publish_time(essay: Essay) -> dt.datetime | None:
 
 
 def intro_tweet_time(essay: Essay, now: dt.datetime | None = None) -> tuple[dt.datetime | None, bool]:
-    """When the introduction tweet posts, and whether the owner picked it. ``None`` with no essay time yet."""
-    now = now or timezone.now()
-    if essay.intro_tweet_at is not None and essay.intro_tweet_at > now:
+    """When the introduction tweet posts, and whether the owner picked the time. ``None`` with no essay time yet."""
+    if essay.intro_tweet_at is not None:
         return essay.intro_tweet_at, True
     base = publish_time(essay)
     return (posting_days.intro_tweet_default(base), False) if base else (None, False)
@@ -109,15 +118,19 @@ def _intro_account(essay: Essay):
 
 
 def intro_post_time(essay: Essay, now: dt.datetime | None = None) -> tuple[dt.datetime | None, bool]:
-    """When the introduction post posts, and whether the owner picked it. ``None`` with no essay time yet."""
+    """When the introduction post posts, and whether the owner picked the time. ``None`` with no essay time yet."""
     now = now or timezone.now()
-    if essay.intro_post_at is not None and essay.intro_post_at > now:
+    if essay.intro_post_at is not None:
         return essay.intro_post_at, True
     base = publish_time(essay)
     account = _intro_account(essay)
     if base is None or account is None:
         return None, False
     return posting_days.intro_post_default(account, base, now=now, exclude_post=essay.intro_post), False
+
+
+def intro_time(essay: Essay, which: str, now: dt.datetime | None = None) -> tuple[dt.datetime | None, bool]:
+    return intro_post_time(essay, now) if which == "post" else intro_tweet_time(essay, now)
 
 
 def default_slot(essay: Essay, now: dt.datetime | None = None) -> dt.datetime | None:
@@ -149,16 +162,150 @@ def held(essay: Essay | None) -> bool:
     return essay is not None and not essay.substack_url
 
 
-def refuse_held_post(post) -> None:
-    """Schedule and Approve refuse a LinkedIn post that introduces an essay with no address yet."""
-    if held(essay_of_post(post)):
-        raise ReviewError(f"{HOLD}. Save the essay's Substack address on the essay's page to release it.", status=409)
+def _which(which: str) -> str:
+    if which not in PIECE_WORDS:
+        raise ReviewError("Name the post or the tweet.")
+    return which
 
 
-def refuse_held_tweet(tweet) -> None:
-    """Schedule refuses a tweet that introduces an essay with no address yet."""
-    if held(essay_of_tweet(tweet)):
-        raise ReviewError(f"{HOLD}. Save the essay's Substack address on the essay's page to release it.", status=409)
+def intro_scheduled(essay: Essay, which: str) -> bool:
+    """True when the owner pressed Schedule on the piece before the essay had its address."""
+    return getattr(essay, f"intro_{_which(which)}_scheduled_at") is not None
+
+
+def intro_early(essay: Essay, which: str) -> dt.datetime | None:
+    """The time the owner picked for a piece when it falls before the essay's time, after the essay moved."""
+    picked = getattr(essay, f"intro_{_which(which)}_at")
+    base = publish_time(essay)
+    return picked if picked is not None and base is not None and picked < base else None
+
+
+def intro_when(essay: Essay, which: str, now: dt.datetime | None = None) -> str:
+    """When a piece the owner scheduled before the essay's address posts, in one or two sentences."""
+    picked = getattr(essay, f"intro_{_which(which)}_at")
+    if picked is not None:
+        words = posting_days.sentence(f"It posts at {posting_days.when_label(picked)}, the time you picked")
+        base = intro_early(essay, which) and publish_time(essay)
+        if base:
+            words += " " + posting_days.sentence(
+                f"That's before the essay's time, {posting_days.when_label(base)}, so pick a later time"
+            )
+        return words
+    words = "It posts 30 minutes" if which == "tweet" else "It posts in the next open business-day slot"
+    words += " after the essay is published."
+    at, _picked = intro_time(essay, which, now)
+    if at is not None:
+        words += " " + posting_days.sentence(f"At the essay's time, that's {posting_days.when_label(at)}")
+    return words
+
+
+def schedule_held(
+    essay: Essay, which: str, user, *, at: dt.datetime | None = None, now: dt.datetime | None = None
+) -> Essay:
+    """Schedule an introduction piece before the essay has its address: the owner's Schedule press on its page.
+
+    The piece holds no slot and posts nothing until the essay has its address. Then it goes in at *at*, or at its
+    default when *at* is None. A picked time before the essay's time is refused. Pressing it again changes the time.
+    """
+    which = _which(which)
+    word = PIECE_WORDS[which]
+    now = now or timezone.now()
+    if at is not None:
+        if at.tzinfo is None:
+            raise ReviewError("Give the time with its time zone.")
+        if at - now < posting_days.MINIMUM_SCHEDULE_LEAD:
+            raise ReviewError("Pick a time at least 10 minutes from now.")
+    with transaction.atomic():
+        essay = _locked(essay)
+        if not held(essay):
+            raise ReviewError("The essay has its address. Schedule the piece from its page.", status=409)
+        base = publish_time(essay)
+        if at is not None and base is not None and at < base:
+            raise ReviewError(
+                posting_days.sentence(f"Pick a time after the essay's time, {posting_days.when_label(base)}")
+                + f" The {word} introduces the essay, so it can't post before it."
+            )
+        setattr(essay, f"intro_{which}_at", at)
+        setattr(essay, f"intro_{which}_scheduled_at", now)
+        setattr(essay, f"intro_{which}_scheduled_by", user)
+        essay.save(
+            update_fields=[
+                f"intro_{which}_at",
+                f"intro_{which}_scheduled_at",
+                f"intro_{which}_scheduled_by",
+                "updated_at",
+            ]
+        )
+    return essay
+
+
+def unschedule_held(essay: Essay, which: str) -> Essay:
+    """Take back a Schedule press made before the essay's address. The piece stays in review and posts nothing."""
+    which = _which(which)
+    with transaction.atomic():
+        essay = _locked(essay)
+        if not intro_scheduled(essay, which):
+            raise ReviewError(f"This {PIECE_WORDS[which]} isn't scheduled.", status=409)
+        setattr(essay, f"intro_{which}_at", None)
+        setattr(essay, f"intro_{which}_scheduled_at", None)
+        setattr(essay, f"intro_{which}_scheduled_by", None)
+        essay.save(
+            update_fields=[
+                f"intro_{which}_at",
+                f"intro_{which}_scheduled_at",
+                f"intro_{which}_scheduled_by",
+                "updated_at",
+            ]
+        )
+    return essay
+
+
+def hold_post(post, user, *, at: dt.datetime | None = None, now: dt.datetime | None = None) -> list[str] | None:
+    """Schedule on a LinkedIn post that introduces an essay with no address yet. ``None`` for any other post."""
+    essay = essay_of_post(post)
+    if not held(essay):
+        return None
+    essay = schedule_held(essay, "post", user, at=at, now=now)
+    return [posting_days.sentence(SCHEDULED_HELD) + " " + intro_when(essay, "post", now)]
+
+
+def hold_tweet(tweet, user, *, at: dt.datetime | None = None) -> bool:
+    """Schedule on a tweet that introduces an essay with no address yet. False for any other tweet."""
+    essay = essay_of_tweet(tweet)
+    if not held(essay):
+        return False
+    schedule_held(essay, "tweet", user, at=at)
+    return True
+
+
+def unhold_post(post) -> str | None:
+    """Unschedule on a LinkedIn post that introduces an essay with no address yet. ``None`` for any other post."""
+    essay = essay_of_post(post)
+    if not held(essay):
+        return None
+    unschedule_held(essay, "post")
+    return "Unscheduled. It stays in review and posts nothing until you schedule it."
+
+
+def unhold_tweet(tweet) -> bool:
+    """Unschedule on a tweet that introduces an essay with no address yet. False for any other tweet."""
+    essay = essay_of_tweet(tweet)
+    if not held(essay):
+        return False
+    unschedule_held(essay, "tweet")
+    return True
+
+
+def address_of_post(post) -> str:
+    """The Substack address of the essay a post introduces, once it has one."""
+    essay = essay_of_post(post)
+    return essay.substack_url if essay is not None else ""
+
+
+def address_of_tweet(tweet) -> str:
+    """The Substack address of the essay a tweet introduces, once it has one."""
+    essay = essay_of_tweet(tweet)
+    return essay.substack_url if essay is not None else ""
 
 
 def fill_address(text: str, url: str) -> str:
@@ -169,28 +316,6 @@ def fill_address(text: str, url: str) -> str:
     if url in text:
         return text
     return f"{text.rstrip()}\n\n{url}"
-
-
-def set_intro_time(essay: Essay, which: str, at: dt.datetime | None, *, now: dt.datetime | None = None) -> Essay:
-    """Hold a time the owner picked for an introduction piece, or go back to the default with ``None``.
-
-    *which* is ``post`` or ``tweet``. A held piece posts at this time once the essay has its address. A picked
-    time stays when the essay's time moves; a default follows it.
-    """
-    if which not in ("post", "tweet"):
-        raise ReviewError("Name the post or the tweet.")
-    now = now or timezone.now()
-    if at is not None:
-        if at.tzinfo is None:
-            raise ReviewError("Give the time with its time zone.")
-        if at - now < posting_days.MINIMUM_SCHEDULE_LEAD:
-            raise ReviewError("Pick a time at least 10 minutes from now.")
-    field = "intro_post_at" if which == "post" else "intro_tweet_at"
-    with transaction.atomic():
-        essay = Essay.objects.select_for_update().get(id=essay.id)
-        setattr(essay, field, at)
-        essay.save(update_fields=[field, "updated_at"])
-    return essay
 
 
 # ---------------------------------------------------------------------------
@@ -462,14 +587,16 @@ def _https(value: str, what: str, *, required: bool) -> str:
 def published(
     essay: Essay, user, *, substack_url: str, medium_url: str = "", now: dt.datetime | None = None
 ) -> tuple[Essay, list[str]]:
-    """Mark the essay published at *substack_url*, and release the post and the tweet that introduce it.
+    """Mark the essay published at *substack_url*, fill its address into the pieces that introduce it, and
+    schedule the pieces the owner scheduled.
 
-    The address goes in place of the placeholder in both. The tweet posts at the time the owner picked, or
-    30 minutes after the essay's time; when that is less than 10 minutes away it posts immediately. The post
-    goes in at the time the owner picked, or in the next open slot on a business day after the essay's time. A
-    discarded tweet or a rejected post stays as it is. Phase 8's Chrome step calls the same function through
-    ``POST /api/v1/review/essays/{id}/published``. Saving the address again only updates the addresses.
-    Returns the essay and one sentence for each piece released.
+    Publishing approves neither piece. The address goes in place of the placeholder in the post and the tweet. A
+    piece the owner scheduled goes in through the normal path: at the time he picked, or at its default (the tweet
+    30 minutes after the essay's time, immediately when that is less than 10 minutes away; the post in the next
+    open business-day slot after it). A picked time that has passed leaves the piece in review. A piece he didn't
+    schedule stays in review with the address and posts nothing. Phase 8's Chrome step calls the same function
+    through ``POST /api/v1/review/essays/{id}/published``. Saving the address again only updates the addresses.
+    Returns the essay and one sentence for each piece.
     """
     from . import services, tweets
 
@@ -490,39 +617,76 @@ def published(
         essay.save(update_fields=["substack_url", "medium_url", "status", "published_at", "decided_by", "updated_at"])
     if not first:
         return essay, ["The addresses are saved."]
-    tz = essay.workspace.effective_timezone or "UTC"
     tweet = Tweet.objects.filter(id=essay.intro_tweet_id).first() if essay.intro_tweet_id else None
-    if tweet is not None and tweet.status in (tweets.S.REVIEW, tweets.S.FAILED):
-        when, _picked = intro_tweet_time(essay, now)
-        if when is not None and when - now < posting_days.MINIMUM_SCHEDULE_LEAD:
-            when = None
-        try:
-            with transaction.atomic():
-                locked = Tweet.objects.select_for_update().get(id=tweet.id)
-                locked.text = fill_address(locked.text, substack_url)
-                locked.save(update_fields=["text", "updated_at"])
-                tweets.schedule(locked, user, at=when)
-            label = "immediately" if when is None else f"for {posting_days.when_label(when, tz)}"
-            outcomes.append(posting_days.sentence(f"The tweet that introduces it is scheduled {label}"))
-        except ReviewError as exc:
-            outcomes.append(f"The tweet that introduces it wasn't scheduled: {exc}")
+    if tweet is not None and tweet.status in tweets.EDITABLE:
+        with transaction.atomic():
+            locked = Tweet.objects.select_for_update().get(id=tweet.id)
+            locked.text = fill_address(locked.text, substack_url)
+            locked.save(update_fields=["text", "updated_at"])
+        if tweet.status in (tweets.S.REVIEW, tweets.S.FAILED):
+            outcomes.append(_release_tweet(essay, locked, user, now))
     post = Post.objects.filter(id=essay.intro_post_id).first() if essay.intro_post_id else None
     if post is not None:
         _fill_post(post, user, substack_url)
-        when, _picked = intro_post_time(essay, now)
-        pps = list(post.platform_posts.all())
-        if any(pp.status in services.SCHEDULABLE_STATES for pp in pps):
-            try:
-                lines = services.schedule_post(post, user, at=when, now=now)
-                outcomes.append("The LinkedIn post that introduces it: " + " ".join(lines))
-            except ReviewError as exc:
-                outcomes.append(f"The LinkedIn post that introduces it wasn't scheduled: {exc}")
+        if any(pp.status in services.SCHEDULABLE_STATES for pp in post.platform_posts.all()):
+            outcomes.append(_release_post(essay, post, user, now))
     chat.agent_message(
         essay.workspace,
         f'The essay "{essay.title}" is published at {substack_url}. ' + " ".join(outcomes),
         changed=True,
     )
     return essay, outcomes
+
+
+def _release_tweet(essay: Essay, tweet: Tweet, user, now: dt.datetime) -> str:
+    """Schedule the introduction tweet if the owner scheduled it. One sentence on what happened."""
+    from . import tweets
+
+    who = "The tweet that introduces it"
+    if not intro_scheduled(essay, "tweet"):
+        return f"{who} is in review with the address. It posts nothing until you schedule it."
+    when, picked = intro_tweet_time(essay, now)
+    if when is not None and when - now < posting_days.MINIMUM_SCHEDULE_LEAD:
+        if picked:
+            return (
+                f"{who} stays in review with the address: the time you picked, "
+                f"{posting_days.when_label(when)}, has passed. Schedule it again on the Tweets page."
+            )
+        when = None
+    try:
+        tweets.schedule(tweet, essay.intro_tweet_scheduled_by or user, at=when)
+    except ReviewError as exc:
+        return f"{who} wasn't scheduled: {exc}"
+    label = "immediately" if when is None else f"for {posting_days.when_label(when)}"
+    return posting_days.sentence(f"{who} is scheduled {label}")
+
+
+def _release_post(essay: Essay, post, user, now: dt.datetime) -> str:
+    """Schedule the introduction post if the owner scheduled it. One or more sentences on what happened."""
+    from . import services
+
+    who = "The LinkedIn post that introduces it"
+    if not intro_scheduled(essay, "post"):
+        return f"{who} is in review with the address. It posts nothing until you schedule it."
+    when, picked = intro_post_time(essay, now)
+    if picked and when - now < posting_days.MINIMUM_SCHEDULE_LEAD:
+        return (
+            f"{who} stays in review with the address: the time you picked, "
+            f"{posting_days.when_label(when)}, has passed. Schedule it again on its page."
+        )
+    try:
+        lines = services.schedule_post(post, essay.intro_post_scheduled_by or user, at=when, now=now)
+    except ReviewError as exc:
+        return f"{who} wasn't scheduled: {exc}"
+    return f"{who}: " + " ".join(lines)
+
+
+def fill_post_address(post, user) -> None:
+    """Fill the essay's address into a post that introduces a published essay, if its text still holds the
+    placeholder. Schedule calls this so no post goes out with the placeholder."""
+    url = address_of_post(post)
+    if url:
+        _fill_post(post, user, url)
 
 
 def _fill_post(post, user, url: str) -> None:
@@ -736,8 +900,10 @@ def payload(essay: Essay, now: dt.datetime | None = None) -> dict:
         "intro_tweet_id": str(essay.intro_tweet_id) if essay.intro_tweet_id else None,
         "intro_post_at": post_at.isoformat() if post_at else None,
         "intro_post_time_picked": post_picked,
+        "intro_post_scheduled": essay.intro_post_scheduled_at is not None,
         "intro_tweet_at": tweet_at.isoformat() if tweet_at else None,
         "intro_tweet_time_picked": tweet_picked,
+        "intro_tweet_scheduled": essay.intro_tweet_scheduled_at is not None,
         "url": url_for(essay),
         "created_at": essay.created_at.isoformat(),
     }

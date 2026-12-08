@@ -429,10 +429,21 @@ Medium import are phase 8.
   title, the subtitle, the Markdown body, the context (the argument and the
   sources), the cartoon's media ID, the post's ID, and the tweet. The hub stores
   an `Essay` (table `review_essay`) and adds the tweet to the Tweets page.
-- **The hold.** Both introduction pieces hold `[ESSAY LINK]` where the essay's
-  address goes; a tweet counts it as a 23-character link. Schedule refuses both
-  with "Waits for the essay's address" until the essay has its Substack
-  address, and their pages say so with a link to the essay.
+- **The introduction pieces need their own Schedule.** Publishing the essay
+  approves neither the LinkedIn post nor the tweet (8 December 2026). Each
+  posts only after Eliot presses Schedule on its own page: the post's item
+  page or the tweet's card. Both hold `[ESSAY LINK]` where the essay's address
+  goes; a tweet counts it as a 23-character link.
+- **Schedule before the address.** Before the essay has its Substack address,
+  Schedule records the press on the essay (`Essay.intro_post_scheduled_at`,
+  `intro_tweet_scheduled_at`, and who pressed it) and the piece holds no slot.
+  The panel names the default in words: "30 minutes after the essay is
+  published" for the tweet, "the next open business-day slot after the essay
+  is published" for the post. A picked day and time goes in
+  `Essay.intro_post_at` or `intro_tweet_at`; a time before the essay's time is
+  refused with "Pick a time after the essay's time". The piece reads
+  "Scheduled: waits for the essay's address", with Change time and
+  Unschedule. Unschedule clears the press and the picked time.
 - **The Essays area.** A nav item between Ideas and LinkedIn posts, with a
   count of essays ready for review or ready to publish. `essays/` lists Writing,
   Ready for review, Scheduled, and Published. `essays/<id>/` shows the cartoon,
@@ -440,7 +451,9 @@ Medium import are phase 8.
   sanitized preview (`apps/review/markdown.py` escapes every character before
   it adds a tag), Save edit and Cancel, the checks after a direct edit, one
   chat for changes that GPT makes, the sources and the argument, the
-  introduction pieces with their times, and the Schedule panel.
+  introduction pieces with their states, and the Schedule panel. Each piece
+  reads "Not scheduled", "Scheduled: waits for the essay's address", or
+  "Scheduled for" its time once the essay has its address.
 - **Direct edits and changes.** A direct edit keeps the schedule. The hub runs
   the checks that need no model at once and stores a done `EditCheck` with
   target `essay`: 1,000 to 1,800 words, a title of at most 14 words, a
@@ -454,18 +467,23 @@ Medium import are phase 8.
   holiday is skipped. A picked time on a day another essay holds is refused.
   Change time and Unschedule work as for posts. Scheduled and published essays
   show on the Scheduled page.
-- **The introduction pieces' times.** The tweet posts 30 minutes after the
-  essay's time. The LinkedIn post goes in the next open slot on a business day
-  after it. Both defaults follow the essay when it moves. A time the owner
-  picks on the essay's page (`Essay.intro_post_at`, `intro_tweet_at`) stays.
+- **The introduction pieces' times.** The tweet's default is 30 minutes after
+  the essay's time. The post's default is the next open slot on a business day
+  after it. A default follows the essay when it moves. A picked time stays; if
+  the essay moves past it, the essay's page flags it in amber with "That's
+  before the essay's time, so pick a later time".
 - **Publishing.** At its time a scheduled essay is "Ready to publish". The
   Scheduled page's alert area and the essay's page show it ready to paste: the
   title, the subtitle, the body as rich text and as Markdown, each with a Copy
   button, and the cartoon to download. "Published at" takes the Substack
-  address and an optional Medium address. Saving the Substack address marks
-  the essay published, puts the address in place of `[ESSAY LINK]` in both
-  pieces, and schedules them at their picked or default times; a tweet whose
-  time is less than 10 minutes away posts immediately. Phase 8 replaces the
+  address and an optional Medium address. Its button reads "Save the address".
+  Saving the Substack address marks the essay published and puts the address
+  in place of `[ESSAY LINK]` in both pieces. It schedules, through the normal
+  Schedule path, only the pieces Eliot scheduled, at their picked or default
+  times; a scheduled tweet whose default is less than 10 minutes away posts
+  immediately, and a picked time that has passed leaves the piece in review. A
+  piece he didn't schedule stays in review with the address and posts
+  nothing; he schedules it on its page like any post or tweet. Phase 8 replaces the
   manual step with `POST /api/v1/review/essays/{id}/published`, which takes
   the same addresses and calls the same function.
 - **The hub chat.** The chat calendar lists `essays`, with those being written.
@@ -475,7 +493,10 @@ Medium import are phase 8.
 Deploy order: run migration `review.0013_essays` (it follows
 `review.0012_idea_shared_argument`): one table, `review_essay`, and three
 nullable columns, `review_ideaoutput.not_before`, `review_ideaoutput.essay_id`,
-and `review_editcheck.essay_id`, with no data change. Deploy the hub, then
+and `review_editcheck.essay_id`, with no data change. Then run
+`review.0014_essay_intro_schedule`: four nullable `review_essay` columns, the
+time and the user of each introduction piece's Schedule press, with no data
+change. Deploy the hub, then
 update the content engine on the Mac. Either side can go first. An older Mac
 never sends `essays`, so an essay waits in Writing until the Mac is updated,
 and it never asks for the kind `essay`. Against an older hub, the Mac's claim

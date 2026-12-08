@@ -20,11 +20,11 @@ from django.views.decorators.http import require_GET, require_POST
 from apps.members.decorators import membership_permissions, require_permission
 
 from . import essays, markdown, posting_days
-from .models import Essay, IdeaOutput
+from .models import Essay, IdeaOutput, Tweet
 from .services import ReviewError
 from .views import _picked_time, _picker_values, _workspace
 
-ESSAY_ACTIONS = ("save", "schedule", "unschedule", "change", "published", "intro-time")
+ESSAY_ACTIONS = ("save", "schedule", "unschedule", "change", "published")
 
 
 def _essay(workspace, essay_id) -> Essay:
@@ -106,45 +106,73 @@ def _schedule_panel(essay: Essay, now: dt.datetime) -> dict:
     }
 
 
+def _post_state(pps) -> str:
+    """The introduction post's state once the essay has its address."""
+    statuses = {pp.status for pp in pps}
+    scheduled = sorted(pp.scheduled_at for pp in pps if pp.status == "scheduled" and pp.scheduled_at)
+    if scheduled:
+        return f"Scheduled for {posting_days.when_label(scheduled[0])}"
+    if "published" in statuses:
+        return "Posted"
+    if "publishing" in statuses:
+        return "Posting"
+    if "failed" in statuses:
+        return "Not posted"
+    return essays.NOT_SCHEDULED
+
+
+def _tweet_state(tweet: Tweet) -> str:
+    """The introduction tweet's state once the essay has its address."""
+    if tweet.status == Tweet.Status.SCHEDULED and tweet.scheduled_at:
+        return f"Scheduled for {posting_days.when_label(tweet.scheduled_at)}"
+    if tweet.status == Tweet.Status.REVIEW:
+        return essays.NOT_SCHEDULED
+    return tweet.get_status_display()
+
+
 def _intro_rows(essay: Essay, now: dt.datetime) -> list[dict]:
-    """The LinkedIn post and the tweet that introduce the essay, each with its link, its time, and its state."""
+    """The LinkedIn post and the tweet that introduce the essay, each with its link and its state.
+
+    Before the essay has its address a piece is "Not scheduled" or "Scheduled: waits for the essay's address".
+    After it, the piece's own state: "Scheduled for <time>", "Posted", or "Not scheduled". Each piece is
+    scheduled on its own page: publishing the essay approves neither.
+    """
     rows = []
-    tz = essay.workspace.effective_timezone or "UTC"
+    held = essays.held(essay)
+    pieces = []
     if essay.intro_post_id:
-        at, picked = essays.intro_post_time(essay, now)
         pps = list(essay.intro_post.platform_posts.all())
-        posted = any(pp.status in ("scheduled", "publishing", "published") for pp in pps)
-        rows.append(
-            {
-                "which": "post",
-                "label": "LinkedIn post",
-                "link": "Open the LinkedIn post",
-                "url": reverse(
-                    "review:item", kwargs={"workspace_id": essay.workspace_id, "post_id": essay.intro_post_id}
-                ),
-                "at": at,
-                "picked": picked,
-                "released": posted,
-                "state": ", ".join(sorted({pp.get_status_display() for pp in pps})) or "Draft",
-                "when": posting_days.sentence(posting_days.when_label(at, tz)) if at else "",
-                **_picker_values(at),
-            }
-        )
+        url = reverse("review:item", kwargs={"workspace_id": essay.workspace_id, "post_id": essay.intro_post_id})
+        gone = bool(pps) and all(pp.status == "rejected" for pp in pps)
+        pieces.append(("post", "LinkedIn post", "Open the LinkedIn post", url, _post_state(pps), gone))
     if essay.intro_tweet_id:
-        at, picked = essays.intro_tweet_time(essay, now)
         tweet = essay.intro_tweet
+        url = reverse("review:tweets", kwargs={"workspace_id": essay.workspace_id}) + f"#tweet-{tweet.id}"
+        gone = tweet.status == Tweet.Status.DISCARDED
+        pieces.append(("tweet", "Tweet", "Open the tweet", url, _tweet_state(tweet), gone))
+    for which, label, link, url, after, gone in pieces:
+        detail = ""
+        if gone:
+            state = "Discarded"
+        elif not held:
+            state = after
+        elif essays.intro_scheduled(essay, which):
+            state, detail = essays.SCHEDULED_HELD, essays.intro_when(essay, which, now)
+        else:
+            state = essays.NOT_SCHEDULED
+            detail = posting_days.sentence(
+                f"It posts nothing until you press Schedule on its page. Its default time is "
+                f"{essays.DEFAULT_WORDS[which]}"
+            )
         rows.append(
             {
-                "which": "tweet",
-                "label": "Tweet",
-                "link": "Open the tweet",
-                "url": reverse("review:tweets", kwargs={"workspace_id": essay.workspace_id}) + f"#tweet-{tweet.id}",
-                "at": at,
-                "picked": picked,
-                "released": tweet.status not in (tweet.Status.REVIEW, tweet.Status.FAILED),
-                "state": tweet.get_status_display(),
-                "when": posting_days.sentence(posting_days.when_label(at, tz)) if at else "",
-                **_picker_values(at),
+                "which": which,
+                "label": label,
+                "link": link,
+                "url": url,
+                "state": state,
+                "detail": detail,
+                "early": bool(held and essays.intro_scheduled(essay, which) and essays.intro_early(essay, which)),
             }
         )
     return rows
@@ -291,8 +319,8 @@ def essay_preview(request, workspace_id, essay_id):
 @require_permission("approve_posts")
 @require_POST
 def essay_action(request, workspace_id, essay_id, action):
-    """Save an edit, schedule, unschedule, ask GPT for a change, save the published address, or pick a time
-    for an introduction piece. Comes back to the essay's page with a message."""
+    """Save an edit, schedule, unschedule, ask GPT for a change, or save the published address. Comes back to
+    the essay's page with a message. The introduction pieces are scheduled on their own pages."""
     workspace = _workspace(request, workspace_id)
     if action not in ESSAY_ACTIONS:
         raise Http404()
@@ -337,20 +365,6 @@ def essay_action(request, workspace_id, essay_id, action):
             messages.success(request, "Published. " + " ".join(outcomes))
             if request.POST.get("next") == "calendar":
                 back = reverse("calendar:calendar", kwargs={"workspace_id": workspace.id})
-        else:
-            which = request.POST.get("which", "")
-            at = _picked_time(request.POST) if request.POST.get("when") == "pick" else None
-            essays.set_intro_time(essay, which, at)
-            word = "LinkedIn post" if which == "post" else "tweet"
-            if at is None:
-                messages.success(request, f"The {word} goes back to its default time.")
-            else:
-                messages.success(
-                    request,
-                    posting_days.sentence(
-                        f"The {word} posts at {posting_days.when_label(at)} once the essay has its address"
-                    ),
-                )
     except ReviewError as exc:
         messages.error(request, str(exc))
     return redirect(back)

@@ -1,8 +1,19 @@
 {% comment %}The Schedule button and its panel, or the item's state. Change time opens the same panel on a scheduled post.{% endcomment %}
 <div id="review-actions" class="ml-auto flex flex-wrap items-center justify-end gap-3"{% if oob %} hx-swap-oob="true"{% endif %}>
-    {% if essay_held %}
-    {# A post that introduces an essay can't be scheduled until the essay has its address (EXE-282 phase 7). #}
-    <p class="text-sm font-semibold text-stone-700 max-w-md text-right" data-state="held" data-held>Waits for the essay's address. When you save the essay's Substack address, it goes in {% if intro_when %}at {{ intro_when }}{% else %}the next open slot after the essay's time.{% endif %} <a class="review-link text-sm" href="{{ introduces_url }}">Open the essay</a></p>
+    {% if essay_held and can_review and approve_targets %}
+    {# A post that introduces an essay with no address yet (EXE-282 phase 7). Schedule records his press and holds no slot. #}
+    {% url 'review:schedule' workspace_id=workspace.id post_id=post.id as schedule_url %}
+    {% if intro_scheduled %}
+    <p class="text-sm font-semibold text-stone-700 max-w-md text-right" data-state="scheduled-held" data-held>Scheduled: waits for the essay's address. {{ intro_when }} <a class="review-link text-sm" href="{{ introduces_url }}">Open the essay</a></p>
+    {% include "review/partials/schedule_panel.html" with label="Change time" action_url=schedule_url disabled=working secondary=True panel=hold_panel %}
+    <form method="post" action="{% url 'review:unschedule' workspace_id=workspace.id post_id=post.id %}">
+        {% csrf_token %}
+        <button type="submit" class="review-btn" data-unschedule>Unschedule</button>
+    </form>
+    {% else %}
+    <p class="text-sm font-semibold text-stone-700 max-w-md text-right" data-state="held" data-held>Not scheduled. It introduces an essay and posts nothing until you schedule it. <a class="review-link text-sm" href="{{ introduces_url }}">Open the essay</a></p>
+    {% include "review/partials/schedule_panel.html" with label="Schedule" action_url=schedule_url disabled=working panel=hold_panel %}
+    {% endif %}
     {% elif can_review and approve_targets %}
     {% url 'review:schedule' workspace_id=workspace.id post_id=post.id as schedule_url %}
     {% include "review/partials/schedule_panel.html" with label="Schedule" action_url=schedule_url disabled=working %}

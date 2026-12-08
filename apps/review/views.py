@@ -220,16 +220,42 @@ def _item_context(request, workspace, post):
 
 
 def _introduces(essay, which: str) -> dict:
-    """The essay a post or a tweet introduces, and whether it waits for the essay's address (EXE-282 phase 7)."""
+    """The essay a post or a tweet introduces, and its Schedule state while it waits for the essay's address.
+
+    Publishing the essay approves neither piece (EXE-282 phase 7). Before the address, Schedule records the
+    owner's press and the piece holds no slot. ``hold_panel`` is the Schedule panel in that state.
+    """
     if essay is None:
-        return {"introduces": None, "introduces_url": "", "essay_held": False, "intro_when": ""}
-    at, _picked = essays.intro_post_time(essay) if which == "post" else essays.intro_tweet_time(essay)
+        return {
+            "introduces": None,
+            "introduces_url": "",
+            "essay_held": False,
+            "intro_scheduled": False,
+            "intro_when": "",
+            "hold_panel": {},
+        }
+    held = essays.held(essay)
+    scheduled = held and essays.intro_scheduled(essay, which)
+    picked = getattr(essay, f"intro_{which}_at")
+    at, _picked = essays.intro_time(essay, which)
     return {
         "introduces": essay,
         "introduces_url": essays.url_for(essay),
-        "essay_held": essays.held(essay),
-        # A sentence ending: "at Wednesday, 16 December at 8:30 a.m." has one period.
-        "intro_when": posting_days.sentence(posting_days.when_label(at)) if at else "",
+        "essay_held": held,
+        "intro_scheduled": scheduled,
+        "intro_when": essays.intro_when(essay, which) if held else "",
+        "hold_panel": {
+            "notes": [
+                posting_days.sentence(f"The default: {essays.DEFAULT_WORDS[which]}"),
+                "It holds no slot until the essay has its address. A picked time must come after the essay's time.",
+            ],
+            "default_button": "Schedule at the default time",
+            "open": False,
+            "taken": "",
+            **_picker_values(picked or at),
+        }
+        if held
+        else {},
     }
 
 

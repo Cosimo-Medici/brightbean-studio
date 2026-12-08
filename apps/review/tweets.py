@@ -354,7 +354,6 @@ def schedule(tweet: Tweet, user, *, at: dt.datetime | None = None, text: str | N
     with transaction.atomic():
         tweet = _locked(tweet)
         _editable(tweet)
-        essays.refuse_held_tweet(tweet)
         now = timezone.now()
         if at is not None:
             if at.tzinfo is None:
@@ -363,6 +362,16 @@ def schedule(tweet: Tweet, user, *, at: dt.datetime | None = None, text: str | N
                 raise ReviewError("Pick a time at least 10 minutes from now.")
         before = tweet.text
         tweet.text = _check_text(tweet.text if text is None else text, tweet.max_chars)
+        # A tweet that introduces an essay with no address yet (EXE-282 phase 7): Schedule records the owner's
+        # press on the essay. The tweet stays in review, holds no time, and posts once the essay has its address.
+        if essays.hold_tweet(tweet, user, at=at):
+            if tweet.text != before:
+                tweet.save(update_fields=["text", "updated_at"])
+                _queue_check(tweet, before, user)
+            return tweet
+        address = essays.address_of_tweet(tweet)
+        if address:
+            tweet.text = essays.fill_address(tweet.text, address)
         tweet.decided_by, tweet.failure_reason, tweet.change_note = user, "", ""
         tweet.claim_token, tweet.claim_expires_at, tweet.scheduled_at = None, None, at
         tweet.status = S.APPROVED if at is None else S.SCHEDULED
@@ -393,8 +402,15 @@ def schedule(tweet: Tweet, user, *, at: dt.datetime | None = None, text: str | N
 
 @transaction.atomic
 def unschedule(tweet: Tweet) -> Tweet:
-    """Take a scheduled tweet, or an approved one the Mac hasn't claimed, back to review."""
+    """Take a scheduled tweet, or an approved one the Mac hasn't claimed, back to review.
+
+    A tweet that introduces an essay with no address yet, scheduled by the owner, goes back to not scheduled.
+    """
+    from . import essays
+
     tweet = _locked(tweet)
+    if essays.unhold_tweet(tweet):
+        return tweet
     if tweet.status not in (S.SCHEDULED, S.APPROVED, S.FAILED):
         raise ReviewError(
             f"This tweet is {tweet.get_status_display().lower()}, so it can't be unscheduled.", status=409

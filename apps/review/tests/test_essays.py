@@ -146,6 +146,12 @@ def _page(client, url):
     return html_lib.unescape(client.get(url).content.decode())
 
 
+def _pick(at: dt.datetime) -> dict:
+    """The Schedule panel's day and time inputs for *at*, in New York time."""
+    local = at.astimezone(NY)
+    return {"date": local.date().isoformat(), "time": local.strftime("%H:%M")}
+
+
 # ---------------------------------------------------------------------------
 # 1. The Essay toggle
 # ---------------------------------------------------------------------------
@@ -309,19 +315,109 @@ class TestTheWrittenEssay:
         assert r.status_code == 422 and PH in r.content.decode()
         assert not Essay.objects.exists()
 
-    def test_the_pieces_wait_for_the_essays_address(self, api, owner, owner_client, workspace, linkedin):
+    def test_a_piece_posts_nothing_until_the_owner_schedules_it(self, api, owner, owner_client, workspace, linkedin):
         idea_id = _essay_idea(api, owner_client, workspace)
         essay, post, _ = _write_essay(api, linkedin, workspace, idea_id)
-        with pytest.raises(ReviewError, match="Waits for the essay's address"):
-            services.schedule_post(post, owner)
-        with pytest.raises(ReviewError, match="Waits for the essay's address"):
-            tweets.schedule(essay.intro_tweet, owner)
         assert set(post.platform_posts.values_list("status", flat=True)) == {"pending_review"}
         assert Tweet.objects.get(id=essay.intro_tweet_id).status == "review"
+        assert not essays.intro_scheduled(essay, "post") and not essays.intro_scheduled(essay, "tweet")
+        # The post page: "Not scheduled", and a Schedule panel that names the default in words.
         item = _page(owner_client, reverse("review:item", kwargs={"workspace_id": workspace.id, "post_id": post.id}))
-        assert "Waits for the essay's address." in item and "data-schedule-panel" not in item
+        assert 'data-state="held"' in item and "Not scheduled. It introduces an essay" in item
+        assert "data-schedule-panel" in item and "Schedule at the default time" in item
+        assert "The default: the next open business-day slot after the essay is published." in item
+        # The tweet card: the same, with the tweet's default.
         card = _page(owner_client, reverse("review:tweets", kwargs={"workspace_id": workspace.id}))
-        assert "Waits for the essay's address" in card and "data-held-note" in card
+        assert "data-held-note" in card and "Not scheduled. It introduces an essay" in card
+        assert "The default: 30 minutes after the essay is published." in card and "Post immediately" not in card
+        # The essay page lists both as not scheduled.
+        page = _page(owner_client, _essay_url(workspace, essay))
+        assert page.count("data-intro-state>Not scheduled<") == 2
+
+    def test_schedule_before_the_address_holds_no_slot(self, api, owner, owner_client, workspace, linkedin):
+        idea_id = _essay_idea(api, owner_client, workspace)
+        essay, post, _ = _write_essay(api, linkedin, workspace, idea_id)
+        # The essay has no time yet: Schedule at the default records the press and nothing else.
+        r = owner_client.post(
+            reverse("review:schedule", kwargs={"workspace_id": workspace.id, "post_id": post.id}), {"when": "default"}
+        )
+        assert r.status_code == 302
+        tweet = Tweet.objects.get(id=essay.intro_tweet_id)
+        r = owner_client.post(
+            reverse(
+                "review:tweet_action", kwargs={"workspace_id": workspace.id, "tweet_id": tweet.id, "action": "schedule"}
+            ),
+            {"when": "default", "text": tweet.text},
+            HTTP_HX_REQUEST="true",
+        )
+        assert r.status_code == 200
+        essay.refresh_from_db()
+        assert essays.intro_scheduled(essay, "post") and essays.intro_scheduled(essay, "tweet")
+        assert (essay.intro_post_at, essay.intro_tweet_at) == (None, None)
+        assert essay.intro_post_scheduled_by_id == owner.id
+        # Neither piece holds a slot: the post waits for review with no time, the tweet stays in review.
+        pp = post.platform_posts.get()
+        assert (pp.status, pp.scheduled_at) == ("pending_review", None)
+        assert (Tweet.objects.get(id=tweet.id).status, Tweet.objects.get(id=tweet.id).scheduled_at) == ("review", None)
+        held = "Scheduled: waits for the essay's address"
+        assert held in r.content.decode()
+        assert "It posts 30 minutes after the essay is published." in html_lib.unescape(r.content.decode())
+        item = _page(owner_client, reverse("review:item", kwargs={"workspace_id": workspace.id, "post_id": post.id}))
+        assert 'data-state="scheduled-held"' in item and "Change time" in item and "data-unschedule" in item
+        assert "It posts in the next open business-day slot after the essay is published." in item
+        page = _page(owner_client, _essay_url(workspace, essay))
+        assert page.count(f"data-intro-state>{held}<") == 2
+
+    def test_a_picked_time_before_the_essay_is_refused(self, api, owner, owner_client, workspace, linkedin):
+        idea_id = _essay_idea(api, owner_client, workspace)
+        essay, post, _ = _write_essay(api, linkedin, workspace, idea_id)
+        essay = essays.schedule(essay, owner)
+        early = essay.scheduled_at - dt.timedelta(hours=1)
+        with pytest.raises(ReviewError, match="Pick a time after the essay's time, Wednesday,"):
+            tweets.schedule(essay.intro_tweet, owner, at=early)
+        with pytest.raises(ReviewError, match="so it can't post before it"):
+            services.schedule_post(post, owner, at=early)
+        essay.refresh_from_db()
+        assert not essays.intro_scheduled(essay, "post") and not essays.intro_scheduled(essay, "tweet")
+        # The page says why in words.
+        r = owner_client.post(
+            reverse("review:schedule", kwargs={"workspace_id": workspace.id, "post_id": post.id}),
+            {"when": "pick", **_pick(early)},
+            follow=True,
+        )
+        refused = html_lib.unescape(r.content.decode())
+        assert "The LinkedIn post introduces the essay, so it can't post before it." in refused
+        assert "a.m.." not in refused and "p.m.." not in refused
+
+    def test_unschedule_takes_back_the_press(self, api, owner, owner_client, workspace, linkedin):
+        idea_id = _essay_idea(api, owner_client, workspace)
+        essay, post, _ = _write_essay(api, linkedin, workspace, idea_id)
+        essay = essays.schedule(essay, owner)
+        services.schedule_post(post, owner, at=essay.scheduled_at + dt.timedelta(days=1))
+        tweets.schedule(essay.intro_tweet, owner)
+        r = owner_client.post(
+            reverse("review:unschedule", kwargs={"workspace_id": workspace.id, "post_id": post.id}), follow=True
+        )
+        assert "Unscheduled. It stays in review and posts nothing until you schedule it." in html_lib.unescape(
+            r.content.decode()
+        )
+        r = owner_client.post(
+            reverse(
+                "review:tweet_action",
+                kwargs={"workspace_id": workspace.id, "tweet_id": essay.intro_tweet_id, "action": "unschedule"},
+            ),
+            HTTP_HX_REQUEST="true",
+        )
+        assert r.status_code == 200 and "Not scheduled. It introduces an essay" in html_lib.unescape(r.content.decode())
+        essay.refresh_from_db()
+        assert not essays.intro_scheduled(essay, "post") and not essays.intro_scheduled(essay, "tweet")
+        assert essay.intro_post_at is None
+        with pytest.raises(ReviewError, match="This tweet isn't scheduled."):
+            tweets.unschedule(essay.intro_tweet)
+        # Published with neither scheduled: both stay in review.
+        essays.published(essay, owner, substack_url="https://eliot.substack.com/p/x")
+        assert post.platform_posts.get().status == "pending_review"
+        assert Tweet.objects.get(id=essay.intro_tweet_id).status == "review"
 
     def test_the_placeholder_counts_as_a_link_in_a_tweet(self):
         assert tweets.weighted_length(f"Read it. {PH}") == len("Read it. ") + 23
@@ -358,7 +454,7 @@ class TestThePages:
         assert "Schedule for Wednesday," in html and "at 8:00 a.m." in html
         assert "A Bernstein analyst" in html and "https://example.com/10k" in html
         assert 'data-intro="post"' in html and 'data-intro="tweet"' in html
-        assert "Both wait for the essay's address." in html
+        assert "Publishing the essay doesn't post them." in html and "data-intro-time" in html
         # No inline handlers: the hosted hub blocks them.
         assert not re.search(r"\son[a-z]+=", html.split("data-essay-page")[1])
 
@@ -464,11 +560,21 @@ class TestTheSchedule:
         essay = essays.schedule(essay, owner, at=later, now=now)
         assert essays.intro_tweet_time(essay, now)[0] == later + dt.timedelta(minutes=30)
         assert essays.intro_post_time(essay, now)[0] > later
-        # A time the owner picks for the tweet stays when the essay moves again.
+        # The owner schedules the post at its default and the tweet at a picked time. The default follows the
+        # essay when it moves again; the picked time stays, and the page flags it once it falls before the essay.
+        services.schedule_post(post, owner)
         picked_at = later + dt.timedelta(hours=3)
-        essays.set_intro_time(essay, "tweet", picked_at, now=now)
-        essay = essays.schedule(Essay.objects.get(id=essay.id), owner, at=later + dt.timedelta(days=7), now=now)
+        tweets.schedule(Essay.objects.get(id=essay.id).intro_tweet, owner, at=picked_at)
+        latest = later + dt.timedelta(days=7)
+        essay = essays.schedule(Essay.objects.get(id=essay.id), owner, at=latest, now=now)
         assert essays.intro_tweet_time(essay, now) == (picked_at, True)
+        post_at, picked = essays.intro_post_time(essay, now)
+        assert not picked and post_at > latest
+        assert essays.intro_early(essay, "tweet") == picked_at and essays.intro_early(essay, "post") is None
+        page = _page(owner_client, _essay_url(workspace, essay))
+        tweet_row = page.split('data-intro="tweet"')[1].split("</li>")[0]
+        assert "data-intro-early" in tweet_row and "That's before the essay's time," in tweet_row
+        assert "so pick a later time." in tweet_row and "p.m.." not in tweet_row
 
     def test_the_page_schedules_changes_time_and_unschedules(self, api, owner_client, workspace, linkedin):
         idea_id = _essay_idea(api, owner_client, workspace)
@@ -478,16 +584,20 @@ class TestTheSchedule:
         assert essay.status == "scheduled" and essay.scheduled_at.astimezone(NY).weekday() == 2
         html = _page(owner_client, _essay_url(workspace, essay))
         assert "Change time" in html and "data-unschedule" in html
-        # The pieces that introduce it have default times, each in a sentence with one period.
+        # The pieces that introduce it are not scheduled until he schedules each on its page.
         assert "Open the LinkedIn post" in html and "Open the tweet" in html
-        assert "Posts by default Wednesday," in html
-        assert "a.m.." not in html and "p.m.." not in html
+        assert html.count("data-intro-state>Not scheduled<") == 2
+        assert "Its default time is 30 minutes after the essay is published." in html
+        services.schedule_post(essay.intro_post, essay.decided_by)
+        tweets.schedule(essay.intro_tweet, essay.decided_by)
+        html = _page(owner_client, _essay_url(workspace, essay))
+        assert "At the essay's time, that's Wednesday," in html
         item = _page(
             owner_client, reverse("review:item", kwargs={"workspace_id": workspace.id, "post_id": essay.intro_post_id})
         )
         card = _page(owner_client, reverse("review:tweets", kwargs={"workspace_id": workspace.id}))
-        for page in (item, card):
-            assert re.search(r"at \w+day, \d+ \w+ at \d+:\d\d [ap]\.m\. ", page)
+        for page in (html, item, card):
+            assert re.search(r"that's \w+day, \d+ \w+ at \d+:\d\d [ap]\.m\.[\s<]", page)
             assert "a.m.." not in page and "p.m.." not in page
         day = (essay.scheduled_at + dt.timedelta(days=1)).astimezone(NY).date()
         owner_client.post(
@@ -636,7 +746,8 @@ class TestPublishing:
         # The essay page shows the same view, with the "Published at" form.
         page = _page(owner_client, _essay_url(workspace, essay))
         assert "Copy the body" in page
-        assert "data-published-form" in page and "Save and release the post and tweet" in page
+        assert "data-published-form" in page and "Save the address" in page
+        assert "Each one posts only if you scheduled it on its own page." in page
         # The cartoon downloads.
         dl = owner_client.get(
             reverse("review:essay_cartoon", kwargs={"workspace_id": workspace.id, "essay_id": essay.id})
@@ -644,27 +755,57 @@ class TestPublishing:
         assert dl.status_code == 200 and dl.content == PNG
         assert dl["Content-Disposition"] == 'attachment; filename="essay-cartoon.png"'
 
-    def test_published_at_releases_the_pieces_with_the_address(self, api, owner, owner_client, workspace, linkedin):
+    def test_published_at_fills_the_address_and_schedules_only_the_scheduled_piece(
+        self, api, owner, owner_client, workspace, linkedin
+    ):
         idea_id = _essay_idea(api, owner_client, workspace)
         essay, post, _ = _write_essay(api, linkedin, workspace, idea_id)
         essay = essays.schedule(essay, owner)
         when = essay.scheduled_at
+        # He schedules the tweet at its default, and not the post.
+        tweets.schedule(essay.intro_tweet, owner)
         url = "https://eliot.substack.com/p/amazon-wins"
-        r = owner_client.post(_essay_url(workspace, essay, "published"), {"substack_url": url, "medium_url": ""})
-        assert r.status_code == 302
+        r = owner_client.post(
+            _essay_url(workspace, essay, "published"), {"substack_url": url, "medium_url": ""}, follow=True
+        )
+        done = html_lib.unescape(r.content.decode())
         essay.refresh_from_db()
         assert (essay.status, essay.substack_url) == ("published", url)
         tweet = Tweet.objects.get(id=essay.intro_tweet_id)
         # The tweet: 30 minutes after the essay's time, with the address in place of the placeholder.
         assert (tweet.status, tweet.scheduled_at) == ("scheduled", when + dt.timedelta(minutes=30))
         assert url in tweet.text and PH not in tweet.text
-        # The post: the next open business-day slot after the essay's time, with the address in its text.
+        # The post: the address goes in, and it stays in review with no time.
         post.refresh_from_db()
         pp = post.platform_posts.get()
-        assert pp.status == "scheduled" and pp.scheduled_at > when
-        assert pp.scheduled_at.astimezone(NY).time() == dt.time(12, 15)
+        assert (pp.status, pp.scheduled_at) == ("pending_review", None)
         assert url in pp.effective_caption and PH not in pp.effective_caption
-        assert WorkspaceChatMessage.objects.filter(body__contains=f"is published at {url}").exists()
+        assert "The LinkedIn post that introduces it is in review with the address." in done
+        chat_line = WorkspaceChatMessage.objects.get(body__contains=f"is published at {url}").body
+        assert "It posts nothing until you schedule it." in chat_line
+        # The essay page: the tweet's own time, and the post not scheduled.
+        page = _page(owner_client, _essay_url(workspace, essay))
+        tweet_row = page.split('data-intro="tweet"')[1].split("</li>")[0]
+        post_row = page.split('data-intro="post"')[1].split("</li>")[0]
+        assert "data-intro-state>Scheduled for " in tweet_row and "Not scheduled" in post_row
+        # The post page offers the normal Schedule, which schedules it with the address.
+        item = _page(owner_client, reverse("review:item", kwargs={"workspace_id": workspace.id, "post_id": post.id}))
+        assert "data-held" not in item and "data-schedule-panel" in item
+        services.schedule_post(post, owner)
+        pp.refresh_from_db()
+        assert pp.status == "scheduled" and pp.scheduled_at is not None
+
+    def test_published_with_neither_scheduled_posts_nothing(self, api, owner, owner_client, workspace, linkedin):
+        idea_id = _essay_idea(api, owner_client, workspace)
+        essay, post, _ = _write_essay(api, linkedin, workspace, idea_id)
+        essays.schedule(essay, owner)
+        _, outcomes = essays.published(
+            Essay.objects.get(id=essay.id), owner, substack_url="https://eliot.substack.com/p/x"
+        )
+        tweet = Tweet.objects.get(id=essay.intro_tweet_id)
+        assert tweet.status == "review" and "https://eliot.substack.com/p/x" in tweet.text
+        assert post.platform_posts.get().status == "pending_review"
+        assert len(outcomes) == 2 and all("posts nothing until you schedule it" in line for line in outcomes)
 
     def test_published_after_its_time_posts_the_tweet_immediately_and_keeps_picked_times(
         self, api, owner, owner_client, workspace, linkedin
@@ -674,17 +815,32 @@ class TestPublishing:
         essays.schedule(essay, owner)
         Essay.objects.filter(id=essay.id).update(scheduled_at=timezone.now() - dt.timedelta(hours=2))
         picked = (timezone.now() + dt.timedelta(days=3)).replace(second=0, microsecond=0)
-        essays.set_intro_time(essay, "post", picked)
+        services.schedule_post(post, owner, at=picked)
+        tweets.schedule(Essay.objects.get(id=essay.id).intro_tweet, owner)
         essay = Essay.objects.get(id=essay.id)
         _, outcomes = essays.published(essay, owner, substack_url="https://eliot.substack.com/p/x")
         assert Tweet.objects.get(id=essay.intro_tweet_id).status == "approved"  # posts immediately
         assert post.platform_posts.get().scheduled_at == picked
         assert any("immediately" in line for line in outcomes)
 
+    def test_a_picked_time_that_has_passed_leaves_the_piece_in_review(
+        self, api, owner, owner_client, workspace, linkedin
+    ):
+        idea_id = _essay_idea(api, owner_client, workspace)
+        essay, _, _ = _write_essay(api, linkedin, workspace, idea_id)
+        tweets.schedule(essay.intro_tweet, owner, at=timezone.now() + dt.timedelta(days=1))
+        Essay.objects.filter(id=essay.id).update(intro_tweet_at=timezone.now() - dt.timedelta(hours=1))
+        _, outcomes = essays.published(
+            Essay.objects.get(id=essay.id), owner, substack_url="https://eliot.substack.com/p/x"
+        )
+        assert Tweet.objects.get(id=essay.intro_tweet_id).status == "review"
+        assert any("has passed. Schedule it again on the Tweets page." in line for line in outcomes)
+
     def test_the_phase_8_route_takes_the_address(self, api, owner, owner_client, workspace, linkedin):
         idea_id = _essay_idea(api, owner_client, workspace)
         essay, _, _ = _write_essay(api, linkedin, workspace, idea_id)
         essays.schedule(essay, owner)
+        tweets.schedule(Essay.objects.get(id=essay.id).intro_tweet, owner)
         bad = _post_json(api, f"/api/v1/review/essays/{essay.id}/published", {"substack_url": "http://x"})
         assert bad.status_code == 422 and "https://" in bad.content.decode()
         r = _post_json(
