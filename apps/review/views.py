@@ -1,4 +1,4 @@
-"""The LinkedIn posts pages (the board, and the item page with its chat and Schedule button) and the Tweets page."""
+"""The LinkedIn posts pages (the board, and the item page with its chat and Schedule button), the Tweets page, and the Show board."""
 
 from __future__ import annotations
 
@@ -7,8 +7,9 @@ import datetime as dt
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
-from django.http import Http404, HttpResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
@@ -18,8 +19,8 @@ from apps.members.decorators import membership_permissions, require_permission
 from apps.members.models import WorkspaceMembership
 from apps.workspaces.models import Workspace
 
-from . import chat, edits, posting_days, services, tweets
-from .models import IdeaOutput, ReviewItem, RevisionRequest, Tweet, content_type_label
+from . import chat, edits, posting_days, services, show, tweets
+from .models import IdeaOutput, ReviewItem, RevisionRequest, ShowCard, Tweet, content_type_label
 from .services import ReviewError
 
 BOARD_LIMIT = 300
@@ -677,3 +678,59 @@ def dismiss_failure(request, workspace_id):
     except ReviewError as exc:
         messages.error(request, str(exc))
     return redirect(reverse("calendar:calendar", kwargs={"workspace_id": workspace.id}))
+
+
+# ---------------------------------------------------------------------------
+# The Show board: guest interviews and solo videos, from idea to published
+# ---------------------------------------------------------------------------
+
+
+def _show_card(workspace, card_id) -> ShowCard:
+    return get_object_or_404(ShowCard.objects.prefetch_related("jobs"), id=card_id, workspace=workspace)
+
+
+@login_required
+@require_permission("create_posts")
+@require_GET
+def show_page(request, workspace_id):
+    workspace = _workspace(request, workspace_id)
+    return render(request, "review/show.html", {"workspace": workspace, "columns": show.columns(workspace)})
+
+
+@login_required
+@require_permission("create_posts")
+@require_GET
+def show_board(request, workspace_id):
+    """The columns alone. The page loads them again in place when the Mac changes a card."""
+    workspace = _workspace(request, workspace_id)
+    return render(
+        request, "review/partials/show_board.html", {"workspace": workspace, "columns": show.columns(workspace)}
+    )
+
+
+@login_required
+@require_permission("create_posts")
+@require_GET
+def show_card(request, workspace_id, card_id):
+    """An open card: the research, the links, and the draft."""
+    workspace = _workspace(request, workspace_id)
+    view = show.card_view(_show_card(workspace, card_id))
+    return render(request, "review/partials/show_card_detail.html", {"workspace": workspace, "view": view})
+
+
+@login_required
+@require_permission("create_posts")
+@require_POST
+def show_move(request, workspace_id, card_id):
+    """A drag to another column. The answer carries the card as it reads in its new column."""
+    workspace = _workspace(request, workspace_id)
+    card = _show_card(workspace, card_id)
+    try:
+        show.move(card, request.POST.get("stage", ""), user=request.user)
+    except ReviewError as exc:
+        return JsonResponse({"ok": False, "error": str(exc)}, status=exc.status)
+    card = _show_card(workspace, card_id)
+    html = render_to_string(
+        "review/partials/show_card.html", {"workspace": workspace, "view": show.card_view(card)}, request=request
+    )
+    return JsonResponse({"ok": True, "card_id": str(card.id), "stage": card.stage, "card_html": html})

@@ -1,0 +1,338 @@
+{% extends "base.html" %}
+
+{% block title %}Show - {{ workspace.name }} - Cosimo Publishing{% endblock %}
+
+{% block extra_head %}
+<style>
+    /* The board, the cards, and the open card use the Ideas board's styles. */
+    .kanban-column {
+        min-width: 260px;
+        width: 260px;
+        flex-shrink: 0;
+        display: flex;
+        flex-direction: column;
+        background: #F5F5F4;
+        border-radius: 12px;
+        min-height: 50vh;
+        max-height: calc(100vh - 200px);
+    }
+    .kanban-cards {
+        flex: 1;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 0 8px 8px;
+        min-height: 60px;
+    }
+    .kanban-cards.drag-over {
+        background: #FFF7ED;
+        outline: 2px dashed #FDBA74;
+        border-radius: 8px;
+        margin: 0 4px 4px;
+        padding: 0 4px 4px;
+    }
+    .idea-card {
+        background: white;
+        border: 1px solid #E7E5E4;
+        border-radius: 10px;
+        padding: 12px 14px;
+        cursor: grab;
+        transition: all 150ms ease;
+    }
+    .idea-card:hover {
+        border-color: #D6D3D1;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+    }
+    .idea-card:focus-visible { outline: 2px solid #FDBA74; outline-offset: 1px; }
+    .idea-card.dragging {
+        opacity: 0.5;
+        transform: rotate(2deg);
+    }
+    .idea-modal-overlay {
+        position: fixed; inset: 0;
+        background: rgba(0,0,0,0.3);
+        display: flex; align-items: center; justify-content: center;
+        z-index: 100;
+    }
+    .idea-modal {
+        background: white;
+        border-radius: 16px;
+        width: 100%;
+        max-width: 640px;
+        box-shadow: 0 20px 60px rgba(0,0,0,0.15);
+        display: flex;
+        flex-direction: column;
+        max-height: calc(100vh - 80px);
+        position: relative;
+    }
+    .idea-modal-close {
+        position: absolute;
+        top: 16px;
+        right: 16px;
+        width: 28px;
+        height: 28px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border: none;
+        background: none;
+        border-radius: 6px;
+        color: var(--text-tertiary);
+        cursor: pointer;
+        transition: color 150ms, background 150ms;
+        z-index: 1;
+    }
+    .idea-modal-close:hover {
+        color: var(--text-primary);
+        background: var(--neutral-100);
+    }
+    .idea-modal-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 20px 50px 16px 24px;
+    }
+    .idea-modal-body {
+        flex: 1;
+        overflow-y: auto;
+        padding: 0 24px 24px;
+    }
+    #show-detail, .show-detail { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+    .show-section { margin-top: 16px; }
+    .show-section h3 { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #78716C; margin: 0 0 4px; }
+    .show-section p, .show-section li { font-size: 14px; line-height: 1.5; color: #292524; overflow-wrap: anywhere; }
+    .show-section ul { margin: 0; padding: 0; list-style: none; }
+    .show-section li + li { margin-top: 4px; }
+    .show-section a { color: #C2410C; font-weight: 500; }
+    .show-section a:hover { text-decoration: underline; }
+    .show-draft-text {
+        white-space: pre-wrap; overflow-wrap: anywhere;
+        font-size: 14px; line-height: 1.6; color: #1C1917;
+        background: #FAFAF9; border: 1px solid #E7E5E4; border-radius: 10px; padding: 12px 14px;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div x-data="showBoard()" class="-m-6">
+    {% csrf_token %}
+
+    <!-- Page header -->
+    <div class="w-full min-h-[60px] inline-flex flex-row justify-between items-center px-6 pt-6 pb-0 mb-6">
+        <h1 class="text-2xl font-semibold text-stone-900" style="letter-spacing: -0.01em;">Show</h1>
+    </div>
+    <div class="px-6 pb-3 border-b border-stone-200">
+        <p class="text-sm text-stone-500">Every guest interview and solo video. Drag a card to its next stage. A card in Reach out gets an outreach email draft, or a script for a solo video. A card in Recorded goes to production.</p>
+    </div>
+
+    <!-- Show board -->
+    <div class="p-6">
+        <div id="show-board"
+             data-board-url="{% url 'review:show_board' workspace_id=workspace.id %}"
+             data-cards-url="{% url 'review:show' workspace_id=workspace.id %}cards/">
+            {% include "review/partials/show_board.html" %}
+        </div>
+    </div>
+
+    <!-- Open card -->
+    <div x-show="openId" x-cloak
+         class="idea-modal-overlay"
+         @click.self="closeCard()"
+         @keydown.escape.window="closeCard()">
+        <div class="idea-modal" role="dialog" aria-modal="true" aria-labelledby="show-detail-title" @click.stop>
+            <button type="button" class="idea-modal-close" @click="closeCard()" title="Close" aria-label="Close">
+                <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+            <p x-show="detailLoading" class="px-6 py-8 text-sm text-stone-500">Loading the card.</p>
+            <div id="show-detail" x-show="!detailLoading" x-html="detailHtml"></div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script nonce="{{ request.csp_nonce }}">
+function showBoard() {
+    return {
+        draggedCardId: null,
+        openId: null,
+        detailHtml: '',
+        detailLoading: false,
+
+        init() {
+            // The Mac changes cards while the page is open: a draft arrives, or a job ends.
+            // The board loads again in place every 30 seconds, and when the workspace chat reports a change.
+            this._timer = setInterval(() => this.refreshBoard(), 30000);
+            window.refreshShowBoard = () => this.refreshBoard();
+        },
+
+        _root() { return document.getElementById('show-board'); },
+
+        _csrfToken() {
+            return document.querySelector('[name=csrfmiddlewaretoken]')?.value
+                || document.cookie.match(/csrftoken=([^;]+)/)?.[1] || '';
+        },
+
+        _cardUrl(cardId, action) {
+            return this._root().dataset.cardsUrl + cardId + '/' + (action ? action + '/' : '');
+        },
+
+        _findCardById(cardId) {
+            if (!cardId) return null;
+            return document.querySelector('.show-card[data-card-id="' + cardId + '"]');
+        },
+
+        _findColumn(stage) {
+            return document.querySelector('.kanban-column[data-stage="' + stage + '"]');
+        },
+
+        _parseFragmentElement(html) {
+            if (!html) return null;
+            var tpl = document.createElement('template');
+            tpl.innerHTML = html.trim();
+            return tpl.content.firstElementChild;
+        },
+
+        _updateColumnCounts() {
+            document.querySelectorAll('.kanban-column').forEach(function(col) {
+                var count = col.querySelectorAll('.show-card').length;
+                var badge = col.querySelector('.column-count');
+                if (badge) badge.textContent = count;
+            });
+        },
+
+        _showError(message) {
+            window.dispatchEvent(new CustomEvent('htmx-error', { detail: { message: message } }));
+        },
+
+        refreshBoard() {
+            if (this.draggedCardId || document.hidden) return Promise.resolve();
+            var root = this._root();
+            return fetch(root.dataset.boardUrl, { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+                .then(function(response) {
+                    if (!response.ok) throw new Error('Could not refresh the board.');
+                    return response.text();
+                })
+                .then((html) => {
+                    if (this.draggedCardId) return;
+                    root.innerHTML = html;
+                })
+                .catch(function() {});
+        },
+
+        // --- Card drag-and-drop ---
+
+        startDrag(event, cardId) {
+            event.stopPropagation();
+            this.draggedCardId = cardId;
+            event.dataTransfer.effectAllowed = 'move';
+            event.dataTransfer.setData('text/plain', cardId);
+            event.target.closest('.show-card').classList.add('dragging');
+        },
+
+        endDrag(event) {
+            event.target.closest('.show-card')?.classList.remove('dragging');
+            this.draggedCardId = null;
+            document.querySelectorAll('.kanban-cards.drag-over').forEach(el => el.classList.remove('drag-over'));
+        },
+
+        dragOver(event) {
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'move';
+            event.currentTarget.classList.add('drag-over');
+        },
+
+        dragLeave(event) {
+            event.currentTarget.classList.remove('drag-over');
+        },
+
+        dropOnColumn(event, stage) {
+            event.preventDefault();
+            event.currentTarget.classList.remove('drag-over');
+            var cardId = event.dataTransfer.getData('text/plain');
+            if (!cardId) return;
+            this.moveCard(cardId, stage);
+        },
+
+        // Moves a card to the top of a stage's column: from a drop, or from the Stage list on an open card.
+        moveCard(cardId, stage) {
+            var card = this._findCardById(cardId);
+            var column = this._findColumn(stage);
+            var dropZone = column ? column.querySelector('.kanban-cards') : null;
+            if (card && card.closest('.kanban-column') === column) {
+                card.classList.remove('dragging');
+                return;
+            }
+
+            // Optimistic UI: move the card in the DOM immediately
+            if (card && dropZone) {
+                card.classList.remove('dragging');
+                dropZone.prepend(card);
+                this._updateColumnCounts();
+            }
+
+            // The reply carries the card as it reads in its new column, with the job the move queued.
+            fetch(this._cardUrl(cardId, 'move'), {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'Accept': 'application/json',
+                    'X-CSRFToken': this._csrfToken(),
+                },
+                body: 'stage=' + encodeURIComponent(stage)
+            }).then((response) => {
+                if (!response.ok) throw new Error('move_failed');
+                return response.json();
+            }).then((payload) => {
+                if (!payload || !payload.card_html) return;
+                // A card dragged again before this reply arrived stays where the owner put it.
+                var current = this._findCardById(payload.card_id);
+                var currentColumn = current && current.closest('.kanban-column');
+                if (current && currentColumn && currentColumn.dataset.stage === payload.stage) {
+                    var fresh = this._parseFragmentElement(payload.card_html);
+                    if (fresh) current.replaceWith(fresh);
+                }
+                if (this.openId === payload.card_id) this._loadDetail(payload.card_id);
+            }).catch(() => {
+                this._showError('The card did not move. The board shows where it is.');
+                this.refreshBoard();
+            });
+        },
+
+        // --- Open card ---
+
+        openCard(cardId) {
+            if (this.draggedCardId) return;
+            this.openId = cardId;
+            this.detailHtml = '';
+            this.detailLoading = true;
+            this._loadDetail(cardId);
+        },
+
+        _loadDetail(cardId) {
+            fetch(this._cardUrl(cardId, ''), { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+                .then(function(response) {
+                    if (!response.ok) throw new Error('detail_failed');
+                    return response.text();
+                })
+                .then((html) => {
+                    if (this.openId !== cardId) return;
+                    this.detailHtml = html;
+                    this.detailLoading = false;
+                })
+                .catch(() => {
+                    if (this.openId !== cardId) return;
+                    this.detailLoading = false;
+                    this.detailHtml = '<p class="px-6 py-8 text-sm text-stone-500">The card did not load. Close it and open it again.</p>';
+                });
+        },
+
+        closeCard() {
+            this.openId = null;
+            this.detailHtml = '';
+        },
+    };
+}
+</script>
+{% endblock %}

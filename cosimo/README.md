@@ -311,6 +311,50 @@ older Mac never claims a `write` job, so a picked tweet waits as "Queued"
 until the Mac updates. Against an older hub, the Mac's daily research writes
 tweets to the Tweets page as before, and the worker claims without `write`.
 
+## Show board — 8 December 2026
+
+The **Show** page (`/workspace/<id>/create/review/show/`) holds every video for
+the show: guest interviews and solo scripted videos. It sits after Tweets in
+the left navigation. One board has nine columns, in order: Ideas, Reach out, In
+conversation, Booked, Recorded, Editing, Review, Published, and Discarded.
+
+- A card (`ShowCard`) shows its kind (Guest or Solo), its title, a summary, and
+  its age. A click opens the card: the research, the links, and the draft. For
+  a guest, the open card shows the role, why they draw viewers, the audience
+  figures, the conversation, the claim to challenge, what they're promoting,
+  the contact route, and the sources as plain links.
+- The Mac submits cards with a stable key, such as `guest:helen-toner`. A
+  repeat submit of a key changes nothing and makes no second card.
+- A drag moves a card to the top of a column. The open card also has a
+  **Stage** list that makes the same move.
+- A move to **Reach out** queues one job (`ShowJob`): `outreach` for a guest
+  (the outreach email draft) or `script` for a solo video. A move to
+  **Recorded** queues `produce`. A second move queues nothing while a job of
+  that kind is queued or claimed for the card. A move to **Discarded** cancels
+  the card's queued jobs; a job the Mac has claimed runs to its end.
+- The page loads its cards again every 30 seconds, so a draft or a job result
+  appears with no reload.
+
+The API, with the same key as the Ideas board (`apps/review/show.py`):
+
+- `POST /api/v1/review/show/cards` with `{cards: [{key, kind, title, summary,
+  details, links?}]}` puts cards in Ideas. It returns `{created, existing,
+  cards}`. `details` is a structured record or text.
+- `GET /api/v1/review/show/cards` returns `{cards, stages}`.
+- `POST /api/v1/review/show/cards/{id}/update` with any of `{stage, summary,
+  details, links, draft, note}` changes a card. A stage is a key (`reach_out`)
+  or a label (`Reach out`), and it follows the same job rules as a drag.
+- `POST /api/v1/review/show/jobs/claim` returns `{job: {id, kind, claim_token,
+  card}}` or `{job: null}`. A claim lasts 30 minutes unless `claim_seconds`
+  says otherwise; after that the job is handed out again.
+- `POST /api/v1/review/show/jobs/{id}/done` with `{ok, note?, claim_token?}`
+  ends the job. The note goes on the card. `ok: false` marks the job failed.
+
+Show jobs have their own claim call. The one claim call for the review worker
+(`/jobs/claim`) never returns one, so a Mac that doesn't run show jobs is
+unaffected. Deploy order: run migration `review.0011_show_board` (two new
+tables), then deploy the hub to web and worker.
+
 ## Content-engine handoff
 
 ```sh

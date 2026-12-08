@@ -1,7 +1,7 @@
 """The hub's navigation after the EXE-282 cleanup.
 
-The left navigation lists Scheduled, Ideas, LinkedIn posts, and Tweets, then
-the kept upstream pages. The client portal, onboarding, the settings stub,
+The left navigation lists Scheduled, Ideas, LinkedIn posts, Tweets, and Show,
+then the kept upstream pages. The client portal, onboarding, the settings stub,
 Intelligence, the Trustpilot card, and the Create page's Templates and Feeds
 tabs are gone. The media library, approval settings, queues, and API keys
 leave the menus but still answer at their URLs, because the publisher, the
@@ -31,7 +31,7 @@ from apps.social_accounts.models import AnalyticsPlatformConfig, SocialAccount
 from apps.workspaces.models import Workspace
 
 NAV = re.compile(r'data-nav="([a-z-]+)"')
-PLANNED_ORDER = ["scheduled", "ideas", "linkedin-posts", "tweets", "social-inbox", "notifications"]
+PLANNED_ORDER = ["scheduled", "ideas", "linkedin-posts", "tweets", "show", "social-inbox", "notifications"]
 
 
 @pytest.fixture

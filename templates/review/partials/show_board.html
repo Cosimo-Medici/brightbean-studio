@@ -1,0 +1,21 @@
+{% comment %}The Show board's columns, one per stage. The page loads this again in place when a card changes.{% endcomment %}
+<div class="flex gap-4 overflow-x-auto pb-4" style="min-height: 400px;">
+    {% for col in columns %}
+    <div class="kanban-column" data-stage="{{ col.key }}">
+        <div class="flex items-center justify-between px-3 py-2.5 column-header">
+            <div class="flex items-center gap-2">
+                <span class="group-label text-[13px] font-bold text-stone-800">{{ col.label }}</span>
+                <span class="column-count inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-semibold bg-stone-200/70 text-stone-500">{{ col.cards|length }}</span>
+            </div>
+        </div>
+        <div class="kanban-cards"
+             @dragover.prevent="dragOver($event)"
+             @dragleave="dragLeave($event)"
+             @drop="dropOnColumn($event, '{{ col.key }}')">
+            {% for view in col.cards %}
+                {% include "review/partials/show_card.html" with view=view %}
+            {% endfor %}
+        </div>
+    </div>
+    {% endfor %}
+</div>

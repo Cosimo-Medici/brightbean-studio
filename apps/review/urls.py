@@ -22,6 +22,10 @@ urlpatterns = [
     path("tweets/<uuid:tweet_id>/image/", views.tweet_image, name="tweet_image"),
     path("tweets/<uuid:tweet_id>/check/", views.tweet_check, name="tweet_check"),
     path("tweets/<uuid:tweet_id>/<str:action>/", views.tweet_action, name="tweet_action"),
+    path("show/", views.show_page, name="show"),
+    path("show/board/", views.show_board, name="show_board"),
+    path("show/cards/<uuid:card_id>/", views.show_card, name="show_card"),
+    path("show/cards/<uuid:card_id>/move/", views.show_move, name="show_move"),
     path("chat/live/", views.chat_live, name="chat_live"),
     path("chat/send/", views.chat_send, name="chat_send"),
 ]

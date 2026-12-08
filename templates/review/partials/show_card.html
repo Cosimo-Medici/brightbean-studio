@@ -1,0 +1,28 @@
+{% comment %}One card on the Show board: a guest interview or a solo video. A click opens it.{% endcomment %}
+<div class="idea-card show-card relative"
+     data-card-id="{{ view.card.id }}"
+     data-kind="{{ view.card.kind }}"
+     draggable="true"
+     tabindex="0"
+     role="button"
+     aria-label="Open {{ view.card.title }}"
+     @dragstart="startDrag($event, '{{ view.card.id }}')"
+     @dragend="endDrag($event)"
+     @click="openCard('{{ view.card.id }}')"
+     @keydown.enter="openCard('{{ view.card.id }}')">
+    <p class="idea-age mb-1 text-[11px] font-medium text-stone-500">
+        <span class="show-kind font-semibold text-stone-600">{{ view.kind_label }}</span>
+        <span aria-hidden="true">&middot;</span>
+        <span class="show-age">{{ view.age_label }}</span>
+    </p>
+    <h4 class="text-sm font-semibold text-stone-800 mb-1">{{ view.card.title }}</h4>
+    {% if view.card.summary %}
+    <p class="show-summary text-xs text-stone-500" style="display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line;">{{ view.card.summary|truncatechars:300 }}</p>
+    {% endif %}
+    {% if view.job_line %}
+    <p class="show-job mt-2 text-[11px] font-semibold text-orange-700" role="status">{{ view.job_line }}</p>
+    {% endif %}
+    {% if view.card.note %}
+    <p class="show-note mt-1 text-[11px] text-stone-600" style="white-space: pre-line;">{{ view.card.note|truncatechars:200 }}</p>
+    {% endif %}
+</div>

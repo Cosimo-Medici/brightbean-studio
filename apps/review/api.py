@@ -36,6 +36,14 @@ answer them. Scopes:
   from a picked idea) in one call. The
   three claim calls above still work. The Mac answers a check with
   ``POST /checks/{id}/result`` or ``/checks/{id}/fail``.
+* The Show board, the guest interviews and solo videos for the show:
+  ``POST /show/cards`` (``submit_content``) puts cards in **Ideas**, and a card
+  whose key is on the board stays as it is. ``GET /show/cards`` (either scope)
+  lists every card and the stages. ``POST /show/cards/{id}/update`` (either
+  scope) changes a card's stage, summary, details, links, draft, or note; a
+  stage change follows the same job rules as a drag on the page.
+  ``POST /show/jobs/claim`` and ``POST /show/jobs/{id}/done``
+  (``claim_revisions``) hand the Mac a card's next job and take its result.
 
 Every account an item touches must be in the key's allowlist, as with
 ``/posts``. Upload media first with ``POST /media/`` and pass the IDs.
@@ -55,7 +63,7 @@ from apps.api.middleware import log_audit_entry
 from apps.api.routers.posts import _resolve_account
 from apps.composer.models import Idea, Post
 
-from . import chat, edits, ideas, jobs, services, tweets
+from . import chat, edits, ideas, jobs, services, show, tweets
 from .models import ReviewItem, RevisionRequest, WorkspaceChatRequest
 from .services import ItemContent, PlatformVersionInput, ReviewError
 
@@ -1004,3 +1012,95 @@ def checks_result(request, check_id: uuid.UUID, payload: CheckResultIn):
 @router.post("/checks/{check_id}/fail", response=dict, summary="Report that the checks on a direct edit didn't run")
 def checks_fail(request, check_id: uuid.UUID, payload: FailIn):
     return _check_outcome(request, "fail", edits.fail, check_id, payload.claim_token, payload.reason)
+
+
+# ---------------------------------------------------------------------------
+# The Show board: guest interviews and solo videos
+# ---------------------------------------------------------------------------
+
+
+class ShowCardsIn(Schema):
+    # Each card: {key, kind: "guest" | "solo", title, summary, details, links?}.
+    cards: list[dict]
+
+
+class ShowCardUpdateIn(Schema):
+    # A stage key ("reach_out") or its label ("Reach out"). Leave a field out to keep it.
+    stage: str | None = None
+    summary: str | None = None
+    details: dict | str | None = None
+    links: list[dict] | None = None
+    draft: str | None = None
+    note: str | None = None
+
+
+class ShowJobClaimIn(Schema):
+    claim_seconds: int | None = None
+
+
+class ShowJobDoneIn(Schema):
+    ok: bool
+    note: str = ""
+    # The claim_token from the claim. When it is sent, a job claimed again by another run refuses the result.
+    claim_token: uuid.UUID | None = None
+
+
+@router.post("/show/cards", response=dict, summary="Put cards in the Ideas column of the Show board")
+def show_cards_submit(request, payload: ShowCardsIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "submit_content")
+    try:
+        result = show.submit(request.api_key.workspace, payload.cards)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.show.submit", target_id=None, status_code=200)
+    return {
+        "created": result["created"],
+        "existing": result["existing"],
+        "cards": [show.payload(c) for c in result["cards"]],
+    }
+
+
+@router.get("/show/cards", response=dict, summary="List the cards on the Show board")
+def show_cards_list(request):
+    enforce_http_rate_limits(request, is_write=False)
+    _require_any(request, "submit_content", "claim_revisions")
+    cards = show.listing(request.api_key.workspace)
+    return {"cards": [show.payload(c) for c in cards], "stages": show.stages()}
+
+
+@router.post("/show/cards/{card_id}/update", response=dict, summary="Change a card on the Show board, or move it")
+def show_card_update(request, card_id: uuid.UUID, payload: ShowCardUpdateIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "submit_content", "claim_revisions")
+    workspace = request.api_key.workspace
+    try:
+        card = show.update(show.get(workspace, card_id), payload.dict(exclude_unset=True))
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.show.update", target_id=card.id, status_code=200)
+    return {"card": show.payload(show.get(workspace, card.id))}
+
+
+@router.post("/show/jobs/claim", response=dict, summary="Claim the next job for a card on the Show board")
+def show_jobs_claim(request, payload: ShowJobClaimIn | None = None):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    job = show.claim_next(request.api_key.workspace, payload.claim_seconds if payload else None)
+    if job is None:
+        return {"job": None}
+    log_audit_entry(request, action=f"review.show.claim_{job.kind}", target_id=job.id, status_code=200)
+    return {"job": show.claim_payload(job)}
+
+
+@router.post("/show/jobs/{job_id}/done", response=dict, summary="Report the result of a claimed Show board job")
+def show_jobs_done(request, job_id: uuid.UUID, payload: ShowJobDoneIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    workspace = request.api_key.workspace
+    try:
+        job = show.finish(workspace, job_id, ok=payload.ok, note=payload.note, claim_token=payload.claim_token)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.show.done", target_id=job.id, status_code=200)
+    return {"job": show.job_payload(job), "card": show.payload(show.get(workspace, job.card_id))}

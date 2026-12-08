@@ -625,3 +625,109 @@ class DismissedFailure(models.Model):
     class Meta:
         db_table = "review_dismissed_failure"
         indexes = [models.Index(fields=["workspace", "dismissed_at"], name="idx_dismissed_fail_ws")]
+
+
+class ShowCard(models.Model):
+    """One video for the show on the Show board: a guest interview or a solo scripted video.
+
+    The Mac submits a card with a stable ``key``, so a repeat submit makes no
+    second card. The owner drags the card through the stages. ``details`` holds
+    the research: a structured record (a guest's role, audience, and sources) or
+    plain text. ``draft`` holds the outreach email draft for a guest or the
+    script for a solo video. ``links`` holds ``{label, url}`` pairs, such as the
+    booking link, the recording, the release form, and the episode.
+    """
+
+    class Kind(models.TextChoices):
+        GUEST = "guest", "Guest"
+        SOLO = "solo", "Solo"
+
+    class Stage(models.TextChoices):
+        IDEAS = "ideas", "Ideas"
+        REACH_OUT = "reach_out", "Reach out"
+        IN_CONVERSATION = "in_conversation", "In conversation"
+        BOOKED = "booked", "Booked"
+        RECORDED = "recorded", "Recorded"
+        EDITING = "editing", "Editing"
+        REVIEW = "review", "Review"
+        PUBLISHED = "published", "Published"
+        DISCARDED = "discarded", "Discarded"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="show_cards")
+    key = models.CharField(max_length=200, help_text="Stable name from the Mac, such as guest:helen-toner.")
+    kind = models.CharField(max_length=8, choices=Kind.choices)
+    title = models.CharField(max_length=300)
+    summary = models.TextField(blank=True, default="", help_text="One or two lines shown on the card.")
+    details = models.JSONField(default=dict, blank=True, help_text="A structured record, or plain text.")
+    stage = models.CharField(max_length=20, choices=Stage.choices, default=Stage.IDEAS)
+    position = models.IntegerField(default=0, help_text="Order in the column: the lowest number is at the top.")
+    links = models.JSONField(default=list, blank=True, help_text="A list of {label, url}.")
+    draft = models.TextField(blank=True, default="", help_text="The outreach email draft, or the solo script.")
+    note = models.TextField(blank=True, default="", help_text="A status line, or why a job failed.")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "review_show_card"
+        ordering = ["position", "created_at"]
+        constraints = [models.UniqueConstraint(fields=["workspace", "key"], name="uniq_show_card_key")]
+        indexes = [models.Index(fields=["workspace", "stage", "position"], name="idx_show_card_ws_stage")]
+
+    def __str__(self):
+        return f"ShowCard({self.key}, {self.stage})"
+
+
+class ShowJob(models.Model):
+    """Work the Mac does for one card on the Show board.
+
+    A move to **Reach out** queues ``outreach`` for a guest (write the outreach
+    email draft) or ``script`` for a solo video (write the script). A move to
+    **Recorded** queues ``produce``. A card has one open job of a kind at a time.
+    """
+
+    class Kind(models.TextChoices):
+        OUTREACH = "outreach", "Outreach draft"
+        SCRIPT = "script", "Script"
+        PRODUCE = "produce", "Production"
+
+    class Status(models.TextChoices):
+        QUEUED = "queued", "Queued"
+        CLAIMED = "claimed", "Claimed"
+        DONE = "done", "Done"
+        FAILED = "failed", "Failed"
+        CANCELLED = "cancelled", "Cancelled"
+
+    OPEN_STATUSES = (Status.QUEUED, Status.CLAIMED)
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="show_jobs")
+    card = models.ForeignKey(ShowCard, on_delete=models.CASCADE, related_name="jobs")
+    kind = models.CharField(max_length=10, choices=Kind.choices)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.QUEUED)
+    claim_token = models.UUIDField(null=True, blank=True)
+    claimed_at = models.DateTimeField(null=True, blank=True)
+    claim_expires_at = models.DateTimeField(null=True, blank=True)
+    claim_count = models.PositiveIntegerField(default=0)
+    note = models.TextField(blank=True, default="", help_text="What the Mac reported when the job ended.")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "review_show_job"
+        ordering = ["created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["card", "kind"],
+                condition=models.Q(status__in=["queued", "claimed"]),
+                name="uniq_show_job_open_kind",
+            )
+        ]
+        indexes = [models.Index(fields=["workspace", "status", "created_at"], name="idx_show_job_ws_status")]
+
+    def __str__(self):
+        return f"ShowJob({self.kind}, {self.status})"
