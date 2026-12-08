@@ -93,7 +93,7 @@
             <div class="text-right flex-shrink-0">
                 {% if entry.assigned_slot_datetime %}
                 <span class="text-xs font-medium text-stone-700">{{ entry.assigned_slot_datetime|date:"M d" }}</span>
-                <span class="text-[10px] text-stone-400 block">{{ entry.assigned_slot_datetime|time:"H:i" }}</span>
+                <span class="text-[10px] text-stone-400 block">{{ entry.assigned_slot_datetime|time:"g:i a" }}</span>
                 {% else %}
                 <span class="text-xs text-stone-400">No slot</span>
                 {% endif %}

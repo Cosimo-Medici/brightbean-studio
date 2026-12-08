@@ -199,7 +199,7 @@ class TestApproveAndPost:
     def test_approve_saves_the_text_on_the_page_and_the_mac_posts_it(self, api, owner_client, owner, workspace):
         tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
         r = _act(owner_client, workspace, tweet_id, "approve", text="The wording I approved.")
-        assert r.status_code == 200 and "The Mac posts it within a minute" in r.content.decode()
+        assert r.status_code == 200 and "Your Mac posts it on X through Chrome within a minute" in r.content.decode()
         job = _claim(api)
         assert job["kind"] == "post" and job["tweet"]["text"] == "The wording I approved."
         assert Tweet.objects.get(id=tweet_id).status == "posting"

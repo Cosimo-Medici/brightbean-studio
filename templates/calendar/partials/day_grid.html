@@ -2,6 +2,7 @@
 Day view - single-day timeline with hourly divisions.
 Context: day_slots, target_date, workspace.
 {% endcomment %}
+{% load common_extras %}
 
 <div class="bg-white mx-auto" style="animation: slideUp 200ms cubic-bezier(0.16,1,0.3,1) both; max-height: calc(100vh - 200px); overflow-y: auto;">
 {% for cell in day_slots %}
@@ -9,7 +10,7 @@ Context: day_slots, target_date, workspace.
         <!-- Time label -->
         <div class="w-20 flex-shrink-0 border-r border-stone-200 px-3 py-2 text-right">
             <span class="text-xs font-medium tabular-nums {% if is_today and cell.hour == current_hour %}text-orange-600 font-semibold{% else %}text-stone-400{% endif %}">
-                {% if cell.hour < 10 %}0{% endif %}{{ cell.hour }}:00
+                {{ cell.hour|hour_12h }}
             </span>
         </div>
         <!-- Slots and posts in this hour (the drop target: chips are its direct

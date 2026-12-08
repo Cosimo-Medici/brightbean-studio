@@ -4,7 +4,7 @@
     {% for m in chat_messages %}
     <li class="hub-bubble {% if m.role == 'agent' %}agent{% else %}mine{% endif %}">
         <p class="whitespace-pre-wrap">{{ m.body|urlize }}</p>
-        <p class="hub-bubble-meta">{% if m.role == 'agent' %}Agent{% else %}{{ m.author.display_name|default:"You" }}{% endif %} · {{ m.created_at|date:"j M, H:i" }}</p>
+        <p class="hub-bubble-meta">{% if m.role == 'agent' %}Agent{% else %}{{ m.author.display_name|default:"You" }}{% endif %} · {{ m.created_at|date:"j M, g:i a" }}</p>
     </li>
     {% empty %}
     <li class="hub-chat-empty">

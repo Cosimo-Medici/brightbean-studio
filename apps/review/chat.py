@@ -30,6 +30,7 @@ from django.utils import timezone
 
 from apps.approvals import services as approvals
 from apps.calendar.models import PostingSlot, QueueEntry
+from apps.common.templatetags.common_extras import clock_12h
 from apps.composer.models import PlatformPost, Post
 from apps.composer.services import sync_post_scheduled_at
 from apps.members.models import WorkspaceMembership
@@ -236,8 +237,9 @@ def _name(pp) -> str:
 
 
 def _local(workspace, value) -> str:
+    """For example "Tue 9 Dec at 12:15 p.m. EST", in the workspace time zone."""
     local = value.astimezone(ZoneInfo(workspace.effective_timezone or "UTC"))
-    return f"{local:%a %-d %b at %H:%M %Z}"
+    return f"{local:%a %-d %b} at {clock_12h(local.hour, local.minute)} {local:%Z}"
 
 
 def _lock_post(post) -> Post:

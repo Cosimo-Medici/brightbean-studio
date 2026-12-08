@@ -4,7 +4,7 @@
     {% for c in thread %}
     <li class="review-bubble {% if c.is_producer %}agent{% else %}mine{% endif %}" data-comment="{{ c.id }}">
         <p class="whitespace-pre-wrap">{{ c.body }}</p>
-        <p class="review-bubble-meta">{% if c.is_producer %}Agent{% else %}{{ c.author.display_name|default:"You" }}{% endif %} · {{ c.created_at|date:"j M, H:i" }}</p>
+        <p class="review-bubble-meta">{% if c.is_producer %}Agent{% else %}{{ c.author.display_name|default:"You" }}{% endif %} · {{ c.created_at|date:"j M, g:i a" }}</p>
     </li>
     {% empty %}
     {% if can_chat %}<li class="text-sm text-stone-500 px-1">Say what to change. The agent edits the item and the preview updates here.</li>{% endif %}

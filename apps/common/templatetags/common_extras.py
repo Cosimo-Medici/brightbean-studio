@@ -23,6 +23,22 @@ def invite_lapsed(context):
     return has_lapsed_invite(context.get("request"))
 
 
+def clock_12h(hour, minute=0):
+    """A wall-clock time in 12-hour form, for example "9:00 a.m." or "12:15 p.m."."""
+    hour = int(hour)
+    suffix = "a.m." if hour < 12 else "p.m."
+    return f"{hour % 12 or 12}:{int(minute):02d} {suffix}"
+
+
+@register.filter
+def hour_12h(hour):
+    """The calendar's hour row label, for example 13 -> "1:00 p.m."."""
+    try:
+        return clock_12h(hour)
+    except (TypeError, ValueError):
+        return hour
+
+
 @register.filter(is_safe=True)
 def json_attr(value):
     """Serialize a Python value as a JSON literal safe to embed inside an

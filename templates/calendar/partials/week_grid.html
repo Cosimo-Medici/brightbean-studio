@@ -2,6 +2,7 @@
 Week view - 7 columns, hourly rows.
 Context: week_days, week_slots, workspace.
 {% endcomment %}
+{% load common_extras %}
 
 <div class="bg-white overflow-auto" style="animation: slideUp 200ms cubic-bezier(0.16,1,0.3,1) both; max-height: calc(100vh - 200px);">
     <!-- Day headers -->
@@ -19,7 +20,7 @@ Context: week_days, week_slots, workspace.
     {% for hour, day_cells in week_slots %}
     <div class="grid grid-cols-[72px_repeat(7,minmax(0,1fr))] border-b border-stone-100 min-h-[56px]">
         <div class="border-r border-stone-200 px-2 py-1 text-right">
-            <span class="text-[11px] font-medium text-stone-400 tabular-nums">{{ hour }}:00</span>
+            <span class="text-[11px] font-medium text-stone-400 tabular-nums">{{ hour|hour_12h }}</span>
         </div>
         {% for cell in day_cells %}
         <div class="border-r border-stone-100 last:border-r-0 p-1 cal-add-cell cal-drop {% if cell.posts or cell.slots %}has-posts{% endif %} {% if cell.day == today %}bg-orange-50/30{% endif %}"

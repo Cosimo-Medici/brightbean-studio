@@ -13,6 +13,7 @@ from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
+from apps.common.templatetags.common_extras import clock_12h
 from apps.common.validators import is_valid_hex_color
 from apps.composer.models import ContentCategory, PlatformPost, Post
 from apps.members.decorators import can_edit_post, membership_permissions, require_permission, require_post_edit
@@ -324,7 +325,7 @@ def _get_calendar_slot_occurrences(workspace, request, display_tz, visible_dates
                         "date": local_dt.date(),
                         "hour": local_dt.hour,
                         "minute": local_dt.minute,
-                        "time_label": local_dt.strftime("%H:%M"),
+                        "time_label": clock_12h(local_dt.hour, local_dt.minute),
                         "compose_date": workspace_dt.strftime("%Y-%m-%d"),
                         "compose_time": workspace_dt.strftime("%H:%M"),
                         # Precise per-occurrence gate: a slot earlier in the

@@ -28,7 +28,7 @@ Context: posts, workspace.
                 <td class="px-4 py-3 text-xs text-stone-500 tabular-nums whitespace-nowrap">
                     {% if post.scheduled_at %}
                     {{ post.scheduled_at|date:"M d, Y" }}<br>
-                    <span class="text-stone-400">{{ post.scheduled_at|date:"H:i" }}</span>
+                    <span class="text-stone-400">{{ post.scheduled_at|date:"g:i a" }}</span>
                     {% else %}
                     <span class="text-stone-300">Not scheduled</span>
                     {% endif %}
@@ -61,12 +61,12 @@ Context: posts, workspace.
         <div class="w-16 h-16 mx-auto rounded-2xl bg-stone-100 flex items-center justify-center mb-4">
             <svg class="w-7 h-7 text-stone-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
         </div>
-        <p class="text-sm font-medium text-stone-500 mb-1">No content scheduled yet</p>
-        <p class="text-xs text-stone-400 mb-5 max-w-[240px] mx-auto">Create your first post to see it on the calendar</p>
-        <a href="{% url 'composer:compose' workspace_id=workspace.id %}"
+        <p class="text-sm font-medium text-stone-500 mb-1">Nothing is scheduled</p>
+        <p class="text-xs text-stone-400 mb-5 max-w-[240px] mx-auto">A post appears here after you approve it.</p>
+        <a href="{% url 'review:board' workspace_id=workspace.id %}"
            class="inline-flex items-center gap-1.5 px-5 py-1.5 text-sm font-semibold text-orange-600 bg-orange-50 border border-orange-200 rounded-full hover:bg-orange-100 hover:border-orange-300 active:bg-orange-100 transition-all duration-150">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
-            Create Post
+            Open LinkedIn posts
         </a>
     </div>
     {% endif %}

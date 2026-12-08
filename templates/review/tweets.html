@@ -39,7 +39,7 @@
     {% include "review/partials/header.html" with page="tweets" %}
 
     <div class="px-6 pt-4 pb-10 max-w-6xl">
-        <p class="text-sm text-stone-600">Each tweet arrives written and checked against your voice, with the story and the checked facts beside it. Edit the text, ask for a change, then approve or discard. Nothing posts until you approve it; an approved tweet posts on X from your account within a minute.</p>
+        <p class="text-sm text-stone-600">Each tweet arrives written and checked against your voice, with the story and the checked facts beside it. Edit the text, ask for a change, then approve or discard. Nothing posts until you approve it. When this workspace has a connected X account, the hub posts an approved tweet through the X API within 15 seconds. Otherwise your Mac posts it through Chrome within a minute while the Mac is on.</p>
 
         {% include "review/partials/tweets_poll.html" %}
 

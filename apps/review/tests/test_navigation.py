@@ -12,6 +12,7 @@ Runs against the real PostgreSQL test database through Django's test client.
 
 from __future__ import annotations
 
+import datetime as dt
 import re
 
 import pytest
@@ -21,8 +22,11 @@ from django.urls import NoReverseMatch, URLResolver, get_resolver, reverse
 from django.utils import timezone
 
 from apps.accounts.models import User
+from apps.common.templatetags.common_extras import clock_12h, hour_12h
+from apps.composer.models import PlatformPost, Post
 from apps.members.models import OrgMembership, WorkspaceMembership
 from apps.organizations.models import Organization
+from apps.review import chat
 from apps.social_accounts.models import AnalyticsPlatformConfig, SocialAccount
 from apps.workspaces.models import Workspace
 
@@ -282,3 +286,37 @@ class TestRemovedPages:
         ]
         statuses = {url: owner_client.get(url).status_code for url in urls}
         assert statuses == dict.fromkeys(urls, 200)
+
+
+@pytest.mark.django_db
+class TestTwelveHourTimes:
+    def test_the_board_shows_a_scheduled_post_in_12_hour_time(self, owner_client, workspace, owner, linkedin):
+        at = dt.datetime(2027, 1, 5, 17, 15, tzinfo=dt.UTC)  # 12:15 p.m. in New York
+        post = Post.objects.create(
+            workspace=workspace, author=owner, title="Lunchtime post", caption="x", scheduled_at=at
+        )
+        PlatformPost.objects.create(post=post, social_account=linkedin, status="scheduled", scheduled_at=at)
+        page = owner_client.get(reverse("review:board", kwargs={"workspace_id": workspace.id})).content.decode()
+        assert "Tue 5 Jan, 12:15 p.m." in page
+        assert "12:15</" not in page and ", 12:15 ·" not in page
+
+    def test_the_week_view_labels_hours_in_12_hour_time(self, owner_client, workspace):
+        url = reverse("calendar:calendar", kwargs={"workspace_id": workspace.id})
+        page = owner_client.get(url, {"mode": "calendar", "view": "week"}).content.decode()
+        assert ">1:00 p.m.</span>" in page
+        assert ">13:00</span>" not in page
+
+    def test_the_chat_names_a_moved_post_time_in_12_hour_time(self, workspace):
+        at = dt.datetime(2027, 1, 5, 17, 15, tzinfo=dt.UTC)
+        assert chat._local(workspace, at) == "Tue 5 Jan at 12:15 p.m. EST"
+
+    @pytest.mark.parametrize(
+        ("hour", "minute", "label"),
+        [(0, 0, "12:00 a.m."), (9, 5, "9:05 a.m."), (12, 15, "12:15 p.m."), (23, 59, "11:59 p.m.")],
+    )
+    def test_clock_12h(self, hour, minute, label):
+        assert clock_12h(hour, minute) == label
+
+    def test_hour_12h_leaves_a_value_it_cannot_read(self):
+        assert hour_12h(13) == "1:00 p.m."
+        assert hour_12h("x") == "x"
