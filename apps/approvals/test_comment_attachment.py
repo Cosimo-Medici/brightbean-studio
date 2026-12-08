@@ -1,10 +1,9 @@
 """Comment attachments are served by a view, not by a public MEDIA_URL route.
 
-``PostComment.visibility`` can be ``internal``, and
-``apps/client_portal/views.py`` filters those out of what a portal client is
-shown. When local storage started serving MEDIA_ROOT in production, a public
+``PostComment.visibility`` can be ``internal``, which only workspace members
+may read. When local storage started serving MEDIA_ROOT in production, a public
 ``/media/comment_attachments/...`` URL would have handed back exactly what that
-filter withholds, so ``config.urls.PUBLIC_MEDIA_PREFIXES`` leaves the prefix out
+visibility withholds, so ``config.urls.PUBLIC_MEDIA_PREFIXES`` leaves the prefix out
 and readers come through here instead.
 """
 

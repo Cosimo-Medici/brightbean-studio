@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}{{ post.title|default:"Item"|truncatechars:60 }} - Review - Cosimo Publishing{% endblock %}
+{% block title %}{{ post.title|default:"Item"|truncatechars:60 }} - LinkedIn posts - Cosimo Publishing{% endblock %}
 
 {% block extra_head %}
 {% include "review/partials/styles.html" %}
@@ -11,7 +11,7 @@
 
 {% block content %}
 <div class="-m-6">
-    {% include "review/partials/tabs.html" %}
+    {% include "review/partials/header.html" %}
 
     <div class="px-6 pt-4 flex flex-wrap items-start justify-between gap-3">
         <div class="min-w-0">

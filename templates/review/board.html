@@ -1,13 +1,13 @@
 {% extends "base.html" %}
 
-{% block title %}Review - {{ workspace.name }} - Cosimo Publishing{% endblock %}
+{% block title %}LinkedIn posts - {{ workspace.name }} - Cosimo Publishing{% endblock %}
 
 {% block extra_head %}{% include "review/partials/styles.html" %}{% endblock %}
 
 {% load tz %}
 {% block content %}
 <div class="-m-6">
-    {% include "review/partials/tabs.html" %}
+    {% include "review/partials/header.html" %}
 
     <div class="px-6 pt-3 pb-6 flex gap-3 overflow-x-auto" data-review-board>
         {% for key, label, cards in columns %}

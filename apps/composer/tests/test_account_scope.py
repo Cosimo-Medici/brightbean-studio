@@ -612,53 +612,6 @@ class VideoOnlyPlatformTests(AccountScopeTestsBase):
         self.assertIn("media", response.json()["errors"])
 
 
-class CsvImportPublishabilityTests(AccountScopeTestsBase):
-    """A CSV row carries no media and no Pinterest board, so a dated row for
-    TikTok, YouTube or Pinterest can never publish — it is kept as a draft on
-    its date instead of being scheduled to fail."""
-
-    def setUp(self):
-        super().setUp()
-        self.linkedin = SocialAccount.objects.create(
-            workspace=self.workspace,
-            platform="linkedin_personal",
-            account_platform_id="li-1",
-            account_name="LinkedIn",
-            connection_status=SocialAccount.ConnectionStatus.CONNECTED,
-        )
-
-    def _import(self, platforms):
-        session = self.client.session
-        session[f"csv_import_{self.workspace.id}"] = {"rows": [["From the CSV", "2026-12-01", "10:00", platforms]]}
-        session[f"csv_mapping_{self.workspace.id}"] = {"caption": 0, "date": 1, "time": 2, "platforms": 3}
-        session.save()
-        return self.client.post(reverse("composer:csv_confirm_import", kwargs={"workspace_id": self.workspace.id}))
-
-    def _row(self, account):
-        return PlatformPost.objects.get(post__caption="From the CSV", social_account=account)
-
-    def test_rows_that_cannot_publish_are_kept_as_drafts_on_their_date(self):
-        response = self._import("tiktok,linkedin_personal")
-
-        self.assertEqual(response.status_code, 200)
-        tiktok_row = self._row(self.tiktok)
-        self.assertEqual(tiktok_row.status, PlatformPost.Status.DRAFT)
-        self.assertIsNotNone(tiktok_row.scheduled_at)
-        self.assertEqual(self._row(self.linkedin).status, PlatformPost.Status.SCHEDULED)
-        self.assertContains(response, "1 TikTok post was kept as draft")
-
-    def test_an_undated_row_is_a_draft_either_way_and_reports_nothing(self):
-        session = self.client.session
-        session[f"csv_import_{self.workspace.id}"] = {"rows": [["From the CSV", "tiktok"]]}
-        session[f"csv_mapping_{self.workspace.id}"] = {"caption": 0, "platforms": 1}
-        session.save()
-
-        response = self.client.post(reverse("composer:csv_confirm_import", kwargs={"workspace_id": self.workspace.id}))
-
-        self.assertEqual(self._row(self.tiktok).status, PlatformPost.Status.DRAFT)
-        self.assertNotContains(response, "kept as draft")
-
-
 class RequiredMediaTests(PinterestBoardSelectionTests):
     """Pinterest and Instagram need an image or a video; their providers
     refuse a post with nothing attached before calling out."""

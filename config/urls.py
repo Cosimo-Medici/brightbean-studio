@@ -25,7 +25,6 @@ urlpatterns = [
     path("organizations/api-keys/", include("apps.api_keys.urls")),
     path("workspaces/", include("apps.workspaces.urls")),
     path("members/", include("apps.members.urls")),
-    path("settings/", include("apps.settings_manager.urls")),
     path("social-accounts/", include("apps.social_accounts.urls")),
     # Content Pipeline (Stream A)
     path("workspace/<uuid:workspace_id>/", include("apps.composer.urls")),
@@ -65,16 +64,11 @@ urlpatterns = [
     ),
     # Approval Workflow (Stream F)
     path("workspace/<uuid:workspace_id>/", include("apps.approvals.urls")),
-    # Review and rework (Review tab on the Create page)
+    # LinkedIn posts: the Review board and the Tweets page
     path("workspace/<uuid:workspace_id>/create/review/", include("apps.review.urls")),
-    # Client Portal Admin (workspace settings)
-    path("workspace/<uuid:workspace_id>/settings/clients/", include("apps.client_portal.urls_admin")),
     # Media Library
     path("workspace/<uuid:workspace_id>/media/", include("apps.media_library.urls")),
-    # Client Portal (Stream F)
-    path("portal/", include("apps.client_portal.urls")),
     path("notifications/", include("apps.notifications.urls")),
-    path("onboarding/", include("apps.onboarding.urls")),
     path("organizations/media/", include("apps.media_library.urls_org")),
     path("", include("apps.accounts.urls_root")),
 ]
@@ -132,10 +126,9 @@ if settings.INTELLIGENCE_ENABLED:
 # confidential, and would cost a permission query per page behind a view.
 #
 # comment_attachments/ is deliberately absent: PostComment has an "internal"
-# visibility that apps/client_portal/views.py filters out for portal clients,
-# so a public URL there would hand back precisely what that filter withholds.
-# apps.approvals.views.comment_attachment serves those behind the workspace
-# membership check instead.
+# visibility, so a public URL there would hand back what that visibility
+# withholds. apps.approvals.views.comment_attachment serves those behind the
+# workspace membership check instead.
 PUBLIC_MEDIA_PREFIXES = (
     "media_library/",
     "avatars/",

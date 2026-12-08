@@ -1,4 +1,4 @@
-"""Review tab on the Create page: the board, and the item page with its chat and Approve button."""
+"""The LinkedIn posts pages (the board, and the item page with its chat and Approve button) and the Tweets page."""
 
 from __future__ import annotations
 

@@ -212,7 +212,7 @@ class ProposedPublishAtSaveTests(TestCase):
         self.assertIn('value="2027-09-01"', body)
         self.assertIn("prefillIsProposed = true", body)
 
-    def test_drafts_list_renders_proposed_badge(self):
+    def test_drafts_tab_renders_proposed_badge(self):
         post = create_post(
             workspace=self.ws,
             social_account=self.sa,
@@ -222,7 +222,7 @@ class ProposedPublishAtSaveTests(TestCase):
             author=self.user,
         )
         self.assertEqual(post.platform_posts.get().status, "draft")
-        resp = self.client.get(reverse("composer:drafts_list", kwargs={"workspace_id": self.ws.id}))
+        resp = self.client.get(reverse("calendar:publish_tab_drafts", kwargs={"workspace_id": self.ws.id}))
         self.assertEqual(resp.status_code, 200)
         body = resp.content.decode("utf-8")
         # The proposed-time badge renders with its distinguishing title + accent

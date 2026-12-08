@@ -1,6 +1,6 @@
 """Post ideas: the weekly research batch and the owner's pick.
 
-The Ideas board on the Create page is a Kanban board of ``composer.Idea`` cards
+The Ideas page is a Kanban board of ``composer.Idea`` cards
 in ``composer.IdeaGroup`` columns. This module gives five of those columns a job:
 
 * **Ideas** holds every idea that is neither written nor discarded. The Sunday

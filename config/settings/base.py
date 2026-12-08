@@ -115,7 +115,6 @@ TEMPLATES = [
                 "django.contrib.messages.context_processors.messages",
                 "apps.notifications.context_processors.unread_notification_count",
                 "apps.common.context_processors.sidebar_context",
-                "apps.onboarding.context_processors.onboarding_checklist",
                 "apps.intelligence.context_processors.intelligence_flag",
             ],
         },
@@ -721,17 +720,17 @@ OAUTH2_PROVIDER = {
 # ---------------------------------------------------------------------------
 # Intelligence integration (optional hosted SaaS)
 # ---------------------------------------------------------------------------
-# All five env vars must be set for the integration to be active. Missing
-# any one → INTELLIGENCE_ENABLED is False and the entire surface is hidden:
-# no left-nav item, no /orgs/<id>/intelligence/ URLs, no /intelligence/
-# routes. Self-hosters who don't set these get vanilla OSS Studio.
+# Off by default. The integration is active only when INTELLIGENCE_ENABLED is
+# set to true and all five env vars below are set. Otherwise the /orgs/<id>/
+# intelligence/ and /intelligence/ routes are not mounted. The Cosimo hub
+# leaves it off and shows no Intelligence item in the navigation (EXE-282).
 INTELLIGENCE_INTERNAL_URL = env("INTELLIGENCE_INTERNAL_URL", default="")
 INTELLIGENCE_PUBLIC_URL = env("INTELLIGENCE_PUBLIC_URL", default="")
 STUDIO_DEPLOYMENT_ID = env("STUDIO_DEPLOYMENT_ID", default="")
 STUDIO_SHARED_SECRET = env("STUDIO_SHARED_SECRET", default="")
 STUDIO_BASE_URL = env("STUDIO_BASE_URL", default="")
 
-INTELLIGENCE_ENABLED = all(
+INTELLIGENCE_ENABLED = env.bool("INTELLIGENCE_ENABLED", default=False) and all(
     [
         INTELLIGENCE_INTERNAL_URL.strip(),
         INTELLIGENCE_PUBLIC_URL.strip(),

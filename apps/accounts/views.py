@@ -1,10 +1,10 @@
 from django.contrib import messages
 from django.contrib.auth import logout, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
-from django.http import HttpResponse, JsonResponse
+from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.utils import timezone
-from django.views.decorators.http import require_http_methods, require_POST
+from django.views.decorators.http import require_http_methods
 
 
 def health_check(request):
@@ -249,12 +249,3 @@ def accept_terms(request):
 def logout_view(request):
     logout(request)
     return redirect("account_login")
-
-
-@login_required
-@require_POST
-def dismiss_review_banner(request):
-    """Hide the sidebar's Trustpilot card until the next login."""
-    request.user.review_banner_dismissed_at = timezone.now()
-    request.user.save(update_fields=["review_banner_dismissed_at"])
-    return HttpResponse(status=204)

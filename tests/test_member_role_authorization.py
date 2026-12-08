@@ -771,17 +771,11 @@ class SharedContentTests(RoleAuthorizationBase):
     def _url(self, name, **extra):
         return reverse(f"composer:{name}", kwargs={"workspace_id": self.ws.id, **extra})
 
-    def test_viewer_cannot_change_categories_templates_or_tags(self):
+    def test_viewer_cannot_change_templates_or_tags(self):
         post, _ = self._post()
         self._as("viewer")
 
         responses = {
-            "category_create": self.client.post(self._url("category_create"), {"name": "New", "color": "#000000"}),
-            "category_edit": self.client.post(
-                self._url("category_edit", category_id=self.category.id), {"name": "Renamed", "color": "#000000"}
-            ),
-            "category_delete": self.client.post(self._url("category_delete", category_id=self.category.id)),
-            "template_delete": self.client.post(self._url("template_delete", template_id=self.template.id)),
             "save_as_template": self.client.post(
                 self._url("save_as_template", post_id=post.id), {"template_name": "Mine"}
             ),
@@ -795,37 +789,6 @@ class SharedContentTests(RoleAuthorizationBase):
         assert self.category.name == "Educational"
         assert PostTemplate.objects.filter(id=self.template.id).exists()
         assert not Tag.objects.filter(workspace=self.ws, name="launch").exists()
-
-    def test_contributor_can_add_a_category_but_not_remove_one(self):
-        self._as("contributor")
-
-        created = self.client.post(self._url("category_create"), {"name": "Behind the scenes", "color": "#000000"})
-        deleted = self.client.post(self._url("category_delete", category_id=self.category.id))
-
-        assert created.status_code != 403
-        assert ContentCategory.objects.filter(workspace=self.ws, name="Behind the scenes").exists()
-        assert deleted.status_code == 403
-        assert ContentCategory.objects.filter(id=self.category.id).exists()
-
-    def test_template_deletion_follows_ownership(self):
-        contributor = self._as("contributor")
-        own = PostTemplate.objects.create(workspace=self.ws, name="Mine", template_data={}, created_by=contributor)
-
-        theirs = self.client.post(self._url("template_delete", template_id=self.template.id))
-        mine = self.client.post(self._url("template_delete", template_id=own.id))
-
-        assert theirs.status_code == 403
-        assert PostTemplate.objects.filter(id=self.template.id).exists()
-        assert mine.status_code == 204
-        assert not PostTemplate.objects.filter(id=own.id).exists()
-
-    def test_editor_can_remove_a_category(self):
-        self._as("editor")
-
-        response = self.client.post(self._url("category_delete", category_id=self.category.id))
-
-        assert response.status_code != 403
-        assert not ContentCategory.objects.filter(id=self.category.id).exists()
 
 
 class QueueManagementTests(RoleAuthorizationBase):
@@ -987,21 +950,6 @@ class ApprovalWorkflowGateTests(RoleAuthorizationBase):
         assert bulk.status_code == 400
         assert pp.status == "draft"
 
-    def test_csv_import_keeps_dated_rows_as_drafts(self):
-        self._as("contributor")
-        session = self.client.session
-        session[f"csv_import_{self.ws.id}"] = {"rows": [["From the CSV", "2027-09-01", "10:00", "linkedin_personal"]]}
-        session[f"csv_mapping_{self.ws.id}"] = {"caption": 0, "date": 1, "time": 2, "platforms": 3}
-        session.save()
-
-        response = self.client.post(reverse("composer:csv_confirm_import", kwargs={"workspace_id": self.ws.id}))
-
-        pp = PlatformPost.objects.get(post__caption="From the CSV", social_account=self.account)
-        assert response.status_code == 200
-        assert pp.status == "draft"
-        assert pp.scheduled_at is not None
-        assert b"requires approval" in response.content
-
 
 def test_heic_and_avif_are_not_mistaken_for_video():
     for brand in (b"heic", b"mif1", b"avif"):
@@ -1033,7 +981,6 @@ _PERMISSION_DECORATORS = (
 INLINE_AUTHZ_VIEWS = {
     "apps.calendar.views.bulk_platform_action": "keeps only rows can_edit_post allows; publish needs publish_directly",
     "apps.calendar.views.reschedule_post": "can_edit_post on the row; promoting a draft needs publish_directly",
-    "apps.onboarding.views.dismiss_checklist": "a per-user UI preference; changes nothing shared",
 }
 
 

@@ -1,7 +1,7 @@
 """Review and rework models.
 
 An item is a ``composer.Post``. Producers on the owner's Mac submit items
-through ``/api/v1/review/``; the owner reviews them on the Review tab, sends
+through ``/api/v1/review/``; the owner reviews them on the LinkedIn posts page, sends
 targeted feedback, and approves per item or per platform version.
 
 Models:

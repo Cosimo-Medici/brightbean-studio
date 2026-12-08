@@ -186,8 +186,8 @@ def test_non_public_prefixes_are_not_routed(path):
     """PUBLIC_MEDIA_PREFIXES is an allowlist, so anything unlisted has no route.
 
     comment_attachments/ is the one that matters today: PostComment.visibility
-    can be "internal", which apps/client_portal/views.py filters out of what a
-    portal client is shown, so a public URL would leak exactly that.
+    can be "internal", which only workspace members may read, so a public URL
+    would leak exactly that.
     """
     with pytest.raises(Resolver404):
         resolve(path)

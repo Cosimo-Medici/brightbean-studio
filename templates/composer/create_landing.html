@@ -1,26 +1,12 @@
 {% extends "base.html" %}
 {% load static %}
 
-{% block title %}Create - {{ workspace.name }} - Cosimo Publishing{% endblock %}
+{% block title %}Ideas - {{ workspace.name }} - Cosimo Publishing{% endblock %}
 
 {% comment %}Header is rendered inside the content block to avoid overlap with the -m-6 layout{% endcomment %}
 
 {% block extra_head %}
 <style>
-    /* Tab switcher (matches publish-tab pattern) */
-    .create-tab {
-        padding: 10px 16px; border-radius: 0;
-        font-size: 13px; font-weight: 600;
-        color: #78716C; background: transparent;
-        border: none; cursor: pointer;
-        transition: all 150ms ease;
-        position: relative;
-        border-bottom: 2px solid transparent;
-        margin-bottom: -1px;
-    }
-    .create-tab:hover { color: #1C1917; border-bottom-color: #D6D3D1; }
-    .create-tab.active { color: #C2410C; border-bottom-color: #F97316; }
-
     /* Kanban board */
     .kanban-column {
         min-width: 260px;
@@ -391,46 +377,23 @@
 {% endblock %}
 
 {% block content %}
-<div x-data="kanbanBoard()" class="-m-6"
-     @use-builtin-template.window="openTemplate($event.detail.id)">
+<div x-data="kanbanBoard()" class="-m-6">
 
     <!-- Page header -->
     <div class="w-full min-h-[60px] inline-flex flex-row justify-between items-center px-6 pt-6 pb-0 mb-6">
-        <h1 class="text-2xl font-semibold text-stone-900" style="letter-spacing: -0.01em;">Create</h1>
+        <h1 class="text-2xl font-semibold text-stone-900" style="letter-spacing: -0.01em;">Ideas</h1>
 
-        <!-- + New Idea -->
-        <button x-show="activeTab === 'ideas'" x-cloak
+        <!-- The one add-idea button on the page. The chat also adds ideas. -->
+        <button data-add-idea
                 @click="showCreateModal = true; createSelectedGroup = _defaultGroupId"
                 class="inline-flex items-center gap-1.5 px-4 py-1.5 text-sm font-semibold text-orange-600 bg-orange-50 border border-orange-200 rounded-full hover:bg-orange-100 hover:border-orange-300 active:bg-orange-100 transition-all duration-150 cursor-pointer">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
-            New Idea
-        </button>        
+            Add idea
+        </button>
     </div>
 
     <!-- Toolbar -->
     <div class="px-6 pb-0 flex items-center gap-4 border-b border-stone-200">
-
-        <!-- Tab switcher -->
-        <div class="flex items-center gap-1 -mb-px">
-            <button @click="activeTab = 'ideas'"
-                    class="create-tab" :class="activeTab === 'ideas' && 'active'">
-                Ideas
-            </button>
-            <button @click="activeTab = 'templates'"
-                    class="create-tab" :class="activeTab === 'templates' && 'active'">
-                Templates
-            </button>
-            <button @click="activeTab = 'feeds'"
-                    class="create-tab" :class="activeTab === 'feeds' && 'active'">
-                Feeds
-            </button>
-            <a href="{% url 'review:board' workspace_id=workspace.id %}" class="create-tab">
-                Review
-            </a>
-            <a href="{% url 'review:tweets' workspace_id=workspace.id %}" class="create-tab">
-                Tweets
-            </a>
-        </div>
 
         <div class="flex items-center gap-3 ml-auto">
             <!-- Tag filter -->
@@ -443,7 +406,7 @@
             </div>
             {% endif %}
 
-            <div class="relative" x-show="activeTab === 'ideas'" x-data="{ tagFilterOpen: false, tagFilterSearch: '', showCreateTagModal: false, newTagName: '' }">
+            <div class="relative" x-data="{ tagFilterOpen: false, tagFilterSearch: '', showCreateTagModal: false, newTagName: '' }">
                 <button @click="tagFilterOpen = !tagFilterOpen; if(tagFilterOpen) $nextTick(() => $refs.tagFilterSearchInput.focus())"
                         class="flex items-center gap-1.5 px-3 py-1.5 mb-2 text-xs font-semibold text-stone-500 border border-stone-200 rounded-lg hover:bg-stone-50 transition-all duration-150 cursor-pointer">
                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 01-2.83 0L2 12V2h10l8.59 8.59a2 2 0 010 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
@@ -513,56 +476,10 @@
         </div>
     </div>
 
-    <!-- Tab content -->
+    <!-- Ideas board -->
     <div class="p-6">
-        <!-- Ideas tab -->
-        <div x-show="activeTab === 'ideas'">
-            <div id="kanban-board">
-                {% include "composer/partials/kanban_board.html" %}
-            </div>
-        </div>
-
-        <!-- Templates tab -->
-        <div x-show="activeTab === 'templates'" x-cloak
-             class="overflow-y-auto -mx-6 -mb-6 px-6 pb-6"
-             style="max-height: calc(100vh - 160px);">
-            {% include "composer/partials/template_gallery.html" %}
-        </div>
-
-        <!-- Feeds tab -->
-        <div x-show="activeTab === 'feeds'" x-cloak
-             class="h-[calc(100vh-160px)] overflow-hidden"
-             @open-explore.window="showExploreModal = true; $nextTick(() => htmx.trigger(document.getElementById('explore-feeds-content'), 'load'))">
-            <div id="feeds-tab-content"
-                 class="h-full"
-                 hx-get="{% url 'composer:feed_list' workspace_id=workspace.id %}"
-                 hx-trigger="intersect once, feedsUpdated from:body"
-                 hx-swap="innerHTML">
-                {% include "composer/partials/feeds_tab.html" %}
-            </div>
-        </div>
-    </div>
-
-    <!-- Explore Feeds Modal -->
-    <div x-show="showExploreModal" x-cloak
-         class="fixed inset-0 z-[200] flex items-center justify-center"
-         @keydown.escape.window="showExploreModal = false">
-        <div class="fixed inset-0 bg-black/30" @click="showExploreModal = false"></div>
-        <div class="relative bg-white rounded-2xl shadow-xl w-full max-w-[720px] mx-4 max-h-[85vh] overflow-hidden" @click.stop>
-            <!-- Close button -->
-            <button @click="showExploreModal = false"
-                    class="absolute top-4 right-4 z-10 w-8 h-8 flex items-center justify-center text-stone-400 hover:text-stone-600 hover:bg-stone-100 rounded-full transition-all cursor-pointer">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-            </button>
-            <!-- Content loaded via HTMX -->
-            <div id="explore-feeds-content"
-                 hx-get="{% url 'composer:feed_explore' workspace_id=workspace.id %}"
-                 hx-trigger="load"
-                 hx-swap="innerHTML">
-                <div class="flex justify-center py-20">
-                    <div class="animate-spin w-6 h-6 border-2 border-stone-300 border-t-orange-500 rounded-full"></div>
-                </div>
-            </div>
+        <div id="kanban-board">
+            {% include "composer/partials/kanban_board.html" %}
         </div>
     </div>
 
@@ -1024,73 +941,6 @@
         </div>
     </template>
 
-    <!-- Template Detail Modal -->
-    <div x-show="viewingTemplate" x-cloak
-         class="idea-modal-overlay"
-         @click.self="viewingTemplate = null"
-         @keydown.escape.window="viewingTemplate = null">
-        <div class="idea-modal" @click.stop style="max-width: 560px;">
-            <!-- Close button -->
-            <button type="button" class="idea-modal-close" @click="viewingTemplate = null" title="Close">
-                <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-            </button>
-
-            <!-- Emoji icon -->
-            <div class="px-6 pt-6 pb-2">
-                <div class="w-16 h-16 rounded-2xl flex items-center justify-center text-3xl mb-4"
-                     style="background: var(--neutral-50);">
-                    <span x-text="viewingTemplate?.emoji"></span>
-                </div>
-                <!-- Title -->
-                <h2 class="text-xl font-bold text-stone-900 mb-2" style="letter-spacing: -0.01em;"
-                    x-text="viewingTemplate?.title"></h2>
-                <!-- Description -->
-                <p class="text-sm leading-relaxed" style="color: var(--text-tertiary);"
-                   x-text="viewingTemplate?.description"></p>
-            </div>
-
-            <!-- Template body -->
-            <div class="px-6 py-4">
-                <div class="rounded-xl border p-5 bg-green-50/40 border-green-200/60">
-                    <p class="text-sm leading-relaxed text-stone-700 whitespace-pre-line"
-                       x-text="viewingTemplate?.body || viewingTemplate?.description"></p>
-                    <!-- Actions -->
-                    <div class="flex items-center justify-end gap-2 mt-4 pt-3" style="border-top: 1px solid rgba(0,0,0,0.06);">
-                        <button type="button" @click="copyTemplateBody()"
-                                class="btn-neutral-100 w-9 h-9 rounded-lg border flex items-center justify-center cursor-pointer"
-                                style="border-color: var(--border); color: var(--text-tertiary);"
-                                title="Copy to clipboard">
-                            <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
-                        </button>
-                        <button type="button" @click="useTemplate()"
-                                class="btn-primary-tint inline-flex items-center border gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg cursor-pointer"
-                                style="background: rgba(var(--primary-rgb, 249, 115, 22), 0.12); color: var(--primary);border-color: var(--primary); ">
-                            <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"/></svg>
-                            Use Template
-                        </button>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Footer with attribution & tags -->
-            <div class="px-6 pb-5 flex items-center gap-3">
-                <span class="text-xs font-medium text-stone-400">By</span>
-                <span class="text-xs font-semibold text-stone-600 underline decoration-stone-300 underline-offset-2">Brightbean</span>
-                <template x-if="viewingTemplate?.tags?.length > 0">
-                    <span class="text-stone-300 mx-1">&bull;</span>
-                </template>
-                <template x-for="tag in (viewingTemplate?.tags || [])" :key="tag">
-                    <span class="text-xs font-medium text-stone-500" x-text="tag"></span>
-                </template>
-                <template x-if="!viewingTemplate?.tags?.length">
-                    <span>
-                        <span class="text-stone-300 mx-1">&bull;</span>
-                        <span class="text-xs font-medium text-stone-500" x-text="viewingTemplate?.category ? viewingTemplate.category.charAt(0).toUpperCase() + viewingTemplate.category.slice(1).replace('-', ' ') : ''"></span>
-                    </span>
-                </template>
-            </div>
-        </div>
-    </div>
 </div>
 {% endblock %}
 
@@ -1141,10 +991,8 @@ function kanbanBoard() {
     };
 
     return {
-        activeTab: '{{ tab }}',
         activeTag: '{{ active_tag|default_if_none:""|escapejs }}',
         showCreateModal: false,
-        showExploreModal: false,
         createGroupId: '',
         createSelectedGroup: '',
         createSelectedTags: [],
@@ -1159,7 +1007,6 @@ function kanbanBoard() {
         ideaTagModalTarget: 'create',
         emojiPickerOpen: false,
         _mediaDragOver: false,
-        viewingTemplate: null,
         editingIdea: null,
         editSelectedGroup: '',
         editSelectedTags: [],
@@ -1180,40 +1027,6 @@ function kanbanBoard() {
         // Column ID-to-label map for the dropdown
         _columnMap: { {% for col in columns %}'{{ col.id }}': '{{ col.label }}'{% if not forloop.last %}, {% endif %}{% endfor %} },
         _defaultGroupId: '{% if columns %}{{ columns.0.id }}{% endif %}',
-
-        // Template data for detail modal
-        _templates: {
-            {% for tpl in builtin_templates %}
-            {{ tpl.id }}: {
-                id: {{ tpl.id }},
-                emoji: "{{ tpl.emoji }}",
-                title: "{{ tpl.title|escapejs }}",
-                description: "{{ tpl.description|escapejs }}",
-                body: "{{ tpl.body|default:''|escapejs }}",
-                tags: [{% for tag in tpl.tags %}"{{ tag|escapejs }}"{% if not forloop.last %}, {% endif %}{% endfor %}],
-                category: "{{ tpl.category }}",
-                color: "{{ tpl.color }}"
-            }{% if not forloop.last %},{% endif %}
-            {% endfor %}
-        },
-
-        openTemplate(id) {
-            this.viewingTemplate = this._templates[id] || null;
-        },
-
-        useTemplate() {
-            if (!this.viewingTemplate) return;
-            var tpl = this.viewingTemplate;
-            var body = tpl.body || tpl.description;
-            this.viewingTemplate = null;
-            window.location.href = '/workspace/{{ workspace.id }}/compose/?template=' + tpl.id;
-        },
-
-        copyTemplateBody() {
-            if (!this.viewingTemplate) return;
-            var body = this.viewingTemplate.body || this.viewingTemplate.description;
-            navigator.clipboard.writeText(body);
-        },
 
         createGroupLabel() {
             return this._columnMap[this.createSelectedGroup] || 'Unassigned';

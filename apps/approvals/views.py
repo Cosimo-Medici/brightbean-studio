@@ -283,9 +283,9 @@ def comment_attachment(request, workspace_id, post_id, comment_id):
     """Serve a comment's attachment behind the workspace membership check.
 
     Not routed through MEDIA_URL like the rest of the uploads: a comment can be
-    ``visibility=internal``, which apps/client_portal/views.py filters out of
-    what portal clients are shown. A public /media/comment_attachments/ URL
-    would hand back exactly what that filter withholds, so config/urls.py
+    ``visibility=internal``, which only workspace members may read. A public
+    /media/comment_attachments/ URL would hand back exactly what that
+    visibility withholds, so config/urls.py
     leaves this prefix off PUBLIC_MEDIA_PREFIXES and sends readers here.
     """
     workspace = _get_workspace(request, workspace_id)
