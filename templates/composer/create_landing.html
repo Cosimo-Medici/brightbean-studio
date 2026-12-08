@@ -1753,17 +1753,30 @@ function kanbanBoard() {
                 this._updateColumnCounts();
             }
 
-            // Fire server request in background (no full-board reload)
+            // Fire server request in background (no full-board reload). The
+            // reply carries the card as it reads in its column, with its age
+            // and expiry lines, and that card replaces the moved one.
             var csrfToken = document.querySelector('[name=csrfmiddlewaretoken]')?.value
                 || document.cookie.match(/csrftoken=([^;]+)/)?.[1] || '';
             fetch('/workspace/{{ workspace.id }}/ideas/' + ideaId + '/move/', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/x-www-form-urlencoded',
+                    'Accept': 'application/json',
                     'X-CSRFToken': csrfToken,
                 },
                 body: 'group=' + encodeURIComponent(groupId) + '&position=0'
-            });
+            }).then((response) => (response.ok ? response.json() : null))
+              .then((payload) => {
+                  if (!payload || !payload.card_html) return;
+                  // A card dragged again before this reply arrived stays where the owner put it.
+                  var current = this._findCardById(payload.idea_id);
+                  var column = current && current.closest('.kanban-column');
+                  if (column && (column.dataset.groupId || '') === payload.group_id) {
+                      this._upsertIdeaCard(payload, { prepend: true });
+                  }
+              })
+              .catch(() => {});
         },
 
         _updateColumnCounts() {

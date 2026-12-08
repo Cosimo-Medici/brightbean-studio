@@ -361,6 +361,24 @@ class ReviewIdea(models.Model):
     batch = models.CharField(max_length=64, db_index=True, help_text="The run that found it, such as 2026-12-07.")
     number = models.PositiveIntegerField(default=0, help_text="Its place in the batch, from 1.")
     research = models.JSONField(default=dict, blank=True, help_text="The topic as the researcher returned it.")
+    # How long the idea stays current, as the research set it (EXE-282). All
+    # empty for an idea that doesn't go stale. The columns are nullable so the
+    # migration can run before the code that writes them.
+    news_date = models.DateField(null=True, blank=True, help_text="The date of the event the idea depends on.")
+    expires_on = models.DateField(
+        null=True,
+        blank=True,
+        help_text="The last day the idea is current, in New York time. Empty if it never goes stale.",
+    )
+    expires_reason = models.TextField(null=True, blank=True, help_text="Why the idea goes stale on that date.")
+    expired_at = models.DateTimeField(
+        null=True, blank=True, help_text="When the hub moved the idea from Ideas to Discarded because it expired."
+    )
+    restored_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the owner moved the expired idea out of Discarded. It doesn't expire again.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

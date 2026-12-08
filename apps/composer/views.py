@@ -2697,7 +2697,7 @@ def _idea_columns(workspace, tag=None):
 
     ideas_qs = (
         Idea.objects.for_workspace(workspace.id)
-        .select_related("author", "media_asset")
+        .select_related("author", "media_asset", "group", "review_idea")
         .prefetch_related("media_attachments__media_asset")
         .order_by("position", "-created_at")
     )
@@ -2799,6 +2799,11 @@ def _prepare_idea_for_kanban(idea):
     idea.tags_payload_json = json.dumps(idea.tags or [])
     idea.media_count = len(media_payload)
     idea.cover_media = attachments[0].media_asset if attachments else idea.media_asset
+    # The age and expiry lines on the Ideas board's cards (EXE-282).
+    from apps.review import ideas as review_ideas
+
+    labels = review_ideas.card_labels(idea)
+    idea.age_label, idea.expiry_label, idea.expired_label = labels["age"], labels["expiry"], labels["expired"]
     return idea
 
 
@@ -3249,7 +3254,25 @@ def idea_move(request, workspace_id, idea_id):
     idea.save()
     _idea_moved(request, idea, previous_group_id)
 
-    # No HX-Trigger here - the frontend handles the move optimistically
+    # No HX-Trigger here - the frontend handles the move optimistically. The
+    # board asks for JSON to replace the card with its text for the column it moved to.
+    if _wants_json_response(request):
+        idea = (
+            Idea.objects.for_workspace(workspace.id)
+            .select_related("media_asset", "group", "review_idea")
+            .prefetch_related("media_attachments__media_asset")
+            .get(id=idea.id)
+        )
+        return JsonResponse(
+            {
+                "ok": True,
+                "idea_id": str(idea.id),
+                "previous_group_id": str(previous_group_id) if previous_group_id else "",
+                "group_id": str(idea.group_id) if idea.group_id else "",
+                "tags": idea.tags or [],
+                "card_html": _render_idea_card_fragment(request, idea),
+            }
+        )
     return HttpResponse(status=204)
 
 
