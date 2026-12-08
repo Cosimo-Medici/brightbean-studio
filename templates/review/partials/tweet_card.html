@@ -23,9 +23,34 @@
                             hx-post="{% url 'review:tweet_action' workspace_id=workspace.id tweet_id=t.id action='discard' %}" hx-target="#tweet-{{ t.id }}" hx-swap="outerHTML">Discard</button>
                     <button type="button" class="review-btn" data-save hx-include="closest form"
                             hx-post="{% url 'review:tweet_action' workspace_id=workspace.id tweet_id=t.id action='save' %}" hx-target="#tweet-{{ t.id }}" hx-swap="outerHTML">Save edit</button>
-                    <button type="button" class="review-btn primary" data-approve hx-include="closest form"
-                            hx-post="{% url 'review:tweet_action' workspace_id=workspace.id tweet_id=t.id action='approve' %}" hx-target="#tweet-{{ t.id }}" hx-swap="outerHTML">{% if t.status == "failed" %}Approve and try again{% else %}Approve and post{% endif %}</button>
+                    {% if t.status == "scheduled" %}
+                    <button type="button" class="review-btn" data-unschedule
+                            hx-post="{% url 'review:tweet_action' workspace_id=workspace.id tweet_id=t.id action='unschedule' %}" hx-target="#tweet-{{ t.id }}" hx-swap="outerHTML">Unschedule</button>
+                    {% endif %}
+                    {% url 'review:tweet_action' workspace_id=workspace.id tweet_id=t.id action='schedule' as schedule_url %}
+                    <details class="review-schedule" data-schedule-panel>
+                        <summary class="review-btn{% if t.status != 'scheduled' %} primary{% endif %}" data-schedule>{% if t.status == "scheduled" %}Change time{% else %}Schedule{% endif %}</summary>
+                        <div class="review-schedule-panel" role="group" aria-label="Schedule">
+                            <p class="text-xs text-stone-600" data-slots>The default posts it immediately.</p>
+                            <button type="button" class="review-btn primary w-full" data-approve data-schedule-default hx-include="closest form" hx-vals='{"when": "now"}'
+                                    hx-post="{{ schedule_url }}" hx-target="#tweet-{{ t.id }}" hx-swap="outerHTML">Post immediately</button>
+                            <div class="review-schedule-pick">
+                                <p class="text-xs font-semibold text-stone-700">Or pick a day and time (New York time)</p>
+                                <div class="flex gap-2">
+                                    <label class="flex-1 text-xs text-stone-600">Day
+                                        <input type="date" name="date" class="review-input" value="{{ pick_date }}" min="{{ min_date }}">
+                                    </label>
+                                    <label class="flex-1 text-xs text-stone-600">Time
+                                        <input type="time" name="time" class="review-input" value="{{ pick_time }}" step="60">
+                                    </label>
+                                </div>
+                                <button type="button" class="review-btn w-full" data-schedule-at hx-include="closest form" hx-vals='{"when": "pick"}'
+                                        hx-post="{{ schedule_url }}" hx-target="#tweet-{{ t.id }}" hx-swap="outerHTML">Schedule at this time</button>
+                            </div>
+                        </div>
+                    </details>
                 </div>
+                {% if scheduled_label %}<p class="mt-2 tweet-note" data-scheduled>{{ scheduled_label }} {% if t.platform_post_id %}The hub posts it through the X API.{% else %}Your Mac posts it through Chrome within a minute of that time while the Mac is on.{% endif %} Edits you save here post with it.</p>{% endif %}
                 {% url 'review:tweet_check' workspace_id=workspace.id tweet_id=t.id as check_url %}
                 {% with tid=t.id|stringformat:"s" %}{% include "review/partials/edit_check.html" with check=check check_id="tweet-check-"|add:tid check_url=check_url %}{% endwith %}
                 {% if t.status == "failed" and t.failure_reason %}<p class="mt-2 tweet-note error" data-failure>Not posted. {{ t.failure_reason }}</p>{% endif %}
@@ -53,7 +78,7 @@
             <p class="tweet-read" data-tweet-read>{{ t.text }}</p>
             <div class="mt-3">
                 {% if t.change_request %}<p class="tweet-note tweet-working" data-working>The agent is rewriting it: "{{ t.change_request }}". The new version appears here in a few minutes.</p>
-                {% elif t.status == "approved" %}<p class="tweet-note tweet-working" data-working>Approved. Your Mac posts it on X through Chrome within a minute while the Mac is on.</p>
+                {% elif t.status == "approved" %}<p class="tweet-note tweet-working" data-working>Scheduled to post immediately. Your Mac posts it on X through Chrome within a minute while the Mac is on.</p>
                 {% elif t.status == "posting" %}<p class="tweet-note tweet-working" data-working>{% if t.platform_post_id %}Posting on X through the X API. The hub sends it within 15 seconds.{% else %}Posting on X from your Chrome.{% endif %}</p>
                 {% elif t.status == "posted" %}<p class="tweet-note" data-posted>Posted on X {{ t.posted_at|date:"D j M \a\t g:i a" }}.{% if posted_url %} <a class="review-link" href="{{ posted_url }}" target="_blank" rel="noopener noreferrer">Open your profile</a>{% endif %}</p>
                 {% elif t.status == "discarded" %}<p class="tweet-note">Discarded.</p>

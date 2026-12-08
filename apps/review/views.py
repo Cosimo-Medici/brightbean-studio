@@ -1,6 +1,8 @@
-"""The LinkedIn posts pages (the board, and the item page with its chat and Approve button) and the Tweets page."""
+"""The LinkedIn posts pages (the board, and the item page with its chat and Schedule button) and the Tweets page."""
 
 from __future__ import annotations
+
+import datetime as dt
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -8,6 +10,7 @@ from django.core.exceptions import PermissionDenied
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
 from apps.composer.models import Post
@@ -15,7 +18,7 @@ from apps.members.decorators import membership_permissions, require_permission
 from apps.members.models import WorkspaceMembership
 from apps.workspaces.models import Workspace
 
-from . import chat, edits, services, tweets
+from . import chat, edits, posting_days, services, tweets
 from .models import ReviewItem, RevisionRequest, Tweet, content_type_label
 from .services import ReviewError
 
@@ -39,6 +42,78 @@ def _post(workspace, post_id):
 
 def _item_url(workspace, post):
     return reverse("review:item", kwargs={"workspace_id": workspace.id, "post_id": post.id})
+
+
+# ---------------------------------------------------------------------------
+# The Schedule panel: a default in one click, or a day and time in New York
+# ---------------------------------------------------------------------------
+
+
+def _picked_time(data) -> dt.datetime:
+    """The day and time from the Schedule panel's date and time inputs, in New York time."""
+    try:
+        day = dt.date.fromisoformat(str(data.get("date", "")).strip())
+        clock = dt.time.fromisoformat(str(data.get("time", "")).strip())
+    except ValueError as exc:
+        raise ReviewError("Pick a day and a time.") from exc
+    return dt.datetime.combine(day, clock.replace(second=0, microsecond=0), tzinfo=posting_days.POSTING_ZONE)
+
+
+def _picker_values(at: dt.datetime | None) -> dict:
+    """Values for the panel's date and time inputs: *at*, or one hour from now on the quarter hour."""
+    if at is None:
+        at = timezone.now() + dt.timedelta(hours=1)
+        at = at.replace(minute=(at.minute // 15) * 15, second=0, microsecond=0)
+    local = at.astimezone(posting_days.POSTING_ZONE)
+    today = timezone.now().astimezone(posting_days.POSTING_ZONE).date()
+    return {"pick_date": local.date().isoformat(), "pick_time": local.strftime("%H:%M"), "min_date": today.isoformat()}
+
+
+def _schedule_panel(request, post, pps, working) -> dict:
+    """The Schedule button's panel on the item page: the default in words, and the day and time inputs."""
+    waiting = [pp for pp in pps if pp.status in services.SCHEDULABLE_STATES and pp.status != "scheduled"]
+    scheduled = [pp for pp in pps if pp.status == "scheduled"]
+    if working:
+        waiting += [pp for pp in pps if pp.status == "changes_requested"]
+    targets = waiting or scheduled
+    if not targets:
+        return {}
+    now = timezone.now()
+    chosen = [services.default_time(post, pp, now=now) for pp in targets]
+    first = next((c for c in chosen if c.at is not None), None)
+    panel = {
+        "notes": services.next_slot_notes(post, targets, now=now),
+        "default_button": f"Schedule for {posting_days.short_label(first.at)}" if first else "",
+        "open": False,
+        "taken": "",
+        **_picker_values(first.at if first else None),
+    }
+    picked = request.GET.get("pick", "")
+    if picked:
+        try:
+            at = dt.datetime.fromisoformat(picked)
+        except ValueError:
+            at = None
+        if at is not None and at.tzinfo is None:
+            at = at.replace(tzinfo=posting_days.POSTING_ZONE)
+        if at is not None:
+            panel.update(_picker_values(at), open=True)
+            others = services.taken_by_others(post, targets, at)
+            if others:
+                panel["taken"] = str(services.DayTakenError(at, others))
+    return panel
+
+
+def _scheduled_lines(post, pps) -> list[str]:
+    """ "Scheduled for Wednesday, 9 December at 12:15 p.m." for each scheduled version."""
+    lines = []
+    for pp in pps:
+        if pp.status == "scheduled" and pp.scheduled_at:
+            line = f"Scheduled for {posting_days.when_label(pp.scheduled_at)}"
+            if len(pps) > 1:
+                line = f"{pp.social_account.get_platform_display()}: {line}"
+            lines.append(posting_days.sentence(line))
+    return lines
 
 
 # ---------------------------------------------------------------------------
@@ -100,10 +175,14 @@ def _item_context(request, workspace, post):
     # The owner edits the text in place while no agent is changing it and some version is still to go out.
     refusal = edits.edit_refusal(post, pps, working=bool(working))
     can_edit = bool(can_review and not refusal)
-    # Versions the Approve button covers. While the agent works they wait in rework and the button is off.
+    # Versions the Schedule button covers. While the agent works they wait in rework and the button is off.
     approve_targets = [
-        pp for pp in pps if pp.status in services.APPROVABLE_STATES or (working and pp.status == "changes_requested")
+        pp
+        for pp in pps
+        if (pp.status in services.SCHEDULABLE_STATES and pp.status != "scheduled")
+        or (working and pp.status == "changes_requested")
     ]
+    scheduled_lines = _scheduled_lines(post, pps)
     return {
         "workspace": workspace,
         "post": post,
@@ -117,17 +196,20 @@ def _item_context(request, workspace, post):
         "working": working,
         "thread": thread,
         "approve_targets": approve_targets,
-        # What approval does with each version: its set time, or the next open slot as it stands now.
-        "slot_notes": services.next_slot_notes(post, approve_targets) if can_review and approve_targets else [],
+        "scheduled_lines": scheduled_lines,
+        # What Schedule does with each version: its set time, or the next open slot as it stands now.
+        "panel": _schedule_panel(request, post, pps, working) if can_review else {},
         "can_review": can_review,
-        # The agent can change an item it made, while a version is still in review or rework.
-        "can_chat": bool(can_review and item and any(pp.status in services.FEEDBACK_STATES for pp in pps)),
+        # The agent can change an item it made until it publishes. A change to a scheduled item returns it to review.
+        "can_chat": bool(
+            can_review
+            and item
+            and any(pp.status in services.FEEDBACK_STATES | services.UNSCHEDULABLE_STATES for pp in pps)
+        ),
         "state_token": services.state_token(post),
         "version_number": services.latest_version_number(post),
         "post_text": edits.post_text(post, pps),
         "can_edit": can_edit,
-        # Saving an edit to a scheduled or approved post sends it back to review, as a chat change does.
-        "edit_reopens": can_edit and any(pp.status in edits.REOPENED_STATUSES for pp in pps),
         "check": edits.post_state(post, pps=pps) if can_edit else None,
     }
 
@@ -182,7 +264,14 @@ def message(request, workspace_id, post_id):
     post = _post(workspace, post_id)
     is_htmx = request.headers.get("HX-Request") == "true"
     try:
-        services.queue_revision(post, request.user, request.POST.get("body", ""))
+        if any(pp.status in services.UNSCHEDULABLE_STATES for pp in post.platform_posts.all()):
+            # A change to a scheduled post returns it to review first, so the new text posts only after
+            # it is scheduled again (EXE-282). A direct edit keeps it scheduled instead.
+            _, note = chat.revise_post(post, user=request.user, body=request.POST.get("body", ""))
+            if note and not is_htmx:
+                messages.info(request, note)
+        else:
+            services.queue_revision(post, request.user, request.POST.get("body", ""))
     except ReviewError as exc:
         if is_htmx:
             return HttpResponse(str(exc), status=exc.status, content_type="text/plain; charset=utf-8")
@@ -239,8 +328,56 @@ def item_check(request, workspace_id, post_id):
 @login_required
 @require_permission("approve_posts")
 @require_POST
+def schedule(request, workspace_id, post_id):
+    """Schedule the post at its default, or at the day and time picked in the panel.
+
+    A picked time on a day another post holds comes back to the panel with a
+    notice and a "Schedule anyway" button.
+    """
+    workspace = _workspace(request, workspace_id)
+    post = _post(workspace, post_id)
+    perms = membership_permissions(request)
+    at = None
+    try:
+        if request.POST.get("when") == "pick":
+            at = _picked_time(request.POST)
+        outcomes = services.schedule_post(
+            post,
+            request.user,
+            at=at,
+            confirm_taken=request.POST.get("confirm") == "1",
+            can_schedule=perms.get("publish_directly", False),
+        )
+    except services.DayTakenError as exc:
+        local = exc.at.astimezone(posting_days.POSTING_ZONE).replace(tzinfo=None)
+        return redirect(f"{_item_url(workspace, post)}?pick={local.isoformat(timespec='minutes')}")
+    except ReviewError as exc:
+        messages.error(request, str(exc))
+    else:
+        for line in outcomes:
+            messages.success(request, line)
+    return redirect(_item_url(workspace, post))
+
+
+@login_required
+@require_permission("approve_posts")
+@require_POST
+def unschedule(request, workspace_id, post_id):
+    """Take the post off the schedule and back to review. Its day opens for another post."""
+    workspace = _workspace(request, workspace_id)
+    post = _post(workspace, post_id)
+    try:
+        messages.success(request, services.unschedule_post(post, request.user))
+    except ReviewError as exc:
+        messages.error(request, str(exc))
+    return redirect(_item_url(workspace, post))
+
+
+@login_required
+@require_permission("approve_posts")
+@require_POST
 def approve(request, workspace_id, post_id):
-    """Approve every version that is waiting, and schedule each at its set time or in the next open slot."""
+    """Schedule every version that waits for approval at its default. The older route for Schedule."""
     workspace = _workspace(request, workspace_id)
     post = _post(workspace, post_id)
     perms = membership_permissions(request)
@@ -307,7 +444,17 @@ def chat_send(request, workspace_id):
 # Tweets: read each tweet beside its background, edit it, then approve or discard it
 # ---------------------------------------------------------------------------
 
-TWEET_ACTIONS = ("save", "approve", "discard", "restore", "change", "picture-off", "picture-on")
+TWEET_ACTIONS = (
+    "save",
+    "approve",
+    "schedule",
+    "unschedule",
+    "discard",
+    "restore",
+    "change",
+    "picture-off",
+    "picture-on",
+)
 TWEET_HISTORY = 30
 
 
@@ -344,6 +491,10 @@ def _tweet_view(tweet: Tweet) -> dict:
         else "",
         "image_version": int(tweet.updated_at.timestamp()),
         "working": working,
+        "scheduled_label": posting_days.sentence(f"Scheduled for {posting_days.when_label(tweet.scheduled_at)}")
+        if tweet.status == Tweet.Status.SCHEDULED and tweet.scheduled_at
+        else "",
+        **_picker_values(tweet.scheduled_at if tweet.status == Tweet.Status.SCHEDULED else None),
         # The Mac's checks on the owner's last direct edit, while the owner can still change the tweet.
         "check": edits.tweet_state(tweet) if tweet.status in tweets.EDITABLE and not tweet.change_request else None,
     }
@@ -371,7 +522,13 @@ def tweets_page(request, workspace_id):
     workspace = _workspace(request, workspace_id)
     tweets.expire_stale(workspace)
     rows = Tweet.objects.filter(workspace=workspace)
-    open_statuses = (Tweet.Status.REVIEW, Tweet.Status.FAILED, Tweet.Status.APPROVED, Tweet.Status.POSTING)
+    open_statuses = (
+        Tweet.Status.REVIEW,
+        Tweet.Status.FAILED,
+        Tweet.Status.SCHEDULED,
+        Tweet.Status.APPROVED,
+        Tweet.Status.POSTING,
+    )
     context = {
         "workspace": workspace,
         "can_review": membership_permissions(request).get("approve_posts", False),
@@ -456,7 +613,7 @@ def tweets_new(request, workspace_id):
 @require_permission("approve_posts")
 @require_POST
 def tweet_action(request, workspace_id, tweet_id, action):
-    """Save an edit, approve, discard, restore, or ask the agent for a change. Answers with the tweet's card."""
+    """Save an edit, schedule, unschedule, discard, restore, or ask for a change. Answers with the tweet's card."""
     workspace = _workspace(request, workspace_id)
     if action not in TWEET_ACTIONS:
         raise Http404()
@@ -467,6 +624,11 @@ def tweet_action(request, workspace_id, tweet_id, action):
             tweet = tweets.save_text(tweet, text or "", request.user)
         elif action == "approve":
             tweet = tweets.approve(tweet, request.user, text)
+        elif action == "schedule":
+            at = _picked_time(request.POST) if request.POST.get("when") == "pick" else None
+            tweet = tweets.schedule(tweet, request.user, at=at, text=text)
+        elif action == "unschedule":
+            tweet = tweets.unschedule(tweet)
         elif action == "discard":
             tweet = tweets.discard(tweet, request.user)
         elif action == "restore":
@@ -483,3 +645,28 @@ def tweet_action(request, workspace_id, tweet_id, action):
     if request.headers.get("HX-Request") == "true":
         return _tweet_card(request, workspace, tweet)
     return redirect(reverse("review:tweets", kwargs={"workspace_id": workspace.id}))
+
+
+# ---------------------------------------------------------------------------
+# The failed-post alert on the Scheduled page
+# ---------------------------------------------------------------------------
+
+
+@login_required
+@require_permission("approve_posts")
+@require_POST
+def dismiss_failure(request, workspace_id):
+    """Hide one line of the failed-post alert, then go back to the Scheduled page."""
+    import uuid
+
+    from . import failures
+
+    workspace = _workspace(request, workspace_id)
+    try:
+        item_id = str(uuid.UUID(request.POST.get("id", "")))
+        failures.dismiss(workspace, request.user, request.POST.get("kind", ""), item_id)
+    except ValueError:
+        messages.error(request, "Say which failure to dismiss.")
+    except ReviewError as exc:
+        messages.error(request, str(exc))
+    return redirect(reverse("calendar:calendar", kwargs={"workspace_id": workspace.id}))

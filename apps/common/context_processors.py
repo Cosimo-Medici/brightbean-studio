@@ -91,6 +91,13 @@ def sidebar_context(request):
 
         sidebar_tweets_waiting = Tweet.objects.filter(workspace_id=workspace.id, status=Tweet.Status.REVIEW).count()
 
+    # Posts and tweets whose publish failed and that nobody dismissed, for the badge beside Scheduled
+    sidebar_failed_posts = 0
+    if workspace:
+        from apps.review import failures
+
+        sidebar_failed_posts = failures.count(workspace)
+
     # Pending approval count for badge
     sidebar_pending_approvals = 0
     if workspace:
@@ -121,6 +128,7 @@ def sidebar_context(request):
         "sidebar_unread_inbox_count": sidebar_unread_inbox_count,
         "sidebar_pending_approvals": sidebar_pending_approvals,
         "sidebar_tweets_waiting": sidebar_tweets_waiting,
+        "sidebar_failed_posts": sidebar_failed_posts,
         "analytics_enabled_platforms": analytics_enabled_platforms,
         # The analytics views require view_analytics; hide the link from a role
         # (built-in contributor, or a custom role) that would only get a 403.

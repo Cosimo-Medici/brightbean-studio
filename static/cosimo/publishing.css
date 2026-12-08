@@ -71,3 +71,9 @@ body .cal-select-box:hover { border-color: var(--primary); }
   .auth-card { padding: 24px; }
 }
 @media (prefers-reduced-motion: reduce) { .btn-brand, .sidebar-nav-item { transition: none; } }
+/* The content box reaches the edges of the main panel and pads its content back in. Pages that span the
+   panel with -m-6 then stay inside the box, which scrolls up and down only: focus in a text box can't
+   scroll it sideways (EXE-282). */
+.hub-content { margin-inline: -0.75rem; padding-inline: 0.75rem; }
+@media (min-width: 640px) { .hub-content { margin-inline: -1rem; padding-inline: 1rem; } }
+@media (min-width: 1024px) { .hub-content { margin-inline: -1.5rem; padding-inline: 1.5rem; } }

@@ -95,7 +95,9 @@ def _retire_columns(workspace) -> None:
 
 
 def column_of(idea) -> str:
-    return idea.group.name if idea.group_id else ""
+    """The board column the idea shows in. A card outside the five columns shows in Ideas."""
+    name = idea.group.name if idea.group_id else ""
+    return name if name in COLUMNS else IDEAS
 
 
 def _line(label: str, text) -> str:
@@ -426,9 +428,13 @@ def payload(idea) -> dict:
 
 
 def listing(workspace, *, research=True) -> list[dict]:
-    """Every idea in the five columns, newest batch first. The researcher reads it to avoid repeats."""
+    """Every idea on the board, newest batch first. The researcher reads it to avoid repeats.
+
+    A card outside the five columns, such as one in the upstream "Unassigned" group, shows in Ideas on
+    the board, so it is listed in Ideas here too (EXE-282).
+    """
     ideas = (
-        Idea.objects.filter(workspace=workspace, group__name__in=COLUMNS)
+        Idea.objects.filter(workspace=workspace)
         .select_related("group", "review_idea")
         .order_by("-review_idea__batch", "review_idea__number", "-created_at")
     )

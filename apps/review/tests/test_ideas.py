@@ -224,3 +224,42 @@ def test_an_agent_can_post_a_chat_message_that_no_request_started(api, workspace
     assert r.status_code == 201, r.content
     message = WorkspaceChatMessage.objects.get(workspace=workspace)
     assert message.role == "agent" and message.request_id is None
+
+
+@pytest.mark.django_db
+class TestNoUnassignedColumn:
+    """EXE-282: the board shows only its five columns. Cards from the upstream "Unassigned" column show in Ideas."""
+
+    def _columns(self, owner_client, workspace):
+        html = owner_client.get(reverse("composer:idea_board", kwargs={"workspace_id": workspace.id})).content.decode()
+        return html
+
+    def test_an_unassigned_card_shows_in_ideas_and_keeps_its_data(self, api, owner_client, workspace):
+        unassigned = IdeaGroup.objects.create(workspace=workspace, name="Unassigned", position=0)
+        stray = Idea.objects.create(
+            workspace=workspace, group=unassigned, title="Stripe tender offer", description="Notes."
+        )
+        loose = Idea.objects.create(workspace=workspace, group=None, title="Fed minutes", description="")
+        _batch(api, count=1)
+
+        r = owner_client.get(reverse("composer:idea_board", kwargs={"workspace_id": workspace.id}))
+        assert r.status_code == 200
+        columns = [(c["label"], [i.title for i in c["ideas"]]) for c in r.context["columns"]]
+        assert [label for label, _ in columns] == list(ideas.COLUMNS)
+        assert "Unassigned" not in [label for label, _ in columns]
+        in_ideas = dict(columns)[ideas.IDEAS]
+        assert "Stripe tender offer" in in_ideas and "Fed minutes" in in_ideas and len(in_ideas) == 3
+        html = r.content.decode()
+        assert "Stripe tender offer" in html and "Fed minutes" in html
+
+        # Nothing was deleted or moved: the group and both rows are as they were.
+        assert IdeaGroup.objects.filter(id=unassigned.id).exists()
+        stray.refresh_from_db()
+        loose.refresh_from_db()
+        assert stray.group_id == unassigned.id and stray.description == "Notes." and loose.group_id is None
+
+        # The card reads as an Ideas card to the chat, and moving it puts it in the column it is moved to.
+        calendar = api.get("/api/v1/review/chat/calendar").json()
+        assert {i["title"]: i["column"] for i in calendar["ideas"]}["Stripe tender offer"] == ideas.IDEAS
+        _move(owner_client, workspace, stray.id, "Discarded")
+        assert Idea.objects.get(id=stray.id).group.name == "Discarded"

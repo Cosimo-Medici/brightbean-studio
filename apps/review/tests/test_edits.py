@@ -140,27 +140,56 @@ class TestEditPost:
         assert job["kind"] == "check" and job["check"]["text"] == EDITED
         assert _claim(api) is None
 
-    def test_a_scheduled_post_goes_back_to_review_like_a_chat_change(
-        self, api, owner, owner_client, workspace, linkedin
-    ):
+    def test_a_scheduled_post_stays_scheduled_with_the_edited_text(self, api, owner, owner_client, workspace, linkedin):
+        # Eliot, 8 December 2026: his own edit keeps the schedule. A chat change still returns it to review.
         post = _submit(api, linkedin)
         services.approve_and_schedule(post, owner)
         pp = post.platform_posts.get()
+        at = pp.scheduled_at
         assert pp.status == "scheduled"
         page = _page(owner_client, workspace, post)
-        assert EDITOR in page and "data-edit-reopens" in page
+        assert EDITOR in page and "data-edit-reopens" not in page
 
         r = _edit(owner_client, workspace, post)
         assert r.status_code == 200
         pp.refresh_from_db()
         post.refresh_from_db()
-        assert pp.status == "pending_review" and pp.scheduled_at is None and pp.planned_at is not None
-        assert post.scheduled_at is None and post.caption == EDITED
-        assert "back in review" in html_lib.unescape(r.content.decode())
-        # Approving again schedules the edited text.
+        assert (pp.status, pp.scheduled_at, pp.effective_caption) == ("scheduled", at, EDITED)
+        assert post.scheduled_at == at and post.caption == EDITED
+        assert "It stays scheduled for" in html_lib.unescape(r.content.decode())
+        # The edit check still runs on the edited text.
+        assert EditCheck.objects.get(post=post).text == EDITED
+
+    def test_a_chat_change_returns_a_scheduled_post_to_review(self, api, owner, workspace, linkedin):
+        from apps.review import chat
+
+        post = _submit(api, linkedin)
         services.approve_and_schedule(post, owner)
-        pp.refresh_from_db()
-        assert pp.status == "scheduled" and pp.effective_caption == EDITED
+        _revision, note = chat.revise_post(post, user=owner, body="Shorter.")
+        pp = post.platform_posts.get()
+        assert pp.status == "changes_requested" and pp.scheduled_at is None
+        assert "back in review" in note
+
+    def test_a_message_on_a_scheduled_posts_page_returns_it_to_review(
+        self, api, owner, owner_client, workspace, linkedin
+    ):
+        from apps.review.models import RevisionRequest
+
+        post = _submit(api, linkedin)
+        services.approve_and_schedule(post, owner)
+        assert 'placeholder="Say what to change"' in _page(owner_client, workspace, post)
+        url = reverse("review:message", kwargs={"workspace_id": workspace.id, "post_id": post.id})
+        r = owner_client.post(url, {"body": "Cut the second paragraph."}, follow=True)
+        assert r.status_code == 200
+        assert "It was scheduled, so it's back in review." in html_lib.unescape(r.content.decode())
+        pp = post.platform_posts.get()
+        assert pp.status == "changes_requested" and pp.scheduled_at is None
+        assert RevisionRequest.objects.get(post=post).body == "Cut the second paragraph."
+
+    def test_a_published_post_has_no_chat(self, api, owner_client, workspace, linkedin):
+        post = _submit(api, linkedin)
+        PlatformPost.objects.filter(post=post).update(status="published", published_at=timezone.now())
+        assert 'placeholder="Say what to change"' not in _page(owner_client, workspace, post)
 
     def test_a_published_post_is_not_editable(self, api, owner_client, workspace, linkedin):
         post = _submit(api, linkedin)
@@ -228,7 +257,7 @@ class TestEditPost:
         post = _submit(api, linkedin)
         services.approve_and_schedule(post, owner)
         r = owner_client.post(_url("edit", workspace, post), {"text": EDITED}, follow=True)
-        assert r.status_code == 200 and "back in review" in html_lib.unescape(r.content.decode())
+        assert r.status_code == 200 and "It stays scheduled for" in html_lib.unescape(r.content.decode())
         post.refresh_from_db()
         assert post.caption == EDITED
 

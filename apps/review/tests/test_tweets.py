@@ -122,7 +122,7 @@ class TestPage:
             "What everyone says",
             "Meta is hedging against Nvidia.",
             "Facts checked on their pages",
-            "Approve and post",
+            "Post immediately",
             "Discard",
             "Rewrite",
         ]:
@@ -233,7 +233,7 @@ class TestApproveAndPost:
         )
         assert r.status_code == 200, r.content
         html = owner_client.get(reverse("review:tweets", kwargs={"workspace_id": workspace.id})).content.decode()
-        assert "Chrome isn&#x27;t open on the Mac." in html and "Approve and try again" in html
+        assert "Chrome isn&#x27;t open on the Mac." in html and "Post immediately" in html
         _act(owner_client, workspace, tweet_id, "approve")
         assert _claim(api)["kind"] == "post"
 
@@ -306,7 +306,7 @@ class TestRewrite:
         )
         assert r.status_code == 200
         card = r.content.decode()
-        assert "The agent is rewriting it" in card and "hx-trigger" in card and "Approve and post" not in card
+        assert "The agent is rewriting it" in card and "hx-trigger" in card and "Post immediately" not in card
         assert _act(owner_client, workspace, tweet_id, "approve").status_code == 409
         job = _claim(api)
         assert (job["kind"], job["tweet"]["change_request"], job["tweet"]["text"]) == (
@@ -330,7 +330,7 @@ class TestRewrite:
         card = owner_client.get(
             reverse("review:tweet_card", kwargs={"workspace_id": workspace.id, "tweet_id": tweet_id})
         ).content.decode()
-        assert "Your steer" in card and "Approve and post" in card
+        assert "Your steer" in card and "Post immediately" in card
 
     def test_a_change_that_cannot_be_made_keeps_the_tweet_and_says_why(self, api, owner_client, workspace):
         tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
@@ -346,7 +346,7 @@ class TestRewrite:
         card = owner_client.get(
             reverse("review:tweet_card", kwargs={"workspace_id": workspace.id, "tweet_id": tweet_id})
         ).content.decode()
-        assert "The change wasn&#x27;t made: The filing has no 2019 figure." in card and "Approve and post" in card
+        assert "The change wasn&#x27;t made: The filing has no 2019 figure." in card and "Post immediately" in card
 
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"chart-bytes"
@@ -524,7 +524,7 @@ class TestPostThroughTheXApi:
             published,
         )
 
-    def test_a_failed_hub_post_shows_the_reason_and_approving_again_makes_a_fresh_post(
+    def test_a_failed_hub_post_shows_the_reason_and_scheduling_again_reuses_it(
         self, api, owner_client, workspace, x_account
     ):
         tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
@@ -536,7 +536,8 @@ class TestPostThroughTheXApi:
         assert Tweet.objects.get(id=tweet_id).status == "failed"
         _act(owner_client, workspace, tweet_id, "approve")
         second = Tweet.objects.get(id=tweet_id).platform_post
-        assert second.id != first.id and second.status == "scheduled"
+        # The failed hub post is scheduled again, so the calendar holds one post for the tweet.
+        assert second.id == first.id and second.status == "scheduled" and second.publish_error == ""
 
     def test_a_hub_post_still_retrying_keeps_the_tweet_posting_past_the_mac_claim_time(
         self, api, owner_client, workspace, x_account
@@ -555,3 +556,161 @@ class TestPostThroughTheXApi:
         tweet = Tweet.objects.get(id=tweet_id)
         assert (tweet.status, tweet.platform_post_id) == ("approved", None)
         assert _claim(api)["kind"] == "post"
+
+
+def _ny_pick(days=2, clock="09:00"):
+    """Panel values for a New York day *days* ahead at *clock*, and the instant they mean."""
+    from apps.review.posting_days import POSTING_ZONE
+
+    day = timezone.now().astimezone(POSTING_ZONE).date() + dt.timedelta(days=days)
+    at = dt.datetime.combine(day, dt.time.fromisoformat(clock), tzinfo=POSTING_ZONE)
+    return {"when": "pick", "date": day.isoformat(), "time": clock}, at
+
+
+@pytest.mark.django_db
+class TestScheduleTweets:
+    """Schedule posts a tweet immediately by default, or at a picked time, on either path (EXE-282)."""
+
+    def _card(self, owner_client, workspace, tweet_id) -> str:
+        url = reverse("review:tweet_card", kwargs={"workspace_id": workspace.id, "tweet_id": tweet_id})
+        return owner_client.get(url).content.decode()
+
+    def test_the_default_posts_immediately_from_the_mac(self, api, owner_client, workspace):
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        r = _act(owner_client, workspace, tweet_id, "schedule", when="now")
+        assert r.status_code == 200, r.content
+        tweet = Tweet.objects.get(id=tweet_id)
+        assert (tweet.status, tweet.scheduled_at) == ("approved", None)
+        assert _claim(api)["kind"] == "post"
+
+    def test_the_default_posts_immediately_through_the_x_api(self, api, owner_client, workspace, x_account):
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        before = timezone.now()
+        _act(owner_client, workspace, tweet_id, "schedule", when="now")
+        tweet = Tweet.objects.select_related("platform_post").get(id=tweet_id)
+        assert tweet.status == "posting" and tweet.platform_post.status == "scheduled"
+        assert before <= tweet.platform_post.scheduled_at <= timezone.now()
+
+    def test_a_picked_time_waits_on_the_mac_until_it_comes(self, api, owner_client, workspace):
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        data, at = _ny_pick()
+        r = _act(owner_client, workspace, tweet_id, "schedule", **data)
+        assert r.status_code == 200, r.content
+        card = r.content.decode()
+        tweet = Tweet.objects.get(id=tweet_id)
+        assert (tweet.status, tweet.scheduled_at, tweet.platform_post_id) == ("scheduled", at, None)
+        local = at.astimezone(at.tzinfo)
+        assert f"Scheduled for {local:%A}, {local.day} {local:%B} at 9:00 a.m." in card
+        assert "Change time" in card and "data-unschedule" in card
+        assert _claim(api) is None, "the Mac never gets a scheduled tweet before its time"
+        Tweet.objects.filter(id=tweet_id).update(scheduled_at=timezone.now() - dt.timedelta(minutes=1))
+        job = _claim(api)
+        assert job["kind"] == "post" and job["tweet"]["id"] == tweet_id
+        assert Tweet.objects.get(id=tweet_id).status == "posting"
+
+    def test_a_picked_time_schedules_the_hub_post_through_the_x_api(self, api, owner_client, workspace, x_account):
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        data, at = _ny_pick()
+        _act(owner_client, workspace, tweet_id, "schedule", **data)
+        tweet = Tweet.objects.select_related("platform_post").get(id=tweet_id)
+        pp = tweet.platform_post
+        assert (tweet.status, pp.status, pp.scheduled_at, pp.post.scheduled_at) == ("scheduled", "scheduled", at, at)
+        assert _claim(api) is None
+        # The publish engine takes it at its time; the tweet follows the hub post.
+        type(pp).objects.filter(id=pp.id).update(status="publishing")
+        self._card(owner_client, workspace, tweet_id)
+        assert Tweet.objects.get(id=tweet_id).status == "posting"
+        type(pp).objects.filter(id=pp.id).update(status="published", platform_post_id="77", published_at=timezone.now())
+        self._card(owner_client, workspace, tweet_id)
+        assert Tweet.objects.get(id=tweet_id).status == "posted"
+
+    def test_a_time_under_ten_minutes_away_is_refused_and_nothing_changes(self, api, owner_client, workspace):
+        from apps.review.posting_days import POSTING_ZONE
+
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        soon = (timezone.now() + dt.timedelta(minutes=3)).astimezone(POSTING_ZONE)
+        r = _act(owner_client, workspace, tweet_id, "schedule", when="pick", date=soon.date().isoformat(), time=soon.strftime("%H:%M"))
+        assert r.status_code == 422 and "at least 10 minutes" in r.content.decode()
+        assert Tweet.objects.get(id=tweet_id).status == "review"
+
+    def test_change_time_moves_the_same_hub_post_and_stays_scheduled(self, api, owner_client, workspace, x_account):
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        first, _ = _ny_pick(days=2)
+        _act(owner_client, workspace, tweet_id, "schedule", **first)
+        pp_id = Tweet.objects.get(id=tweet_id).platform_post_id
+        later, at = _ny_pick(days=3, clock="16:30")
+        _act(owner_client, workspace, tweet_id, "schedule", **later)
+        tweet = Tweet.objects.select_related("platform_post").get(id=tweet_id)
+        assert (tweet.status, tweet.scheduled_at, tweet.platform_post_id) == ("scheduled", at, pp_id)
+        assert tweet.platform_post.scheduled_at == at
+
+    def test_unschedule_returns_it_to_review_and_deletes_its_hub_post(self, api, owner_client, workspace, x_account):
+        from apps.composer.models import Post
+
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        data, _ = _ny_pick()
+        _act(owner_client, workspace, tweet_id, "schedule", **data)
+        post_id = Tweet.objects.get(id=tweet_id).platform_post.post_id
+        r = _act(owner_client, workspace, tweet_id, "unschedule")
+        assert r.status_code == 200, r.content
+        tweet = Tweet.objects.get(id=tweet_id)
+        assert (tweet.status, tweet.scheduled_at, tweet.platform_post_id) == ("review", None, None)
+        assert not Post.objects.filter(id=post_id).exists()
+
+    def test_unschedule_on_the_mac_path(self, api, owner_client, workspace):
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        data, _ = _ny_pick()
+        _act(owner_client, workspace, tweet_id, "schedule", **data)
+        _act(owner_client, workspace, tweet_id, "unschedule")
+        Tweet.objects.filter(id=tweet_id).update(updated_at=timezone.now())
+        assert Tweet.objects.get(id=tweet_id).status == "review"
+        assert _claim(api) is None
+
+    def test_a_direct_edit_keeps_it_scheduled_with_the_edited_text(self, api, owner_client, workspace, x_account):
+        from apps.review.models import EditCheck
+
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        data, at = _ny_pick()
+        _act(owner_client, workspace, tweet_id, "schedule", **data)
+        r = _act(owner_client, workspace, tweet_id, "save", text="The edited tweet.")
+        assert r.status_code == 200, r.content
+        tweet = Tweet.objects.select_related("platform_post__post").get(id=tweet_id)
+        assert (tweet.status, tweet.scheduled_at, tweet.text) == ("scheduled", at, "The edited tweet.")
+        assert tweet.platform_post.post.caption == "The edited tweet."
+        assert EditCheck.objects.filter(tweet=tweet, text="The edited tweet.").exists()
+
+    def test_a_picture_change_follows_the_scheduled_hub_post(self, api, owner_client, workspace, x_account):
+        from apps.composer.models import PostMedia
+
+        png = base64.b64encode(_real_png()).decode()
+        tweet_id = _send(api, [_row(1, image_base64=png)])["tweets"][0]["id"]
+        data, _ = _ny_pick()
+        _act(owner_client, workspace, tweet_id, "schedule", **data)
+        post = Tweet.objects.get(id=tweet_id).platform_post.post
+        assert PostMedia.objects.filter(post=post).count() == 1
+        _act(owner_client, workspace, tweet_id, "picture-off")
+        assert not PostMedia.objects.filter(post=post).exists()
+        assert Tweet.objects.get(id=tweet_id).status == "scheduled"
+
+    def test_a_change_asked_of_the_agent_returns_it_to_review(self, api, owner_client, workspace, x_account):
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        data, _ = _ny_pick()
+        _act(owner_client, workspace, tweet_id, "schedule", **data)
+        _act(owner_client, workspace, tweet_id, "change", body="Shorter.")
+        tweet = Tweet.objects.get(id=tweet_id)
+        assert (tweet.status, tweet.scheduled_at, tweet.platform_post_id, tweet.change_request) == (
+            "review",
+            None,
+            None,
+            "Shorter.",
+        )
+
+    def test_a_posting_tweet_cant_change(self, api, owner_client, workspace, x_account):
+        tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
+        data, _ = _ny_pick()
+        _act(owner_client, workspace, tweet_id, "schedule", **data)
+        pp = Tweet.objects.get(id=tweet_id).platform_post
+        type(pp).objects.filter(id=pp.id).update(status="publishing")
+        r = _act(owner_client, workspace, tweet_id, "save", text="Too late.")
+        assert r.status_code == 409
+        assert Tweet.objects.get(id=tweet_id).text != "Too late."

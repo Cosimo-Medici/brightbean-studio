@@ -395,14 +395,30 @@ def revise_post(post, *, user, body: str):
         if reopened:
             sync_post_scheduled_at(post)
             _refresh_proposed(post)
-            note = "It was scheduled, so it's back in review. Approve it again when the change is done."
+            note = "It was scheduled, so it's back in review. Schedule it again when the change is done."
         revision = services.queue_revision(post, user, body)
     return revision, note
 
 
 def approve_post(post, *, user, perms) -> list[str]:
-    """Approve the versions waiting for review and schedule each: at its set time, or in the next open slot."""
+    """Schedule the versions waiting for review at the default: their set time, or the next open slot."""
     return services.approve_and_schedule(post, user, can_schedule=perms.get("publish_directly", False))
+
+
+def schedule_post(post, *, user, perms, at: dt.datetime | None = None) -> list[str]:
+    """Schedule *post* as the Schedule button does: at the default, or at *at*.
+
+    The chat confirms a day another post holds: the owner named the time. The
+    outcome lines say which other post is on that day.
+    """
+    return services.schedule_post(
+        post, user, at=at, confirm_taken=True, can_schedule=perms.get("publish_directly", False)
+    )
+
+
+def unschedule_post(post, *, user) -> str:
+    """Take *post* off the schedule and back to review, as the Unschedule button does."""
+    return services.unschedule_post(post, user)
 
 
 # ---------------------------------------------------------------------------
@@ -488,6 +504,33 @@ def calendar(workspace, *, allowed_account_ids, start: dt.datetime, end: dt.date
         .order_by("day_of_week", "time")
     ]
     now = timezone.now()
+    days = []
+    for slot_at in posting_days.coming_days(now=now):
+        day = slot_at.astimezone(posting_days.POSTING_ZONE).date()
+        same_day = [
+            p
+            for p in out
+            if p["slot"]
+            and p["column"] != services.BOARD_LABELS["rejected"]
+            and dt.datetime.fromisoformat(p["slot"]).astimezone(posting_days.POSTING_ZONE).date() == day
+        ]
+        days.append(
+            {
+                "date": day.isoformat(),
+                "slot": _iso(slot_at),
+                "slot_local": posting_days.when_label(slot_at),
+                "in_slot": [
+                    {"id": p["id"], "title": p["title"], "column": p["column"]}
+                    for p in same_day
+                    if dt.datetime.fromisoformat(p["slot"]) == slot_at
+                ],
+                "other_posts_that_day": [
+                    {"id": p["id"], "title": p["title"], "slot_local": p["slot_local"]}
+                    for p in same_day
+                    if dt.datetime.fromisoformat(p["slot"]) != slot_at
+                ],
+            }
+        )
     next_open = []
     for account in SocialAccount.objects.filter(
         workspace=workspace, id__in=list(allowed_account_ids), platform__in=posting_days.SLOTTED_PLATFORMS
@@ -511,5 +554,8 @@ def calendar(workspace, *, allowed_account_ids, start: dt.datetime, end: dt.date
         "to": _iso(end),
         "posts": out,
         "posting_slots": slots,
+        # The coming posting days, Monday to Friday at 12:15 p.m. New York time with federal holidays left out,
+        # and the posts on each. The hub is the only place that computes them.
+        "posting_days": days,
         "next_open_slots": next_open,
     }

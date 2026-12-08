@@ -511,6 +511,12 @@ def _coerce_timezone(*candidates: str | None) -> str:
     return "UTC"
 
 
+def _review_linked(workspace, platform_posts):
+    from apps.review.calendar_entries import attach_review_urls
+
+    return attach_review_urls(workspace, platform_posts)
+
+
 def _get_tab_context(request, workspace, tab: str) -> dict:
     """Build the template context for one publish tab partial.
 
@@ -547,7 +553,7 @@ def _get_tab_context(request, workspace, tab: str) -> dict:
             .order_by("effective_at", "-post__created_at")
         )
         platform_posts = _apply_pp_publish_filters(platform_posts, request)
-        return {**base_ctx, "platform_posts": platform_posts[:200]}
+        return {**base_ctx, "platform_posts": _review_linked(workspace, platform_posts[:200])}
 
     if tab == "drafts":
         platform_posts = (
@@ -557,7 +563,7 @@ def _get_tab_context(request, workspace, tab: str) -> dict:
             .order_by("-post__updated_at")
         )
         platform_posts = _apply_pp_publish_filters(platform_posts, request)
-        return {**base_ctx, "platform_posts": platform_posts[:200]}
+        return {**base_ctx, "platform_posts": _review_linked(workspace, platform_posts[:200])}
 
     if tab == "sent":
         platform_posts = (
@@ -570,7 +576,7 @@ def _get_tab_context(request, workspace, tab: str) -> dict:
             .order_by("-post__scheduled_at", "-post__created_at")
         )
         platform_posts = _apply_pp_publish_filters(platform_posts, request)
-        return {**base_ctx, "platform_posts": platform_posts[:200]}
+        return {**base_ctx, "platform_posts": _review_linked(workspace, platform_posts[:200])}
 
     # approvals — one row per Post (bundled), matching the approval-action model
     # and the approved design. on_hold is included so client-held posts surface
@@ -752,8 +758,12 @@ def calendar_view(request, workspace_id):
     else:  # month (and any fallback)
         is_today_in_view = (target_date.year, target_date.month) == (today.year, today.month)
 
+    from apps.review import failures
+
     context = {
         "workspace": workspace,
+        "failures": failures.listing(workspace),
+        "can_dismiss_failures": membership_permissions(request).get("approve_posts", False),
         "mode": mode,
         "active_tab": active_tab,
         "view_type": view_type,
@@ -794,6 +804,17 @@ def calendar_view(request, workspace_id):
 
     # Full page in list mode
     return render(request, "calendar/calendar.html", context)
+
+
+def _with_tweets(workspace, platform_posts, first_day, last_day, display_tz):
+    """The platform posts with their review links, plus the Chrome tweets in the range, oldest first (EXE-282)."""
+    from apps.review.calendar_entries import attach_review_urls, chrome_tweets
+
+    start = datetime.combine(first_day, datetime.min.time(), tzinfo=display_tz)
+    end = datetime.combine(last_day + timedelta(days=1), datetime.min.time(), tzinfo=display_tz)
+    entries = attach_review_urls(workspace, platform_posts) + chrome_tweets(workspace, start, end)
+    entries.sort(key=lambda e: e.effective_at)
+    return entries
 
 
 def _populate_calendar_context(request, workspace, view_type, target_date, context):
@@ -839,13 +860,17 @@ def _month_view_data(request, workspace, target_date, context):
     # Widen by ±1 day to handle timezone boundary shifts
     first_day = weeks[0][0] - timedelta(days=1)
     last_day = weeks[-1][6] + timedelta(days=1)
-    platform_posts = (
+    platform_posts = _with_tweets(
+        workspace,
         _get_filtered_platform_posts(workspace, request)
         .filter(
             effective_at__date__gte=first_day,
             effective_at__date__lte=last_day,
         )
-        .order_by("effective_at")
+        .order_by("effective_at"),
+        first_day,
+        last_day,
+        display_tz,
     )
 
     # Also include drafts without scheduled_at for the current month
@@ -937,13 +962,17 @@ def _week_view_data(request, workspace, target_date, context):
     week_days = [monday + timedelta(days=i) for i in range(7)]
 
     # Widen query by ±1 day to handle timezone boundary shifts
-    platform_posts = list(
+    platform_posts = _with_tweets(
+        workspace,
         _get_filtered_platform_posts(workspace, request)
         .filter(
             effective_at__date__gte=week_days[0] - timedelta(days=1),
             effective_at__date__lte=week_days[6] + timedelta(days=1),
         )
-        .order_by("effective_at")
+        .order_by("effective_at"),
+        week_days[0] - timedelta(days=1),
+        week_days[6] + timedelta(days=1),
+        display_tz,
     )
 
     # Group PlatformPosts by (date, hour) in the display timezone
@@ -1012,13 +1041,17 @@ def _day_view_data(request, workspace, target_date, context):
     display_tz = zoneinfo.ZoneInfo(context.get("display_timezone", "UTC"))
 
     # Widen query by ±1 day to handle timezone boundary shifts
-    platform_posts = list(
+    platform_posts = _with_tweets(
+        workspace,
         _get_filtered_platform_posts(workspace, request)
         .filter(
             effective_at__date__gte=target_date - timedelta(days=1),
             effective_at__date__lte=target_date + timedelta(days=1),
         )
-        .order_by("effective_at")
+        .order_by("effective_at"),
+        target_date - timedelta(days=1),
+        target_date + timedelta(days=1),
+        display_tz,
     )
 
     # Group by hour in the display timezone, filtering to the target date

@@ -194,9 +194,9 @@ uses a second key; see the schedule section below.
 On a LinkedIn post's page the text is a box the owner edits in place, like a
 tweet on the Tweets page: **Save edit** stores a `PostVersion` and sets the
 text every platform version publishes, and **Cancel** puts the saved text back.
-A direct edit doesn't go to the agent; a chat message still does. Editing a
-scheduled or approved post sends it back to review, as a chat change does. A
-published post can't be edited, and the box waits while the agent makes a change.
+A direct edit doesn't go to the agent; a chat message still does. A direct
+edit to a scheduled post keeps it scheduled (phase 4, below). A published post
+can't be edited, and the box waits while the agent makes a change.
 
 Saving a direct edit of a post or a tweet queues an `EditCheck` for that exact
 text (`apps/review/edits.py`). The Mac review worker claims it, runs the checks
@@ -204,7 +204,7 @@ that need no model, and reports the warnings to `POST
 /api/v1/review/checks/{id}/result`. Beside the box the page shows "Checking
 your edit", "Checks pass", the warnings, or, after three minutes with no
 report, "Not checked yet; the Mac is offline or busy". A warning never blocks
-approval.
+scheduling.
 
 The worker claims every kind of job (chat, tweet, revision, check) with one
 call, `POST /api/v1/review/jobs/claim` (`apps/review/jobs.py`): one call every 5
@@ -215,6 +215,49 @@ Deploy order: run migration `review.0007_edit_check` (it only adds a table),
 deploy the hub, then update the content engine on the Mac. Either side can go
 first: the old worker keeps using the older claim calls, and the new worker
 falls back to them until the hub has the new call.
+
+## Schedule replaces approval — EXE-282 phase 4, 8 December 2026
+
+A **Schedule** button replaces "Approve and schedule" on LinkedIn posts and
+"Approve and post" on tweets. It opens a `<details>` panel with no script. The
+panel states the default in words and confirms it in one click, or takes a day
+and time picked with native date and time inputs, in New York time.
+
+- LinkedIn default: the time set for the post, or the next open slot on the
+  next business day or later. Slots run Monday to Friday at 12:15 p.m. New
+  York time, skip federal holidays, and allow one post a day. The same-day
+  rule is gone. Scheduling order sets posting order.
+- A picked time can be on any day, at least 10 minutes ahead. When another
+  post holds that day, the panel names it and offers **Schedule anyway**.
+- Tweet default: **Post immediately**. A picked time sets `Tweet.scheduled_at`.
+  With an X account connected, the X API posts it at that time. In the Chrome
+  fallback, the Mac can't claim it before its time.
+- A scheduled item shows "Scheduled for Wednesday, 9 December at 12:15 p.m."
+  with **Change time** and **Unschedule**. A direct edit keeps it scheduled and
+  still runs the edit check. A change the agent makes through the chat returns
+  it to review. Scheduled tweets stay editable until they post.
+- The Scheduled page lists LinkedIn posts and tweets together, read-only, each
+  linked to its review page. An alert at the top lists every post or tweet that
+  failed to publish in the last 30 days, with its title, time, reason, and a
+  review link, until it is scheduled again, unscheduled, or dismissed
+  (`apps/review/failures.py`). The Scheduled nav item shows their count.
+- The manual composer is removed: its pages, routes, and the template,
+  Unsplash, Pinterest, and TikTok pickers. The models, migrations, and every
+  service function that review, the publisher, the calendar, or the API uses
+  stay. Every `/api/v1` route the Mac calls is unchanged.
+- The hub chat: "approve" schedules at the default, "schedule ... for Friday at
+  9" schedules at that time, and "unschedule" takes a post off the calendar
+  (`POST /api/v1/review/chat/posts/{id}/schedule` and `.../unschedule`). The
+  chat calendar lists `posting_days`. `apps/review/posting_days.py` is the only
+  place that computes posting days; the content engine keeps no copy.
+- The Ideas board shows its five columns only. Cards from the upstream
+  "Unassigned" column show in Ideas; no data is deleted.
+
+Deploy order: run migration `review.0008_tweet_schedule_and_dismissed_failure`
+(it adds two nullable tweet columns, one status choice, and one table), deploy
+the hub, then update the content engine on the Mac. Either side can go first:
+with an older hub the engine's chat falls back to move and approve, and says
+that unschedule needs the hub's update.
 
 ## Content-engine handoff
 
@@ -237,9 +280,9 @@ changed source versions require editing the existing draft rather than making
 a duplicate. Preserve the journal in backups. Use one journal per hub/account.
 
 This bridge is retired. Posts reach the Review board from the content engine,
-and approval there schedules them: a post with no set time goes into the next
-open Monday-to-Friday 12:15 p.m. slot at the moment of approval
-(`apps/review/posting_days.py`). The description below records how the retired
+and Schedule there puts them on the calendar: a post with no set time goes into
+the next open Monday-to-Friday 12:15 p.m. slot, on the next business day or
+later (`apps/review/posting_days.py`). The description below records how the retired
 bridge worked.
 
 Preparation also assigns each pick its planned publishing day: picks in order

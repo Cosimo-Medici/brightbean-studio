@@ -55,14 +55,17 @@ def _scheduled(api, linkedin, owner, *, source_id, days=3):
 
 @pytest.mark.django_db
 class TestPanel:
-    def test_every_workspace_page_has_the_chat_and_new_opens_it(self, owner_client, workspace):
+    def test_every_workspace_page_has_the_chat_and_the_chat_button_opens_it(self, owner_client, workspace):
         r = owner_client.get(reverse("calendar:calendar", kwargs={"workspace_id": workspace.id}))
         html = r.content.decode()
         assert r.status_code == 200
         assert 'id="hub-chat-root"' in html
         assert reverse("review:chat_send", kwargs={"workspace_id": workspace.id}) in html
-        assert "$dispatch('open-hub-chat')" in html
-        # The old Post / Idea menu is gone; New opens the chat.
+        # The sidebar button that opens the chat is labelled Chat (EXE-282), not New.
+        button = html[html.index("$dispatch('open-hub-chat')") :]
+        button = button[: button.index("</button>")]
+        assert ">Chat</span>" in button and ">New</span>" not in button
+        # The old Post / Idea menu is gone.
         assert "Capture a content idea" not in html
 
     def test_send_stores_the_message_and_queues_it(self, owner_client, workspace, owner):

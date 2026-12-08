@@ -1,8 +1,10 @@
 # ruff: noqa: F811 - the fixtures imported from test_review are used as argument names
-"""Scheduling on approval: posting days, the next open slot, the approval step, and the backfill.
+"""Schedule: posting days, the next open slot, the Schedule step, and the backfill.
 
-Eliot, 7 December 2026: a post is scheduled only when he approves it, in the
-next open slot at that moment, unless he set a time. Runs against the real
+Eliot, 7 December 2026: a post is scheduled only when he schedules it, in the
+next open slot at that moment, unless he set a time. Eliot, 8 December 2026:
+the next open slot is on the next business day or later, and he can pick any
+other day and time instead. Runs against the real
 PostgreSQL test database. The race test uses real threads with their own
 connections, so the advisory lock is exercised, not simulated.
 """
@@ -120,36 +122,44 @@ class TestNextOpenSlot:
         _occupy(owner, bluesky, "scheduled", ny(2026, 12, 14, 12, 15))  # another account
         assert next_open_slot(linkedin, now=ny(2026, 12, 13, 15)).at == ny(2026, 12, 14, 12, 15)
 
-    def test_same_day_before_the_slot_uses_12_15(self, linkedin):
-        assert next_open_slot(linkedin, now=ny(2026, 12, 14, 9)) == OpenSlot(ny(2026, 12, 14, 12, 15))
-        # 12:04 leaves 11 minutes, more than the 10-minute minimum.
-        assert next_open_slot(linkedin, now=ny(2026, 12, 14, 12, 4)) == OpenSlot(ny(2026, 12, 14, 12, 15))
+    def test_today_is_never_the_default(self, linkedin):
+        # Monday 14 December 2026 at 9 a.m.: today's 12:15 slot is open, and the default is still Tuesday.
+        assert next_open_slot(linkedin, now=ny(2026, 12, 14, 9)) == OpenSlot(ny(2026, 12, 15, 12, 15))
+        assert next_open_slot(linkedin, now=ny(2026, 12, 14, 0, 1)).at == ny(2026, 12, 15, 12, 15)
+        assert next_open_slot(linkedin, now=ny(2026, 12, 14, 23, 59)).at == ny(2026, 12, 15, 12, 15)
 
-    def test_late_same_day_goes_out_15_minutes_after_approval(self, linkedin):
-        # 12:06 leaves 9 minutes before 12:15, so the post goes 15 minutes after approval.
-        assert next_open_slot(linkedin, now=ny(2026, 12, 14, 12, 6)) == OpenSlot(ny(2026, 12, 14, 12, 21), late=True)
-        # Seconds round up to the next minute: never sooner than 15 minutes.
-        assert next_open_slot(linkedin, now=ny(2026, 12, 14, 14, 0, 30)).at == ny(2026, 12, 14, 14, 16)
-        assert next_open_slot(linkedin, now=ny(2026, 12, 14, 17, 59)).at == ny(2026, 12, 14, 18, 14)
-
-    def test_after_the_cutoff_the_next_open_day_at_12_15(self, linkedin):
-        assert next_open_slot(linkedin, now=ny(2026, 12, 14, 18, 0)) == OpenSlot(ny(2026, 12, 15, 12, 15))
-        # Friday evening goes to Monday.
+    def test_friday_goes_to_monday(self, linkedin):
+        assert next_open_slot(linkedin, now=ny(2026, 12, 18, 9)).at == ny(2026, 12, 21, 12, 15)
         assert next_open_slot(linkedin, now=ny(2026, 12, 18, 19)).at == ny(2026, 12, 21, 12, 15)
 
-    def test_an_occupied_today_gets_no_late_slot(self, owner, linkedin):
-        _occupy(owner, linkedin, "published", ny(2026, 12, 14, 12, 15), field="published_at")
-        assert next_open_slot(linkedin, now=ny(2026, 12, 14, 13)).at == ny(2026, 12, 15, 12, 15)
+    def test_the_day_before_a_holiday_skips_it(self, linkedin):
+        # Wednesday 25 November 2026: Thursday is Thanksgiving, so the default is Friday.
+        assert next_open_slot(linkedin, now=ny(2026, 11, 25, 10)).at == ny(2026, 11, 27, 12, 15)
+
+    def test_a_post_holds_no_day_against_itself(self, owner, linkedin):
+        pp = _occupy(owner, linkedin, "scheduled", ny(2026, 12, 14, 12, 15))
+        assert next_open_slot(linkedin, now=ny(2026, 12, 13, 15)).at == ny(2026, 12, 15, 12, 15)
+        assert next_open_slot(linkedin, now=ny(2026, 12, 13, 15), exclude_post=pp.post).at == ny(2026, 12, 14, 12, 15)
 
     def test_summer_slots_are_12_15_daylight_time(self, linkedin):
         slot = next_open_slot(linkedin, now=ny(2027, 6, 7, 8)).at
-        assert slot.astimezone(dt.UTC) == dt.datetime(2027, 6, 7, 16, 15, tzinfo=dt.UTC)
+        assert slot.astimezone(dt.UTC) == dt.datetime(2027, 6, 8, 16, 15, tzinfo=dt.UTC)
 
     def test_labels(self):
         assert posting_days.when_label(ny(2026, 12, 9, 12, 15)) == "Wednesday, 9 December at 12:15 p.m."
         assert posting_days.when_label(ny(2026, 12, 9, 9, 5)) == "Wednesday, 9 December at 9:05 a.m."
-        late = OpenSlot(ny(2026, 12, 9, 14, 16), late=True)
-        assert posting_days.slot_label(late) == "today, about 15 minutes after you approve it"
+        assert posting_days.short_label(ny(2026, 12, 9, 12, 15)) == "Wednesday at 12:15 p.m."
+        assert OpenSlot(ny(2026, 12, 9, 12, 15)).late is False
+
+    def test_coming_days_skip_weekends_holidays_and_past_slots(self):
+        days = posting_days.coming_days(now=ny(2026, 11, 23, 13), count=4)
+        # Monday 23 November at 1 p.m.: Monday's slot has passed, and Thanksgiving is skipped.
+        assert days == [
+            ny(2026, 11, 24, 12, 15),
+            ny(2026, 11, 25, 12, 15),
+            ny(2026, 11, 27, 12, 15),
+            ny(2026, 11, 30, 12, 15),
+        ]
 
 
 # ---------------------------------------------------------------------------
@@ -189,42 +199,36 @@ class TestApproval:
         services.approve_and_schedule(post, owner, now=ny(2026, 12, 13, 15))
         assert post.platform_posts.get().scheduled_at == ny(2026, 12, 17, 9)
 
-    def test_a_named_time_under_ten_minutes_away_stays_a_draft(self, api, owner, workspace, linkedin):
+    def test_a_named_time_under_ten_minutes_away_takes_the_next_open_slot(self, api, owner, workspace, linkedin):
         workspace.timezone = "America/New_York"
         workspace.save(update_fields=["timezone"])
         post = _untimed(api, linkedin, "chat:named-2")
         PlatformPost.objects.filter(post=post).update(planned_at=ny(2026, 12, 14, 12, 15))
         outcomes = services.approve_and_schedule(post, owner, now=ny(2026, 12, 14, 12, 10))
         pp = post.platform_posts.get()
-        assert pp.status == "draft" and pp.scheduled_at is None
-        assert outcomes == [
-            "Eliot on LinkedIn: approved, but the time set for it, Monday, 14 December at 12:15 p.m., "
-            "is less than 10 minutes away, so it stays a draft. Pick a time in the composer."
-        ]
+        assert pp.status == "scheduled" and pp.scheduled_at == ny(2026, 12, 15, 12, 15)
+        assert outcomes == ["Eliot on LinkedIn: scheduled for Tuesday, 15 December at 12:15 p.m."]
 
     def test_only_the_linkedin_version_takes_a_slot(self, api, owner, owner_client, workspace, linkedin, bluesky):
         # The TikTok and X versions of a video are posted from Chrome, so a version on a
-        # platform outside the slot rule stays a draft with no time, as before.
+        # platform outside the slot rule stays approved with no time until a time is picked.
         post = _submit(api, linkedin, bluesky, source_id="clip:mixed-1")
         PlatformPost.objects.filter(post=post).update(planned_at=None)
         page = owner_client.get(_url("item", workspace, post)).content.decode()
-        assert "Bluesky: Nothing is scheduled. It has no set time, so approval leaves it as a draft." in page
-        assert (
-            "LinkedIn (Personal Profile): Nothing is scheduled. If you approve it, it goes into the next open slot"
-            in page
-        )
+        assert "Bluesky: The default is none: it has no set time, so pick a day and time." in page
+        assert "LinkedIn (Personal Profile): The default is the next open slot, " in page
 
         outcomes = services.approve_and_schedule(post, owner, now=ny(2026, 12, 13, 15))
         li = post.platform_posts.get(social_account=linkedin)
         bs = post.platform_posts.get(social_account=bluesky)
         assert li.status == "scheduled" and li.scheduled_at == ny(2026, 12, 14, 12, 15)
-        assert bs.status == "draft" and bs.scheduled_at is None
-        assert "Eliot on Bluesky: approved, but it has no set time, so it stays a draft." in outcomes[1]
+        assert bs.status == "approved" and bs.scheduled_at is None
+        assert outcomes[1] == "Eliot on Bluesky: approved, with no time. Pick a day and time to schedule it."
 
-    def test_late_approval_goes_out_the_same_day(self, api, owner, linkedin):
+    def test_an_afternoon_approval_goes_to_the_next_business_day(self, api, owner, linkedin):
         post = _untimed(api, linkedin, "chat:late-1")
         services.approve_and_schedule(post, owner, now=ny(2026, 12, 14, 15, 30))
-        assert post.platform_posts.get().scheduled_at == ny(2026, 12, 14, 15, 45)
+        assert post.platform_posts.get().scheduled_at == ny(2026, 12, 15, 12, 15)
 
     def test_without_permission_to_schedule_nothing_is_scheduled(self, api, owner, linkedin):
         post = _untimed(api, linkedin, "chat:no-perm")
@@ -303,12 +307,8 @@ class TestOnScreen:
         slot = next_open_slot(linkedin)
         label = posting_days.slot_label(slot, "America/New_York")
         page = owner_client.get(_url("item", workspace, post)).content.decode()
-        assert (
-            posting_days.sentence(
-                f"Nothing is scheduled. If you approve it, it goes into the next open slot, which is {label}"
-            )
-            in page
-        )
+        assert posting_days.sentence(f"The default is the next open slot, {label}") in page
+        assert f"Schedule for {posting_days.short_label(slot.at)}" in page
         token = services.state_token(post)
 
         # Another approval takes that day.
@@ -319,7 +319,7 @@ class TestOnScreen:
         r = owner_client.get(_url("live", workspace, post), {"since": token, "v": "1"})
         assert r.status_code == 200
         new_label = posting_days.slot_label(next_open_slot(linkedin), "America/New_York")
-        assert new_label != label and posting_days.sentence(f"which is {new_label}") in r.content.decode()
+        assert new_label != label and posting_days.sentence(f"next open slot, {new_label}") in r.content.decode()
 
     def test_the_item_page_states_a_named_time_as_set_not_scheduled(self, api, owner_client, workspace, linkedin):
         workspace.timezone = "America/New_York"
@@ -332,17 +332,14 @@ class TestOnScreen:
         )
         PlatformPost.objects.filter(post=post).update(planned_at=at)
         page = owner_client.get(_url("item", workspace, post)).content.decode()
-        assert (
-            "Nothing is scheduled. If you approve it, it goes out on "
-            f"{posting_days.when_label(at)}, the time set for it." in page
-        )
+        assert f"The default is {posting_days.when_label(at)}, the time set for it." in page
 
     def test_the_board_shows_no_date_on_an_untimed_post(self, api, owner_client, workspace, linkedin):
         post = _untimed(api, linkedin, "chat:board-1")
         html = owner_client.get(_url("board", workspace)).content.decode()
         card = html[html.index(f'data-item="{post.id}"') :]
         card = card[: card.index("</a>")]
-        assert "Not scheduled. Approval takes the next open slot" in card
+        assert "Not scheduled. Schedule takes the next open slot" in card
         assert "Proposed" not in html
 
     def test_the_calendar_gives_no_slot_to_an_untimed_post_and_lists_the_next_open_slot(

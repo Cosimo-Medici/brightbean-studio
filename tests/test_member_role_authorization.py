@@ -20,7 +20,6 @@ import io
 import shutil
 import tempfile
 from datetime import timedelta
-from pathlib import Path
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
@@ -30,8 +29,7 @@ from django.utils import timezone
 from apps.accounts.models import User
 from apps.approvals.models import PostComment
 from apps.calendar.models import Queue, QueueEntry
-from apps.composer.models import ContentCategory, PlatformPost, Post, PostMedia, PostTemplate, Tag
-from apps.media_library.models import MediaAsset
+from apps.composer.models import ContentCategory, PlatformPost, Post, PostTemplate, Tag
 from apps.media_library.validators import sniff_mime
 from apps.members.models import CustomRole, OrgMembership, WorkspaceMembership
 from apps.notifications.models import EventType, Notification
@@ -156,182 +154,14 @@ class WorkspaceSettingsTests(RoleAuthorizationBase):
 # ---------------------------------------------------------------------------
 
 
-class ComposerMediaTests(RoleAuthorizationBase):
-    def test_viewer_cannot_upload_to_another_authors_post(self):
-        post, pp = self._post(status="approved")
-        self._as("viewer")
-        upload = SimpleUploadedFile("a.png", PNG_1PX, content_type="image/png")
-
-        response = self.client.post(
-            reverse("composer:upload_media_post", kwargs={"workspace_id": self.ws.id, "post_id": post.id}),
-            {"file": upload},
-        )
-
-        pp.refresh_from_db()
-        assert response.status_code == 403
-        assert not MediaAsset.objects.filter(workspace=self.ws).exists()
-        assert not PostMedia.objects.filter(post=post).exists()
-        assert pp.status == "approved"
-
-    def test_contributor_can_upload_to_own_post_but_not_anothers(self):
-        contributor = self._as("contributor")
-        own, _ = self._post(author=contributor)
-        theirs, _ = self._post()
-
-        def upload(post):
-            return self.client.post(
-                reverse("composer:upload_media_post", kwargs={"workspace_id": self.ws.id, "post_id": post.id}),
-                {"file": SimpleUploadedFile("a.png", PNG_1PX, content_type="image/png")},
-            )
-
-        assert upload(own).status_code == 200
-        assert upload(theirs).status_code == 403
-        assert PostMedia.objects.filter(post=own).count() == 1
-        assert not PostMedia.objects.filter(post=theirs).exists()
-
-    def test_composer_upload_refuses_html_whatever_it_claims(self):
-        self.client.force_login(self.author)
-
-        response = self.client.post(
-            reverse("composer:upload_media", kwargs={"workspace_id": self.ws.id}),
-            {"file": SimpleUploadedFile("probe.html", HTML_PAGE, content_type="image/png")},
-        )
-
-        assert response.status_code == 400
-        assert not MediaAsset.objects.filter(workspace=self.ws).exists()
-
-    def test_composer_upload_stores_under_the_sniffed_extension(self):
-        self.client.force_login(self.author)
-
-        response = self.client.post(
-            reverse("composer:upload_media", kwargs={"workspace_id": self.ws.id}),
-            {"file": SimpleUploadedFile("probe.html", PNG_1PX, content_type="text/html")},
-        )
-
-        asset = MediaAsset.objects.get(workspace=self.ws)
-        assert response.status_code == 200
-        assert Path(asset.file.name).suffix == ".png"
-        assert asset.mime_type == "image/png"
-        assert asset.filename == "probe.html"
-
-    def test_viewer_cannot_attach_or_remove_media(self):
-        post, _ = self._post()
-        asset = MediaAsset.objects.create(
-            organization=self.org,
-            workspace=self.ws,
-            file=SimpleUploadedFile("a.png", PNG_1PX),
-            filename="a.png",
-            media_type=MediaAsset.MediaType.IMAGE,
-        )
-        attachment = PostMedia.objects.create(post=post, media_asset=asset, position=1)
-        self._as("viewer")
-
-        attach = self.client.post(
-            reverse("composer:attach_media", kwargs={"workspace_id": self.ws.id, "post_id": post.id}),
-            {"media_asset_id": str(asset.id)},
-        )
-        remove = self.client.post(
-            reverse(
-                "composer:remove_media",
-                kwargs={"workspace_id": self.ws.id, "post_id": post.id, "media_id": attachment.id},
-            )
-        )
-
-        assert attach.status_code == 403
-        assert remove.status_code == 403
-        assert PostMedia.objects.filter(id=attachment.id).exists()
-
-    def test_viewer_cannot_upload_a_thumbnail(self):
-        self._as("viewer")
-
-        response = self.client.post(
-            reverse("composer:thumbnail_upload", kwargs={"workspace_id": self.ws.id}),
-            {"file": SimpleUploadedFile("t.png", PNG_1PX, content_type="image/png")},
-        )
-
-        assert response.status_code == 403
-        assert not MediaAsset.objects.filter(workspace=self.ws).exists()
-
-
 # ---------------------------------------------------------------------------
 # Report 3 — per-account status transitions
 # ---------------------------------------------------------------------------
 
 
-class TransitionTests(RoleAuthorizationBase):
-    def _transition(self, post, pp, target):
-        return self.client.post(
-            reverse(
-                "composer:transition_platform_post",
-                kwargs={"workspace_id": self.ws.id, "post_id": post.id, "platform_post_id": pp.id},
-            ),
-            {"target_status": target},
-        )
-
-    def test_viewer_and_client_cannot_unschedule_another_authors_post(self):
-        post, pp = self._post(status="scheduled")
-        for role in ("viewer", "client", "contributor"):
-            with self.subTest(role=role):
-                self._as(role)
-
-                response = self._transition(post, pp, "draft")
-
-                pp.refresh_from_db()
-                assert response.status_code == 403
-                assert pp.status == "scheduled"
-
-    def test_nobody_can_mark_a_post_published_by_hand(self):
-        post, pp = self._post(status="publishing")
-        self.client.force_login(self.author)
-
-        for target in ("published", "failed"):
-            response = self._transition(post, pp, target)
-            pp.refresh_from_db()
-            assert response.status_code == 400
-            assert pp.status == "publishing"
-            assert pp.published_at is None
-
-    def test_author_can_still_move_own_post_to_draft(self):
-        post, pp = self._post(status="scheduled")
-        self.client.force_login(self.author)
-
-        response = self._transition(post, pp, "draft")
-
-        pp.refresh_from_db()
-        assert response.status_code == 200
-        assert pp.status == "draft"
-
-
 # ---------------------------------------------------------------------------
 # Report 4 — post deletion
 # ---------------------------------------------------------------------------
-
-
-class PostDeleteTests(RoleAuthorizationBase):
-    def _delete(self, post):
-        return self.client.post(
-            reverse("composer:post_delete", kwargs={"workspace_id": self.ws.id, "post_id": post.id})
-        )
-
-    def test_viewer_client_and_contributor_cannot_delete_another_authors_post(self):
-        for status in ("scheduled", "published"):
-            post, pp = self._post(status=status)
-            for role in ("viewer", "client", "contributor"):
-                with self.subTest(status=status, role=role):
-                    self._as(role, email=f"{role}-{status}@x.test")
-
-                    response = self._delete(post)
-
-                    assert response.status_code == 403
-                    assert Post.objects.filter(id=post.id).exists()
-                    assert PlatformPost.objects.filter(id=pp.id).exists()
-
-    def test_contributor_can_delete_own_post(self):
-        contributor = self._as("contributor")
-        post, _ = self._post(author=contributor)
-
-        assert self._delete(post).status_code == 204
-        assert not Post.objects.filter(id=post.id).exists()
 
 
 # ---------------------------------------------------------------------------
@@ -556,61 +386,6 @@ class CommentTests(RoleAuthorizationBase):
 # ---------------------------------------------------------------------------
 
 
-class PendingMediaRemovalTests(RoleAuthorizationBase):
-    def _asset(self, uploaded_by):
-        return MediaAsset.objects.create(
-            organization=self.org,
-            workspace=self.ws,
-            uploaded_by=uploaded_by,
-            file=SimpleUploadedFile("a.png", PNG_1PX),
-            filename="a.png",
-            media_type=MediaAsset.MediaType.IMAGE,
-        )
-
-    def _remove(self, asset_id):
-        return self.client.post(
-            reverse("composer:remove_pending_media", kwargs={"workspace_id": self.ws.id, "asset_id": asset_id})
-        )
-
-    def _set_pending(self, *asset_ids):
-        session = self.client.session
-        session[f"pending_media_{self.ws.id}"] = [str(a) for a in asset_ids]
-        session.save()
-
-    def test_contributor_cannot_delete_a_teammates_asset_by_id(self):
-        theirs = self._asset(self.author)
-        self._as("contributor")
-
-        self._remove(theirs.id)
-
-        assert MediaAsset.objects.filter(id=theirs.id).exists()
-
-    def test_a_library_asset_picked_as_pending_is_only_unqueued(self):
-        contributor = self._as("contributor")
-        mine = self._asset(contributor)
-        post, _ = self._post()
-        PostMedia.objects.create(post=post, media_asset=mine, position=1)
-        self._set_pending(mine.id)
-
-        self._remove(mine.id)
-
-        assert MediaAsset.objects.filter(id=mine.id).exists()
-        assert PostMedia.objects.filter(post=post, media_asset=mine).exists()
-        assert str(mine.id) not in self.client.session[f"pending_media_{self.ws.id}"]
-
-    def test_own_fresh_upload_is_still_deleted(self):
-        self._as("contributor")
-        self.client.post(
-            reverse("composer:upload_media", kwargs={"workspace_id": self.ws.id}),
-            {"file": SimpleUploadedFile("a.png", PNG_1PX, content_type="image/png")},
-        )
-        asset = MediaAsset.objects.get(workspace=self.ws)
-
-        self._remove(asset.id)
-
-        assert not MediaAsset.objects.filter(id=asset.id).exists()
-
-
 class MentionVisibilityTests(RoleAuthorizationBase):
     def setUp(self):
         super().setUp()
@@ -647,119 +422,6 @@ class MentionVisibilityTests(RoleAuthorizationBase):
         assert self._client_mentions().count() == 1
 
 
-class TransitionFollowUpTests(RoleAuthorizationBase):
-    def _transition(self, post, pp, target):
-        return self.client.post(
-            reverse(
-                "composer:transition_platform_post",
-                kwargs={"workspace_id": self.ws.id, "post_id": post.id, "platform_post_id": pp.id},
-            ),
-            {"target_status": target},
-        )
-
-    def test_a_draft_cannot_skip_required_approval(self):
-        self.ws.approval_workflow_mode = Workspace.ApprovalWorkflowMode.REQUIRED_INTERNAL_AND_CLIENT
-        self.ws.save(update_fields=["approval_workflow_mode"])
-        post, pp = self._post(status="draft")
-        self.client.force_login(self.author)
-
-        for target in ("scheduled", "publishing"):
-            response = self._transition(post, pp, target)
-            pp.refresh_from_db()
-            assert response.status_code == 400
-            assert pp.status == "draft"
-
-    def test_an_approved_post_can_still_be_scheduled_under_required_approval(self):
-        self.ws.approval_workflow_mode = Workspace.ApprovalWorkflowMode.REQUIRED_INTERNAL
-        self.ws.save(update_fields=["approval_workflow_mode"])
-        post, pp = self._post(status="approved", proposed_publish_at=timezone.now() + timedelta(days=3))
-        self.client.force_login(self.author)
-
-        response = self._transition(post, pp, "scheduled")
-
-        pp.refresh_from_db()
-        assert response.status_code == 200
-        assert pp.status == "scheduled"
-
-    def test_moving_to_draft_frees_the_schedule_and_the_queue_slot(self):
-        when = timezone.now() + timedelta(days=2)
-        post, pp = self._post(status="scheduled", scheduled_at=when)
-        PlatformPost.objects.filter(id=pp.id).update(scheduled_at=when)
-        queue = Queue.objects.create(workspace=self.ws, name="Q", social_account=self.account)
-        entry = QueueEntry.objects.create(queue=queue, post=post, position=1, assigned_slot_datetime=when)
-        self.client.force_login(self.author)
-
-        response = self._transition(post, pp, "draft")
-
-        pp.refresh_from_db()
-        post.refresh_from_db()
-        assert response.status_code == 200
-        assert pp.status == "draft"
-        assert pp.scheduled_at is None
-        assert post.scheduled_at is None
-        assert not QueueEntry.objects.filter(id=entry.id).exists()
-        # The intended time survives as the draft-stage proposal.
-        assert post.proposed_publish_at == when
-
-    def test_drafting_then_rescheduling_restores_a_time_the_publisher_can_see(self):
-        from apps.publisher.engine import PublishEngine
-
-        when = timezone.now() + timedelta(days=2)
-        post, pp = self._post(status="scheduled", scheduled_at=when)
-        PlatformPost.objects.filter(id=pp.id).update(scheduled_at=when)
-        self.client.force_login(self.author)
-
-        assert self._transition(post, pp, "draft").status_code == 200
-        response = self._transition(post, pp, "scheduled")
-
-        pp.refresh_from_db()
-        post.refresh_from_db()
-        assert response.status_code == 200
-        assert pp.status == "scheduled"
-        assert pp.scheduled_at == when
-        assert post.scheduled_at == when
-        assert post.proposed_publish_at is None
-        # Once due, the publisher's own query must find it.
-        PlatformPost.objects.filter(id=pp.id).update(scheduled_at=timezone.now() - timedelta(minutes=1))
-        assert pp.id in {due.id for due in PublishEngine()._get_due_platform_posts()}
-
-    def test_scheduling_with_no_time_anywhere_is_refused(self):
-        post, pp = self._post(status="draft")
-        self.client.force_login(self.author)
-
-        response = self._transition(post, pp, "scheduled")
-
-        pp.refresh_from_db()
-        assert response.status_code == 400
-        assert pp.status == "draft"
-
-    def test_drafting_one_child_keeps_a_siblings_inherited_time(self):
-        # The chip's schedule path commits a child without its own time; it
-        # publishes at the parent's. Drafting a sibling must not clear that.
-        when = timezone.now() + timedelta(days=2)
-        post = Post.objects.create(workspace=self.ws, author=self.author, caption="hi", scheduled_at=when)
-        other = SocialAccount.objects.create(
-            workspace=self.ws,
-            platform="threads",
-            account_platform_id="th-1",
-            account_name="Brand threads",
-            connection_status=SocialAccount.ConnectionStatus.CONNECTED,
-        )
-        leaning = PlatformPost.objects.create(post=post, social_account=other, status="scheduled")
-        drafted = PlatformPost.objects.create(
-            post=post, social_account=self.account, status="scheduled", scheduled_at=when
-        )
-        self.client.force_login(self.author)
-
-        response = self._transition(post, drafted, "draft")
-
-        post.refresh_from_db()
-        leaning.refresh_from_db()
-        assert response.status_code == 200
-        assert leaning.scheduled_at is None
-        assert post.scheduled_at == when
-
-
 class SharedContentTests(RoleAuthorizationBase):
     def setUp(self):
         super().setUp()
@@ -775,13 +437,9 @@ class SharedContentTests(RoleAuthorizationBase):
         post, _ = self._post()
         self._as("viewer")
 
+        # The composer's template, preview, and clone routes are gone (EXE-282); tag creation stays for the Ideas board.
         responses = {
-            "save_as_template": self.client.post(
-                self._url("save_as_template", post_id=post.id), {"template_name": "Mine"}
-            ),
             "tag_create": self.client.post(self._url("tag_create"), {"name": "launch"}),
-            "preview": self.client.post(self._url("preview"), {"caption": "x"}),
-            "clone_post": self.client.post(self._url("clone_post", post_id=post.id)),
         }
 
         assert {name: r.status_code for name, r in responses.items()} == dict.fromkeys(responses, 403)
@@ -832,17 +490,6 @@ class WorkspaceSettingsPermissionTests(RoleAuthorizationBase):
 
 
 class PostDeleteInputTests(RoleAuthorizationBase):
-    def test_malformed_account_id_is_a_400_not_a_500(self):
-        post, _ = self._post()
-        self.client.force_login(self.author)
-
-        response = self.client.post(
-            reverse("composer:post_delete", kwargs={"workspace_id": self.ws.id, "post_id": post.id}) + "?account=abc"
-        )
-
-        assert response.status_code == 400
-        assert Post.objects.filter(id=post.id).exists()
-
     def test_bulk_delete_needs_create_posts_even_for_own_posts(self):
         # A former contributor downgraded to viewer still authors their old posts.
         viewer = self._as("viewer")
@@ -864,73 +511,6 @@ class ApprovalWorkflowGateTests(RoleAuthorizationBase):
         self.ws.approval_workflow_mode = Workspace.ApprovalWorkflowMode.REQUIRED_INTERNAL
         self.ws.save(update_fields=["approval_workflow_mode"])
         self.when = (timezone.now() + timedelta(days=30)).replace(microsecond=0)
-
-    def _save(self, action, post=None, **extra):
-        url = (
-            reverse("composer:save_post_edit", kwargs={"workspace_id": self.ws.id, "post_id": post.id})
-            if post
-            else reverse("composer:save_post", kwargs={"workspace_id": self.ws.id})
-        )
-        data = {
-            "action": action,
-            "caption": "hi",
-            "tags": "",
-            "selected_accounts": str(self.account.id),
-            "scheduled_date": "2027-09-01",
-            "scheduled_time": "09:00",
-            **extra,
-        }
-        return self.client.post(url, data)
-
-    def test_contributor_cannot_schedule_or_queue_an_unreviewed_draft(self):
-        contributor = self._as("contributor")
-        post, pp = self._post(author=contributor)
-
-        for action in ("schedule", "add_to_queue", "add_to_queue_priority", "publish_now"):
-            response = self._save(action, post)
-            pp.refresh_from_db()
-            assert response.status_code in (400, 403), action
-            assert pp.status == "draft", action
-
-    def test_a_new_post_cannot_be_created_already_scheduled(self):
-        self._as("contributor")
-
-        response = self._save("schedule")
-
-        assert response.status_code == 400
-        assert not Post.objects.filter(workspace=self.ws, caption="hi").exists()
-
-    def test_manager_cannot_skip_review_either(self):
-        post, pp = self._post()
-        self.client.force_login(self.author)
-
-        response = self._save("publish_now", post)
-
-        pp.refresh_from_db()
-        assert response.status_code == 400
-        assert pp.status == "draft"
-
-    def test_an_approved_post_is_scheduled_by_its_author(self):
-        contributor = self._as("contributor")
-        post, pp = self._post(status="approved", author=contributor)
-
-        response = self._save("schedule", post)
-
-        pp.refresh_from_db()
-        assert response.status_code in (200, 204, 302)
-        assert pp.status == "scheduled"
-
-    def test_optional_review_still_lets_a_contributor_schedule(self):
-        self.ws.approval_workflow_mode = Workspace.ApprovalWorkflowMode.OPTIONAL
-        self.ws.save(update_fields=["approval_workflow_mode"])
-        contributor = self._as("contributor")
-        post, pp = self._post(author=contributor)
-
-        response = self._save("schedule", post)
-
-        pp.refresh_from_db()
-        assert response.status_code in (200, 204, 302)
-        assert pp.status == "scheduled"
 
     def test_calendar_drop_and_bulk_publish_cannot_promote_a_draft(self):
         post, pp = self._post()

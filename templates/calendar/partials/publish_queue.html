@@ -18,10 +18,6 @@ Shows all scheduled platform posts grouped by date. Loaded via HTMX into #tab-co
         <div class="space-y-4">
             {% for pp in group.list %}
             <div class="flex gap-4">
-                <!-- Bulk-select checkbox -->
-                <div class="flex items-center shrink-0 pt-3">
-                    {% if pp.is_bulk_selectable %}{% include "calendar/partials/_select_checkbox.html" with pp_id=pp.id extra_class="row-select-box" %}{% endif %}
-                </div>
                 <!-- Left: time + source -->
                 <div class="w-20 shrink-0 pt-3 text-right">
                     <div class="text-sm font-semibold text-stone-700 tabular-nums">
@@ -35,7 +31,7 @@ Shows all scheduled platform posts grouped by date. Loaded via HTMX into #tab-co
 
                 <!-- Right: post card -->
                 <div x-data class="flex-1 bg-white rounded-xl border border-stone-200 hover:border-stone-300 transition-colors group">
-                    <div class="p-4 cursor-pointer" @click="window.location='{% url 'composer:compose_edit' workspace_id=workspace.id post_id=pp.post_id %}?account={{ pp.social_account_id }}'">
+                    <div class="p-4 cursor-pointer" @click="window.location='{{ pp.review_url }}'">
                         <!-- Channel info -->
                         <div class="flex items-center gap-2 mb-2">
                             <span class="w-6 h-6 rounded-md flex items-center justify-center">
@@ -48,7 +44,7 @@ Shows all scheduled platform posts grouped by date. Loaded via HTMX into #tab-co
 
                         <!-- Title / caption -->
                         <p class="text-sm text-stone-600 leading-relaxed">
-                            {{ pp.post.title|default:pp.post.caption_snippet|default:"(no caption)" }}
+                            {{ pp.calendar_title }}
                         </p>
 
                         <!-- Media thumbnails -->
@@ -89,12 +85,7 @@ Shows all scheduled platform posts grouped by date. Loaded via HTMX into #tab-co
                             {{ pp.post.created_at|timesince }} ago
                         </span>
                         <div class="flex items-center gap-1.5">
-                            <a href="{% url 'composer:compose_edit' workspace_id=workspace.id post_id=pp.post_id %}?account={{ pp.social_account_id }}&action=publish_now"
-                               class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-full border border-stone-200 text-stone-600 hover:border-stone-300 hover:text-stone-800 transition-colors">
-                                <svg class="w-3.5 h-3.5 rotate-90" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/></svg>
-                                Publish
-                            </a>
-                            {% include "calendar/partials/_post_actions_menu.html" with post_id=pp.post_id account_id=pp.social_account_id %}
+                            <a href="{{ pp.review_url }}" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-full border border-stone-200 text-stone-600 hover:border-stone-300 hover:text-stone-800 transition-colors">Open</a>
                         </div>
                     </div>
                 </div>
@@ -112,15 +103,9 @@ Shows all scheduled platform posts grouped by date. Loaded via HTMX into #tab-co
             <svg class="w-7 h-7 text-stone-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
         </div>
         <p class="text-sm font-medium text-stone-500 mb-1">No queued posts</p>
-        <p class="text-xs text-stone-400 mb-5 max-w-[240px] mx-auto">Queued posts will appear here when you queue them</p>
-        <a href="{% url 'composer:compose' workspace_id=workspace.id %}"
-           class="inline-flex items-center gap-1.5 px-5 py-1.5 text-sm font-semibold text-orange-600 bg-orange-50 border border-orange-200 rounded-full hover:bg-orange-100 hover:border-orange-300 active:bg-orange-100 transition-all duration-150">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
-            Create Post
-        </a>
+        <p class="text-xs text-stone-400 mb-5 max-w-[240px] mx-auto">Posts appear here when you schedule them</p>
     </div>
     {% endif %}
     {% endif %}
 </div>
 
-{% include "calendar/partials/_delete_post_modal.html" %}

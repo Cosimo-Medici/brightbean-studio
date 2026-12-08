@@ -8,7 +8,8 @@ answer them. Scopes:
 * Either scope — ``GET /rules``, ``GET`` and ``POST /items/{id}/thread``.
 * ``claim_revisions`` — the workspace chat: ``POST /chat/claim``, ``/complete``,
   ``/fail``, ``POST /chat/messages``, ``GET /chat/calendar``, and the post
-  actions ``POST /chat/posts/{id}/move``, ``/revise``, ``/approve``, ``/remove``.
+  actions ``POST /chat/posts/{id}/move``, ``/revise``, ``/approve``, ``/remove``,
+  ``/schedule``, and ``/unschedule``. ``/approve`` schedules at the default.
   Each action names the chat request it carries out and runs as the person who
   sent it, with that person's permissions.
 * ``submit_content`` — ``POST /ideas`` puts a research batch on the Ideas board.
@@ -618,6 +619,38 @@ def chat_approve(request, post_id: uuid.UUID, payload: ChatActionIn):
         _raise(exc)
     log_audit_entry(request, action="review.chat.approve", target_id=post.id, status_code=200)
     return {"outcomes": outcomes, "item": item_payload(Post.objects.get(id=post.id))}
+
+
+class ChatScheduleIn(ChatActionIn):
+    at: dt.datetime | None = None
+
+
+@router.post("/chat/posts/{post_id}/schedule", response=dict, summary="Schedule a post, at the default or a time")
+def chat_schedule(request, post_id: uuid.UUID, payload: ChatScheduleIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    _, user, perms = _acting(request, payload.request_id)
+    post = _get_post(request, post_id)
+    try:
+        outcomes = chat.schedule_post(post, user=user, perms=perms, at=payload.at)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.chat.schedule", target_id=post.id, status_code=200)
+    return {"outcomes": outcomes, "item": item_payload(Post.objects.get(id=post.id))}
+
+
+@router.post("/chat/posts/{post_id}/unschedule", response=dict, summary="Take a post off the schedule")
+def chat_unschedule(request, post_id: uuid.UUID, payload: ChatActionIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    _, user, _ = _acting(request, payload.request_id)
+    post = _get_post(request, post_id)
+    try:
+        outcome = chat.unschedule_post(post, user=user)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.chat.unschedule", target_id=post.id, status_code=200)
+    return {"outcome": outcome, "item": item_payload(Post.objects.get(id=post.id))}
 
 
 @router.post("/chat/posts/{post_id}/remove", response=dict, summary="Take a post off the calendar")

@@ -1,0 +1,42 @@
+{% comment %}
+The Schedule panel. It opens under the button with no script: a <details> element.
+One click confirms the default. The second form takes a day and time in New York time.
+Context: label, action_url, disabled, secondary, panel (notes, default_button, pick_date,
+pick_time, min_date, taken, open).
+{% endcomment %}
+<details class="review-schedule" data-schedule-panel{% if panel.open %} open{% endif %}>
+    <summary class="review-btn{% if not secondary %} primary{% endif %}{% if disabled %} is-disabled{% endif %}" data-schedule
+             {% if disabled %}title="Available when the agent finishes the change"{% endif %}>{{ label }}</summary>
+    <div class="review-schedule-panel" role="group" aria-label="{{ label }}">
+        {% if disabled %}
+        <p class="text-xs text-stone-600">The agent is changing this post. You can schedule it when the change arrives.</p>
+        {% else %}
+        <p class="text-xs text-stone-600" data-slots>{% for note in panel.notes %}{{ note }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</p>
+        {% if panel.default_button %}
+        <form method="post" action="{{ action_url }}">
+            {% csrf_token %}
+            <input type="hidden" name="when" value="default">
+            <button type="submit" class="review-btn primary w-full"{% if not secondary %} data-approve{% endif %} data-schedule-default>{{ panel.default_button }}</button>
+        </form>
+        {% endif %}
+        <form method="post" action="{{ action_url }}" class="review-schedule-pick" data-schedule-pick>
+            {% csrf_token %}
+            <input type="hidden" name="when" value="pick">
+            <p class="text-xs font-semibold text-stone-700">Or pick a day and time (New York time)</p>
+            <div class="flex gap-2">
+                <label class="flex-1 text-xs text-stone-600">Day
+                    <input type="date" name="date" class="review-input" value="{{ panel.pick_date }}" min="{{ panel.min_date }}" required>
+                </label>
+                <label class="flex-1 text-xs text-stone-600">Time
+                    <input type="time" name="time" class="review-input" value="{{ panel.pick_time }}" step="60" required>
+                </label>
+            </div>
+            {% if panel.taken %}
+            <p class="text-xs text-amber-800" data-taken>{{ panel.taken }} Schedule anyway, or pick another day.</p>
+            <input type="hidden" name="confirm" value="1">
+            {% endif %}
+            <button type="submit" class="review-btn w-full" data-schedule-at>{% if panel.taken %}Schedule anyway{% else %}Schedule at this time{% endif %}</button>
+        </form>
+        {% endif %}
+    </div>
+</details>

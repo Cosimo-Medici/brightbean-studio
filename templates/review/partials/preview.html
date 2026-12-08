@@ -63,8 +63,7 @@
                 <button type="reset" class="review-btn" data-edit-cancel>Cancel</button>
                 <button type="submit" class="review-btn" data-edit-save>Save edit</button>
             </div>
-            <p class="mt-2 text-xs text-amber-700" data-edit-unsaved hidden>Your edit isn't saved. Save it or cancel it before you approve.</p>
-            {% if edit_reopens %}<p class="mt-2 text-xs text-stone-500" data-edit-reopens>This post is scheduled. Saving an edit takes it off the schedule and back to review, and you approve it again.</p>{% endif %}
+            <p class="mt-2 text-xs text-amber-700" data-edit-unsaved hidden>Your edit isn't saved. Save it or cancel it before you schedule.</p>
             {% if edit_note %}<p class="mt-2 text-xs font-semibold text-stone-700" data-edit-note>{{ edit_note }}</p>{% endif %}
             {% url 'review:item_check' workspace_id=workspace.id post_id=post.id as check_url %}
             {% include "review/partials/edit_check.html" with check=check check_id="review-edit-check" check_url=check_url %}

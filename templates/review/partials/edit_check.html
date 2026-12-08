@@ -1,6 +1,6 @@
 {% comment %}
 The Mac's checks on the owner's last direct edit. While the Mac hasn't reported, this element reloads itself:
-every 3 seconds while the check is new, and every 15 seconds once the Mac is late. A warning never blocks approval.
+every 3 seconds while the check is new, and every 15 seconds once the Mac is late. A warning never blocks Schedule.
 {% endcomment %}
 <div id="{{ check_id }}" class="edit-check{% if check %} edit-check-{{ check.state }}{% endif %}" role="status" aria-live="polite"
      data-edit-check="{% if check %}{{ check.state }}{% else %}none{% endif %}"

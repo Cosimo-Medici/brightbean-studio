@@ -3,14 +3,15 @@
 The worker on the owner's Mac researches stories, writes a tweet for each, and
 submits them here with their background. On the Tweets page the owner reads
 each tweet beside the story, the fact and its source, and the checked facts.
-The owner can edit the text, ask the agent for a change, approve, or discard.
+The owner can edit the text, ask the agent for a change, schedule, or discard.
 
-An approved tweet posts through the X API when the workspace has a connected X
-account: approval creates a hub post for that account, scheduled now, and the
-publish engine sends it within 15 seconds. The tweet reads the hub post's
-result. With no connected X account, the approved tweet waits for the Mac,
-which claims it, posts it through the owner's own browser, and reports the
-outcome.
+Schedule posts a tweet immediately by default, or at a day and time the owner
+picks (EXE-282). With a connected X account, the hub creates a hub post for
+that account, scheduled at that time, and the publish engine sends it. The
+tweet reads the hub post's result. With no connected X account, the tweet
+waits for the Mac, which claims it at its time, posts it through the owner's
+own browser, and reports the outcome. A scheduled tweet stays editable until
+it posts.
 """
 
 from __future__ import annotations
@@ -35,8 +36,12 @@ MAX_BATCH = 10
 MAX_IMAGE_BYTES = 3 * 1024 * 1024
 PNG = b"\x89PNG\r\n\x1a\n"
 LINK = re.compile(r"https?://\S+")
-# The owner can edit, change, approve, and discard a tweet in these states.
-EDITABLE = (S.REVIEW, S.FAILED)
+# The owner can edit, change, schedule, and discard a tweet in these states.
+EDITABLE = (S.REVIEW, S.FAILED, S.SCHEDULED)
+# Schedule or Unschedule leave a tweet in one of these states.
+SCHEDULABLE = (S.REVIEW, S.FAILED, S.SCHEDULED)
+# A picked time must be at least this far ahead, as for LinkedIn posts.
+MINIMUM_SCHEDULE_LEAD = dt.timedelta(minutes=10)
 
 
 def weighted_length(text: str) -> int:
@@ -129,30 +134,42 @@ def expire_stale(workspace) -> int:
     mid-step, and the hub can't tell whether the tweet went out.
     """
     sync_from_hub(workspace)
+    now = timezone.now()
     return Tweet.objects.filter(
-        workspace=workspace, status=S.POSTING, platform_post__isnull=True, claim_expires_at__lt=timezone.now()
+        workspace=workspace, status=S.POSTING, platform_post__isnull=True, claim_expires_at__lt=now
     ).update(
         status=S.FAILED,
+        failed_at=now,
         failure_reason=(
             "The Mac started posting this tweet and didn't report back. "
             "Look at your X profile before you try again, because it might have posted."
         ),
         claim_token=None,
-        updated_at=timezone.now(),
+        updated_at=now,
     )
 
 
 def claim_next(workspace) -> tuple[str, Tweet] | None:
-    """The Mac's next job: ``("post", tweet)`` for an approved tweet, or ``("rewrite", tweet)`` for a requested change."""
+    """The Mac's next job: ``("post", tweet)`` or ``("rewrite", tweet)``.
+
+    A post job is an approved tweet, or a scheduled tweet with no hub post whose
+    time has come. The Mac never receives a scheduled tweet before its time.
+    """
     expire_stale(workspace)
     now = timezone.now()
     free = Q(claim_token__isnull=True) | Q(claim_expires_at__lt=now)
     with transaction.atomic():
         qs = Tweet.objects.select_for_update(skip_locked=True).filter(workspace=workspace)
-        tweet = qs.filter(status=S.APPROVED).order_by("updated_at", "id").first()
+        due = Q(status=S.APPROVED) | Q(status=S.SCHEDULED, platform_post__isnull=True, scheduled_at__lte=now)
+        tweet = qs.filter(due).order_by("updated_at", "id").first()
         kind = "post"
         if tweet is None:
-            tweet = qs.filter(free, status__in=EDITABLE).exclude(change_request="").order_by("updated_at", "id").first()
+            tweet = (
+                qs.filter(free, status__in=(S.REVIEW, S.FAILED))
+                .exclude(change_request="")
+                .order_by("updated_at", "id")
+                .first()
+            )
             kind = "rewrite"
         if tweet is None:
             return None
@@ -173,24 +190,30 @@ def _x_url(platform_post) -> str:
 
 
 def sync_from_hub(workspace) -> int:
-    """Copy the publish engine's result onto each tweet the hub is posting. Returns how many settled."""
+    """Copy the publish engine's result onto each tweet the hub posts or has scheduled. Returns how many changed."""
     from apps.composer.models import PlatformPost
 
     pp_status = PlatformPost.Status
     settled = 0
-    rows = Tweet.objects.filter(workspace=workspace, status=S.POSTING, platform_post__isnull=False).select_related(
-        "platform_post__social_account"
-    )
+    rows = Tweet.objects.filter(
+        workspace=workspace, status__in=(S.POSTING, S.SCHEDULED), platform_post__isnull=False
+    ).select_related("platform_post__social_account")
     for tweet in rows:
         pp = tweet.platform_post
         if pp.status == pp_status.PUBLISHED:
             fields = {"status": S.POSTED, "posted_at": pp.published_at or timezone.now(), "posted_url": _x_url(pp)}
             fields["failure_reason"] = ""
         elif pp.status == pp_status.FAILED:
-            fields = {"status": S.FAILED, "failure_reason": pp.publish_error or "X didn't accept the tweet."}
+            fields = {
+                "status": S.FAILED,
+                "failure_reason": pp.publish_error or "X didn't accept the tweet.",
+                "failed_at": pp.updated_at or timezone.now(),
+            }
+        elif pp.status == pp_status.PUBLISHING and tweet.status == S.SCHEDULED:
+            fields = {"status": S.POSTING}
         else:
             continue
-        settled += Tweet.objects.filter(id=tweet.id, status=S.POSTING, platform_post=pp).update(
+        settled += Tweet.objects.filter(id=tweet.id, status=tweet.status, platform_post=pp).update(
             **fields, updated_at=timezone.now()
         )
     return settled
@@ -218,7 +241,8 @@ def posted(workspace, tweet_id, claim_token, url: str = "") -> Tweet:
 def post_failed(workspace, tweet_id, claim_token, reason: str) -> Tweet:
     tweet = _claimed(workspace, tweet_id, claim_token)
     tweet.status, tweet.failure_reason, tweet.claim_token = S.FAILED, (reason or "").strip(), None
-    tweet.save(update_fields=["status", "failure_reason", "claim_token", "updated_at"])
+    tweet.failed_at = timezone.now()
+    tweet.save(update_fields=["status", "failure_reason", "claim_token", "failed_at", "updated_at"])
     return tweet
 
 
@@ -266,6 +290,8 @@ def rewrite_failed(workspace, tweet_id, claim_token, reason: str) -> Tweet:
 def _editable(tweet: Tweet) -> None:
     if tweet.status not in EDITABLE:
         raise ReviewError(f"This tweet is {tweet.get_status_display().lower()}, so it can't change.", status=409)
+    if tweet.status == S.SCHEDULED and tweet.platform_post_id and tweet.platform_post.status not in _HUB_CHANGEABLE:
+        raise ReviewError("This tweet is posting, so it can't change.", status=409)
     if tweet.change_request:
         raise ReviewError(
             "The agent is rewriting this tweet. It can change again when the rewrite arrives.", status=409
@@ -280,50 +306,108 @@ def _queue_check(tweet: Tweet, before: str, user=None) -> None:
         edits.queue_tweet_check(tweet, user)
 
 
+# A scheduled tweet's hub post can still change in these states. Once it is publishing, it can't.
+_HUB_CHANGEABLE = ("draft", "scheduled", "failed")
+
+
+def _locked(tweet: Tweet) -> Tweet:
+    return Tweet.objects.select_for_update(of=("self",)).select_related("platform_post").get(id=tweet.id)
+
+
 @transaction.atomic
 def save_text(tweet: Tweet, text: str, user=None) -> Tweet:
-    """Save the owner's direct edit and queue its checks on the Mac. A direct edit doesn't go to the agent."""
-    tweet = Tweet.objects.select_for_update().get(id=tweet.id)
+    """Save the owner's direct edit and queue its checks on the Mac. A direct edit doesn't go to the agent.
+
+    A scheduled tweet stays scheduled with the edited text.
+    """
+    tweet = _locked(tweet)
     _editable(tweet)
     before = tweet.text
     tweet.text = _check_text(text)
     tweet.save(update_fields=["text", "updated_at"])
+    _sync_hub_post(tweet, tweet.decided_by)
     _queue_check(tweet, before, user)
     return tweet
 
 
 @transaction.atomic
 def approve(tweet: Tweet, user, text: str | None = None) -> Tweet:
-    """Approve the tweet as it reads on the page.
+    """Schedule the tweet to post immediately, as it reads on the page."""
+    return schedule(tweet, user, at=None, text=text)
 
-    With a connected X account, the hub posts it through the X API within 15
-    seconds. Otherwise the Mac posts it within a minute.
+
+def schedule(tweet: Tweet, user, *, at: dt.datetime | None = None, text: str | None = None) -> Tweet:
+    """Schedule the tweet as it reads on the page: immediately when *at* is None, otherwise at *at*.
+
+    With a connected X account, the hub post for the tweet is scheduled at that
+    time, and the X API posts it (within 15 seconds of the time). Otherwise the
+    Mac posts it within a minute of the time. A scheduled tweet moves to the
+    time; a failed one reuses its hub post.
     """
-    tweet = Tweet.objects.select_for_update().get(id=tweet.id)
-    _editable(tweet)
-    before = tweet.text
-    tweet.text = _check_text(tweet.text if text is None else text, tweet.max_chars)
-    tweet.status, tweet.decided_by, tweet.failure_reason, tweet.change_note = S.APPROVED, user, "", ""
-    tweet.claim_token, tweet.claim_expires_at, tweet.platform_post = None, None, None
-    account = x_account(tweet.workspace)
-    if account is not None:
-        tweet.platform_post = _schedule_on_hub(tweet, account, user)
-        tweet.status = S.POSTING
-    tweet.save(
-        update_fields=[
-            "text",
-            "status",
-            "decided_by",
-            "failure_reason",
-            "change_note",
-            "claim_token",
-            "claim_expires_at",
-            "platform_post",
-            "updated_at",
-        ]
-    )
-    _queue_check(tweet, before, user)
+    with transaction.atomic():
+        tweet = _locked(tweet)
+        _editable(tweet)
+        now = timezone.now()
+        if at is not None:
+            if at.tzinfo is None:
+                raise ReviewError("Give the time with its time zone.")
+            if at - now < MINIMUM_SCHEDULE_LEAD:
+                raise ReviewError("Pick a time at least 10 minutes from now.")
+        before = tweet.text
+        tweet.text = _check_text(tweet.text if text is None else text, tweet.max_chars)
+        tweet.decided_by, tweet.failure_reason, tweet.change_note = user, "", ""
+        tweet.claim_token, tweet.claim_expires_at, tweet.scheduled_at = None, None, at
+        tweet.status = S.APPROVED if at is None else S.SCHEDULED
+        account = x_account(tweet.workspace)
+        if account is not None:
+            tweet.platform_post = _put_on_hub(tweet, account, user, at or now)
+            if at is None:
+                tweet.status = S.POSTING
+        elif tweet.platform_post_id:
+            _drop_hub_post(tweet)
+        tweet.save(
+            update_fields=[
+                "text",
+                "status",
+                "decided_by",
+                "failure_reason",
+                "change_note",
+                "claim_token",
+                "claim_expires_at",
+                "scheduled_at",
+                "platform_post",
+                "updated_at",
+            ]
+        )
+        _queue_check(tweet, before, user)
     return tweet
+
+
+@transaction.atomic
+def unschedule(tweet: Tweet) -> Tweet:
+    """Take a scheduled tweet, or an approved one the Mac hasn't claimed, back to review."""
+    tweet = _locked(tweet)
+    if tweet.status not in (S.SCHEDULED, S.APPROVED, S.FAILED):
+        raise ReviewError(
+            f"This tweet is {tweet.get_status_display().lower()}, so it can't be unscheduled.", status=409
+        )
+    if tweet.platform_post_id and tweet.platform_post.status not in _HUB_CHANGEABLE:
+        raise ReviewError("This tweet is posting, so it can't be unscheduled.", status=409)
+    _drop_hub_post(tweet)
+    tweet.status, tweet.scheduled_at, tweet.claim_token = S.REVIEW, None, None
+    tweet.save(update_fields=["status", "scheduled_at", "claim_token", "platform_post", "updated_at"])
+    return tweet
+
+
+def _drop_hub_post(tweet: Tweet) -> None:
+    """Delete the tweet's hub post when it hasn't published. A published hub post stays."""
+    pp = tweet.platform_post
+    if pp is not None and pp.status in _HUB_CHANGEABLE:
+        post = pp.post
+        tweet.platform_post = None
+        post.delete()
+    elif pp is not None:
+        tweet.platform_post = None
 
 
 def x_account(workspace):
@@ -339,32 +423,22 @@ def x_account(workspace):
     )
 
 
-def _schedule_on_hub(tweet: Tweet, account, user):
-    """Create a hub post for the tweet on ``account``, scheduled now. Returns its platform post."""
-    from apps.composer.models import PlatformPost, Post, PostMedia
+def _schedule_on_hub(tweet: Tweet, account, user, at: dt.datetime | None = None):
+    """Create a hub post for the tweet on ``account``, scheduled at *at* (default: now). Returns its platform post."""
+    from apps.composer.models import PlatformPost, Post
     from apps.composer.services import require_publishable, sync_post_scheduled_at
-    from apps.media_library.services import create_asset
 
-    workspace, now = tweet.workspace, timezone.now()
+    workspace, at = tweet.workspace, at or timezone.now()
     post = Post.objects.create(
         workspace=workspace,
         author=user,
         title=f"Tweet {tweet.batch} #{tweet.number}".strip()[:255],
         caption=tweet.text,
-        scheduled_at=now,
+        scheduled_at=at,
     )
-    if tweet.image and tweet.image_on:
-        asset = create_asset(
-            workspace.organization,
-            workspace,
-            ContentFile(bytes(tweet.image), name=f"tweet-{tweet.id}.png"),
-            user,
-            title=f"Tweet picture {tweet.batch} #{tweet.number}"[:255],
-            source="tweets",
-        )
-        PostMedia.objects.create(post=post, media_asset=asset, position=0)
+    _set_hub_picture(tweet, post, user)
     pp = PlatformPost.objects.create(
-        post=post, social_account=account, status=PlatformPost.Status.SCHEDULED, scheduled_at=now
+        post=post, social_account=account, status=PlatformPost.Status.SCHEDULED, scheduled_at=at
     )
     try:
         require_publishable(pp)
@@ -374,25 +448,92 @@ def _schedule_on_hub(tweet: Tweet, account, user):
     return pp
 
 
+def _set_hub_picture(tweet: Tweet, post, user) -> None:
+    """Make the hub post's picture match the tweet's: its picture when it posts with one, otherwise none."""
+    from apps.composer.models import PostMedia
+    from apps.media_library.services import create_asset
+
+    PostMedia.objects.filter(post=post).delete()
+    if tweet.image and tweet.image_on:
+        workspace = tweet.workspace
+        asset = create_asset(
+            workspace.organization,
+            workspace,
+            ContentFile(bytes(tweet.image), name=f"tweet-{tweet.id}.png"),
+            user,
+            title=f"Tweet picture {tweet.batch} #{tweet.number}"[:255],
+            source="tweets",
+        )
+        PostMedia.objects.create(post=post, media_asset=asset, position=0)
+
+
+def _sync_hub_post(tweet: Tweet, user) -> None:
+    """Copy a scheduled tweet's text and picture onto its unpublished hub post."""
+    pp = tweet.platform_post
+    if pp is None or pp.status not in _HUB_CHANGEABLE:
+        return
+    post = pp.post
+    if post.caption != tweet.text:
+        post.caption = tweet.text
+        post.save(update_fields=["caption", "updated_at"])
+    _set_hub_picture(tweet, post, user)
+
+
+def _put_on_hub(tweet: Tweet, account, user, at: dt.datetime):
+    """Schedule the tweet's hub post at *at*, reusing its unpublished hub post. Returns the platform post."""
+    from apps.composer.models import PlatformPost
+    from apps.composer.services import require_publishable, sync_post_scheduled_at
+
+    pp = tweet.platform_post
+    if pp is None or pp.status not in _HUB_CHANGEABLE or pp.social_account_id != account.id:
+        return _schedule_on_hub(tweet, account, user, at)
+    _sync_hub_post(tweet, user)
+    try:
+        require_publishable(pp)
+    except ValueError as exc:
+        raise ReviewError(f"X can't take this tweet: {exc}", status=409) from exc
+    if pp.status != PlatformPost.Status.SCHEDULED:
+        pp.transition_to("scheduled")
+    pp.scheduled_at = at
+    pp.save(update_fields=[*PlatformPost.TRANSITION_FIELDS, "scheduled_at", "updated_at"])
+    sync_post_scheduled_at(pp.post)
+    return pp
+
+
 @transaction.atomic
 def set_picture(tweet: Tweet, on: bool) -> Tweet:
     """Leave the picture out of the post, or put it back."""
-    tweet = Tweet.objects.select_for_update().get(id=tweet.id)
+    tweet = _locked(tweet)
     _editable(tweet)
     if not tweet.image:
         raise ReviewError("This tweet has no picture.", status=409)
     tweet.image_on = on
     tweet.save(update_fields=["image_on", "updated_at"])
+    _sync_hub_post(tweet, tweet.decided_by)
     return tweet
 
 
 @transaction.atomic
 def discard(tweet: Tweet, user) -> Tweet:
-    tweet = Tweet.objects.select_for_update().get(id=tweet.id)
+    tweet = _locked(tweet)
     if tweet.status not in (*EDITABLE, S.APPROVED):
         raise ReviewError(f"This tweet is {tweet.get_status_display().lower()}, so it can't be discarded.", status=409)
+    if tweet.platform_post_id and tweet.platform_post.status not in _HUB_CHANGEABLE and tweet.status != S.FAILED:
+        raise ReviewError("This tweet is posting, so it can't be discarded.", status=409)
+    _drop_hub_post(tweet)
     tweet.status, tweet.decided_by, tweet.change_request, tweet.claim_token = S.DISCARDED, user, "", None
-    tweet.save(update_fields=["status", "decided_by", "change_request", "claim_token", "updated_at"])
+    tweet.scheduled_at = None
+    tweet.save(
+        update_fields=[
+            "status",
+            "decided_by",
+            "change_request",
+            "claim_token",
+            "scheduled_at",
+            "platform_post",
+            "updated_at",
+        ]
+    )
     return tweet
 
 
@@ -408,12 +549,19 @@ def restore(tweet: Tweet) -> Tweet:
 
 @transaction.atomic
 def request_change(tweet: Tweet, body: str, text: str | None = None, user=None) -> Tweet:
-    """Ask the agent on the Mac to rewrite the tweet. The owner's own edits are saved first, so the agent starts from them."""
-    tweet = Tweet.objects.select_for_update().get(id=tweet.id)
+    """Ask the agent on the Mac to rewrite the tweet. The owner's own edits are saved first, so the agent starts from them.
+
+    A scheduled tweet goes back to review first: a change the agent makes needs his review.
+    """
+    tweet = _locked(tweet)
     _editable(tweet)
     body = (body or "").strip()
     if not body:
         raise ReviewError("Say what to change.")
+    if tweet.status == S.SCHEDULED:
+        _drop_hub_post(tweet)
+        tweet.status, tweet.scheduled_at = S.REVIEW, None
+        tweet.save(update_fields=["status", "scheduled_at", "platform_post", "updated_at"])
     before = tweet.text
     if text is not None and _clean(text):
         tweet.text = _check_text(text)
@@ -448,6 +596,7 @@ def payload(tweet: Tweet) -> dict:
         "status": tweet.status,
         "change_request": tweet.change_request,
         "failure_reason": tweet.failure_reason,
+        "scheduled_at": tweet.scheduled_at.isoformat() if tweet.scheduled_at else None,
         "posted_at": tweet.posted_at.isoformat() if tweet.posted_at else None,
         "posted_url": tweet.posted_url,
         "created_at": tweet.created_at.isoformat(),

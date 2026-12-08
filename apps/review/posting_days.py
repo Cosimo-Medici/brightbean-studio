@@ -1,8 +1,8 @@
-"""Posting days, and the next open slot that approval schedules a post into.
+"""Posting days, and the next open slot that Schedule puts a post into.
 
-Eliot, 7 December 2026: a post is scheduled only when he approves it. A post he
-gave no time for goes into the next open slot at the moment he approves it, so
-the order of his approvals sets the posting order.
+Eliot, 7 December 2026: a post is scheduled only when he schedules it. A post
+he gave no time for goes into the next open slot at the moment he schedules it,
+so the order in which he schedules posts sets the posting order.
 
 * Posts go out Monday to Friday at 12:15 p.m. New York time.
 * No post goes out on a United States federal holiday (Eliot, 25 November
@@ -11,14 +11,15 @@ the order of his approvals sets the posting order.
   on it, and no post waiting for approval holds a time on it. A post holds a
   time only when someone set one: Eliot in the chat, or a drag on the calendar.
 * The rule covers LinkedIn accounts (``SLOTTED_PLATFORMS``). A version on any
-  other platform with no set time stays a draft at approval, as before: the
-  TikTok and X versions of a video are posted from Chrome, not by the hub.
-* Today counts. Approved before 12:05 p.m., a post goes out at 12:15 p.m.
-  Approved later, it goes out ``LATE_POSTING_DELAY`` after approval, until
-  ``LATE_POSTING_CUTOFF``. After the cutoff it goes out on the next open day.
+  other platform with no set time stays approved with no time: the TikTok and
+  X versions of a video are posted from Chrome, not by the hub.
+* The next open slot is on the next business day or later (Eliot, 8 December
+  2026). Today never counts for the default. A time he picks can be any day,
+  today included, at least ``MINIMUM_SCHEDULE_LEAD`` ahead.
 
-The content engine on the Mac keeps a copy of the weekday and holiday rule in
-``weekly-posts/posting-days.cjs`` and ``hub-chat/handle.cjs``. Change all three.
+This module is the only place that computes posting days. The content engine
+on the Mac reads them from the hub's chat calendar (``posting_days`` and
+``next_open_slots`` in ``GET /api/v1/review/chat/calendar``).
 """
 
 from __future__ import annotations
@@ -38,15 +39,13 @@ POSTING_ZONE = ZoneInfo("America/New_York")
 POSTING_TIME = dt.time(12, 15)
 # Monday is 0 and Friday is 4, as in ``datetime.date.weekday``.
 POSTING_WEEKDAYS = frozenset({0, 1, 2, 3, 4})
-# A post approved on an open day after its 12:15 slot goes out this long after approval.
-LATE_POSTING_DELAY = dt.timedelta(minutes=15)
-# A post approved at or after this New York time goes out on the next open day.
-LATE_POSTING_CUTOFF = dt.time(18, 0)
-# Approval leaves a version as a draft when its time is closer than this. A post
-# scheduled a few minutes out can publish before anyone sees the result.
+# A picked time must be at least this far ahead. A post scheduled a few minutes
+# out can publish before anyone sees the result.
 MINIMUM_SCHEDULE_LEAD = dt.timedelta(minutes=10)
-# How far ahead approval looks for an open day.
+# How far ahead Schedule looks for an open day.
 SEARCH_DAYS = 120
+# How many coming posting days the chat calendar lists.
+LISTED_DAYS = 12
 
 # Versions that post, or are committed to post, at their time.
 COMMITTED_STATUSES = frozenset({"approved", "scheduled", "publishing", "published"})
@@ -109,7 +108,7 @@ def is_posting_day(day: dt.date) -> bool:
 
 
 def takes_open_slot(account) -> bool:
-    """True when approval puts an untimed version on *account* in the next open slot."""
+    """True when Schedule puts an untimed version on *account* in the next open slot."""
     return account.platform in SLOTTED_PLATFORMS
 
 
@@ -120,7 +119,11 @@ def takes_open_slot(account) -> bool:
 
 @dataclass(frozen=True)
 class OpenSlot:
-    """The time approval schedules a post at. ``late`` means today, ``LATE_POSTING_DELAY`` after approval."""
+    """The time Schedule puts a post at when no time is set.
+
+    ``late`` is always False. It stays so the chat calendar keeps the field an
+    older content engine reads.
+    """
 
     at: dt.datetime
     late: bool = False
@@ -130,8 +133,8 @@ class OpenSlot:
         return self.at.astimezone(POSTING_ZONE).date()
 
     def token(self) -> str:
-        """Changes when the slot changes. A late slot moves with the clock, so only its day counts."""
-        return f"late:{self.day.isoformat()}" if self.late else self.at.isoformat()
+        """Changes when the slot changes."""
+        return self.at.isoformat()
 
 
 def _version_time(status, scheduled_at, published_at, planned_at, post_scheduled_at):
@@ -146,19 +149,24 @@ def _version_time(status, scheduled_at, published_at, planned_at, post_scheduled
     return None  # rejected or failed: nothing goes out
 
 
-def taken_days(account, *, since: dt.datetime) -> set[dt.date]:
-    """New York days from *since* on that hold a post for *account*."""
+def _holding_rows(account, *, since: dt.datetime, exclude_post=None):
     from apps.composer.models import PlatformPost
 
-    rows = (
-        PlatformPost.objects.filter(social_account=account, status__in=COMMITTED_STATUSES | WAITING_STATUSES)
-        .filter(
-            Q(scheduled_at__gte=since)
-            | Q(published_at__gte=since)
-            | Q(planned_at__gte=since)
-            | Q(scheduled_at__isnull=True, post__scheduled_at__gte=since)
-        )
-        .values_list("status", "scheduled_at", "published_at", "planned_at", "post__scheduled_at")
+    rows = PlatformPost.objects.filter(social_account=account, status__in=COMMITTED_STATUSES | WAITING_STATUSES)
+    if exclude_post is not None:
+        rows = rows.exclude(post_id=exclude_post.id)
+    return rows.filter(
+        Q(scheduled_at__gte=since)
+        | Q(published_at__gte=since)
+        | Q(planned_at__gte=since)
+        | Q(scheduled_at__isnull=True, post__scheduled_at__gte=since)
+    )
+
+
+def taken_days(account, *, since: dt.datetime, exclude_post=None) -> set[dt.date]:
+    """New York days from *since* on that hold a post for *account*. *exclude_post* holds nothing."""
+    rows = _holding_rows(account, since=since, exclude_post=exclude_post).values_list(
+        "status", "scheduled_at", "published_at", "planned_at", "post__scheduled_at"
     )
     days = set()
     for row in rows:
@@ -168,30 +176,53 @@ def taken_days(account, *, since: dt.datetime) -> set[dt.date]:
     return days
 
 
-def next_open_slot(account, *, now: dt.datetime | None = None) -> OpenSlot | None:
-    """The slot approval schedules a post for *account* at, if approved at *now*. ``None`` when no day is open.
+def posts_on_day(account, day: dt.date, *, exclude_post=None) -> list:
+    """The other posts that hold New York *day* for *account*, oldest first."""
+    since = dt.datetime.combine(day, dt.time.min, tzinfo=POSTING_ZONE)
+    until = since + dt.timedelta(days=1)
+    rows = _holding_rows(account, since=since, exclude_post=exclude_post).select_related("post")
+    found = {}
+    for pp in rows.order_by("created_at"):
+        when = _version_time(pp.status, pp.scheduled_at, pp.published_at, pp.planned_at, pp.post.scheduled_at)
+        if when is not None and since <= when < until:
+            found.setdefault(pp.post_id, pp.post)
+    return list(found.values())
 
-    The answer is only a forecast until approval runs: another approval can take
-    the day first. Approval calls this while it holds ``lock_posting_days``.
+
+def next_open_slot(account, *, now: dt.datetime | None = None, exclude_post=None) -> OpenSlot | None:
+    """The slot Schedule puts a post for *account* in, if scheduled at *now*. ``None`` when no day is open.
+
+    The slot is on the next business day or later: today is never the default.
+    *exclude_post* holds no day, so a scheduled post can move to its own day.
+    The answer is only a forecast until Schedule runs: another post can take
+    the day first. Schedule calls this while it holds ``lock_posting_days``.
     """
     now = now or timezone.now()
-    local_now = now.astimezone(POSTING_ZONE)
-    today = local_now.date()
-    since = dt.datetime.combine(today, dt.time.min, tzinfo=POSTING_ZONE)
-    taken = taken_days(account, since=since)
+    today = now.astimezone(POSTING_ZONE).date()
+    tomorrow = today + dt.timedelta(days=1)
+    since = dt.datetime.combine(tomorrow, dt.time.min, tzinfo=POSTING_ZONE)
+    taken = taken_days(account, since=since, exclude_post=exclude_post)
     for offset in range(SEARCH_DAYS):
-        day = today + dt.timedelta(days=offset)
+        day = tomorrow + dt.timedelta(days=offset)
         if not is_posting_day(day) or day in taken:
             continue
         slot = dt.datetime.combine(day, POSTING_TIME, tzinfo=POSTING_ZONE)
         if slot - now >= MINIMUM_SCHEDULE_LEAD:
             return OpenSlot(slot)
-        if day == today and local_now.time() < LATE_POSTING_CUTOFF:
-            late = now + LATE_POSTING_DELAY
-            if late.second or late.microsecond:
-                late = late.replace(second=0, microsecond=0) + dt.timedelta(minutes=1)
-            return OpenSlot(late, late=True)
     return None
+
+
+def coming_days(*, now: dt.datetime | None = None, count: int = LISTED_DAYS) -> list[dt.datetime]:
+    """The next *count* posting-day slots at 12:15 p.m. New York time that haven't passed."""
+    now = now or timezone.now()
+    out = []
+    day = now.astimezone(POSTING_ZONE).date()
+    while len(out) < count:
+        slot = dt.datetime.combine(day, POSTING_TIME, tzinfo=POSTING_ZONE)
+        if is_posting_day(day) and slot > now:
+            out.append(slot)
+        day += dt.timedelta(days=1)
+    return out
 
 
 def lock_posting_days(account_ids) -> None:
@@ -229,8 +260,11 @@ def sentence(text: str) -> str:
 
 
 def slot_label(slot: OpenSlot, tz: str | None = None) -> str:
-    """The open slot in words. A late slot is "today, about 15 minutes after you approve it"."""
-    if slot.late:
-        minutes = int(LATE_POSTING_DELAY.total_seconds() // 60)
-        return f"today, about {minutes} minutes after you approve it"
+    """The open slot in words, for example "Wednesday, 9 December at 12:15 p.m."."""
     return when_label(slot.at, tz)
+
+
+def short_label(value: dt.datetime, tz: str | None = None) -> str:
+    """For example "Wednesday at 12:15 p.m.", for a button."""
+    local = value.astimezone(ZoneInfo(tz) if tz else POSTING_ZONE)
+    return f"{local:%A} at {_clock(local)}"

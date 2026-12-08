@@ -1,0 +1,21 @@
+{% comment %}One post or tweet on the Scheduled page. It opens the item's review page. The page is read-only (EXE-282).{% endcomment %}
+<a href="{{ pp.review_url }}" class="post-chip status-{{ pp.status }}" title="Open its review page" data-entry="{% if pp.is_chrome_tweet %}tweet{% else %}post{% endif %}">
+    <span class="w-4 h-4 rounded flex items-center justify-center pi-{{ pp.social_account.platform }}{% if pp.social_account.platform == "x" %} bg-stone-900{% endif %} flex-shrink-0 text-white">
+        {% include "social_accounts/partials/_platform_icon.html" with platform=pp.social_account.platform size="3" %}
+    </span>
+    {% if not pp.is_chrome_tweet %}
+    {% with first_media=pp.post.media_attachments.all.0 %}
+    {% if first_media and first_media.media_asset.thumbnail %}
+    <img src="{{ first_media.media_asset.thumbnail.url }}" alt="" class="w-5 h-5 rounded object-cover flex-shrink-0">
+    {% elif first_media and not first_media.media_asset.is_video and first_media.media_asset.media_type != "document" %}
+    <img src="{{ first_media.media_asset.file.url }}" alt="" class="w-5 h-5 rounded object-cover flex-shrink-0">
+    {% endif %}
+    {% endwith %}
+    {% endif %}
+    <span class="truncate">{{ pp.calendar_title|truncatechars:28 }}</span>
+    {% if pp.takes_calendar_slot %}
+    <span class="calendar-post-slot-check" title="Scheduled in a channel slot">
+        <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="3"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+    </span>
+    {% endif %}
+</a>

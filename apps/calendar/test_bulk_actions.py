@@ -530,11 +530,14 @@ class SentTabCheckboxTests(BulkActionBase):
         # could only ever be a no-op.
         self.assertNotIn(f"$store.sel.toggle('{pp.id}')", html)
 
-    def test_failed_row_keeps_its_checkbox(self):
+    def test_a_failed_row_opens_its_review_page_and_has_no_checkbox(self):
         pp = self._pp("failed")
+        html = self._sent_html()
 
-        # `failed` is not protected — bulk retry (publish) and delete both work.
-        self.assertIn(f"$store.sel.toggle('{pp.id}')", self._sent_html())
+        # The Scheduled page is read-only (EXE-282): a failed post is scheduled
+        # again from its review page, which the row opens.
+        self.assertNotIn(f"$store.sel.toggle('{pp.id}')", html)
+        self.assertIn(reverse("review:item", kwargs={"workspace_id": self.workspace.id, "post_id": pp.post_id}), html)
 
 
 class ReschedulePermissionTests(BulkActionBase):

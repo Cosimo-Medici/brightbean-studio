@@ -40,6 +40,20 @@
     .review-item-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
     @media (min-width: 1100px) { .review-item-grid { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); } }
     .review-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .review-schedule { position: relative; }
+    .review-schedule > summary { list-style: none; user-select: none; }
+    .review-schedule > summary::-webkit-details-marker { display: none; }
+    .review-schedule > summary.is-disabled { opacity: 0.45; }
+    .review-schedule-panel {
+        position: absolute; right: 0; top: calc(100% + 6px); z-index: 30;
+        width: 20rem; max-width: calc(100vw - 2rem);
+        display: flex; flex-direction: column; gap: 10px;
+        padding: 14px; background: #fff; border: 1px solid #E7E5E4; border-radius: 12px;
+        box-shadow: 0 8px 24px rgba(0,0,0,0.10); text-align: left;
+    }
+    .review-schedule-pick { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid #F5F5F4; padding-top: 10px; }
+    .review-schedule-pick label .review-input { margin-top: 2px; padding: 6px 8px; }
+    .review-btn.w-full { justify-content: center; }
     .review-chat {
         display: flex; flex-direction: column; min-width: 0;
         border: 1px solid #E7E5E4; border-radius: 12px; background: #fff;

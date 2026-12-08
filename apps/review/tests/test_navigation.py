@@ -68,6 +68,14 @@ def linkedin(workspace):
 
 
 @pytest.fixture
+def api(workspace, owner, linkedin):
+    from .test_review import _issue, _SecureClient
+
+    issued = _issue(workspace, owner, [linkedin], ["submit_content", "claim_revisions"])
+    return _SecureClient(HTTP_AUTHORIZATION=f"Bearer {issued.plaintext_token}")
+
+
+@pytest.fixture
 def owner_client(owner):
     c = Client()
     c.force_login(owner)
@@ -264,6 +272,18 @@ class TestRemovedPages:
             "composer:csv_upload",
             "composer:tag_list",
             "composer:feed_list",
+            "composer:compose",
+            "composer:compose_edit",
+            "composer:save_post",
+            "composer:autosave",
+            "composer:preview",
+            "composer:template_picker",
+            "composer:unsplash_search",
+            "composer:pinterest_boards",
+            "composer:tiktok_creator_info",
+            "composer:media_picker",
+            "composer:post_delete",
+            "composer:idea_create_post",
             "accounts:dismiss_review_banner",
         ],
     )
@@ -281,11 +301,49 @@ class TestRemovedPages:
             reverse("workspaces:approvals_settings", kwargs=ws),
             reverse("calendar:queue_list", kwargs=ws),
             reverse("api_keys:list"),
-            reverse("composer:compose", kwargs=ws),
-            reverse("composer:template_picker", kwargs=ws),
         ]
         statuses = {url: owner_client.get(url).status_code for url in urls}
         assert statuses == dict.fromkeys(urls, 200)
+
+    def test_the_composer_answers_404_and_the_macs_api_routes_still_work(
+        self, api, owner_client, workspace, owner, linkedin
+    ):
+        # EXE-282: the manual composer is gone. Posts are written on the Mac and reviewed on the review pages.
+        from apps.composer.models import PlatformPost, Post
+
+        post = Post.objects.create(workspace=workspace, author=owner, caption="x")
+        PlatformPost.objects.create(post=post, social_account=linkedin, status="draft")
+        ws = f"/workspace/{workspace.id}"
+        gone = [
+            f"{ws}/compose/",
+            f"{ws}/compose/{post.id}/",
+            f"{ws}/compose/preview/",
+            f"{ws}/compose/media-picker/",
+            f"{ws}/compose/unsplash-search/",
+            f"{ws}/templates/picker/",
+            f"{ws}/compose/pinterest-boards/{linkedin.id}/",
+            f"{ws}/compose/tiktok-creator-info/{linkedin.id}/",
+        ]
+        statuses = {path: owner_client.get(path).status_code for path in gone}
+        assert statuses == dict.fromkeys(gone, 404)
+        posts = [f"{ws}/compose/save/", f"{ws}/compose/{post.id}/delete/", f"{ws}/compose/{post.id}/clone/"]
+        statuses = {path: owner_client.post(path).status_code for path in posts}
+        assert statuses == dict.fromkeys(posts, 404)
+        assert Post.objects.filter(id=post.id).exists()
+
+        # The pages the composer shared stay: the Ideas board and the media the review pages play.
+        assert (
+            owner_client.get(reverse("composer:create_landing", kwargs={"workspace_id": workspace.id})).status_code
+            == 200
+        )
+        assert "composer:media_stream" in _url_names()
+
+        # The routes the Mac calls answer with a real key. The engine calls no composer route.
+        for path in ("review/rules", "review/ideas", "review/tweets", "review/chat/calendar", "accounts/"):
+            r = api.get(f"/api/v1/{path}")
+            assert r.status_code == 200, (path, r.content)
+        r = api.post("/api/v1/review/jobs/claim", data="{}", content_type="application/json")
+        assert r.status_code == 200, r.content
 
 
 @pytest.mark.django_db

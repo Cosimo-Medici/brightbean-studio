@@ -18,7 +18,7 @@ Context: posts, workspace.
         <tbody>
             {% for post in posts %}
             <tr class="border-b border-stone-100 hover:bg-stone-50 transition-colors duration-100 cursor-pointer"
-                @click="window.location='{% url 'composer:compose_edit' workspace_id=workspace.id post_id=post.id %}'">
+                @click="window.location='{% url 'review:item' workspace_id=workspace.id post_id=post.id %}'">
                 <td class="px-4 py-3">
                     <span class="post-chip status-{{ post.status }} inline-flex">
                         <span class="chip-dot"></span>

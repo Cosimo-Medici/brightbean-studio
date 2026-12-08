@@ -10,7 +10,11 @@ model, and reports the warnings.
 
 The page shows one label beside the editor: "Checking your edit", "Checks
 pass", a list of warnings, or "Not checked yet" when the Mac hasn't reported
-within ``OFFLINE_AFTER``. A warning never blocks approval.
+within ``OFFLINE_AFTER``. A warning never blocks Schedule.
+
+A direct edit keeps a scheduled post or tweet scheduled with the edited text
+(Eliot, 8 December 2026). A change the agent makes through the chat still
+returns a scheduled post to review.
 """
 
 from __future__ import annotations
@@ -25,7 +29,7 @@ from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from apps.composer.models import PlatformPost, Post
-from apps.composer.services import save_post_version, sync_post_scheduled_at
+from apps.composer.services import save_post_version
 
 from .models import EditCheck, ReviewItem, Tweet
 from .services import ReviewError, open_revisions
@@ -40,8 +44,6 @@ MAX_WARNING_CHARS = 500
 
 # A post in these statuses is out or going out, so its text can't change.
 POSTED_STATUSES = frozenset({"publishing", "published"})
-# Editing a post in these statuses takes it off the schedule and back to review, as a chat change does.
-REOPENED_STATUSES = frozenset({"scheduled", "approved", "failed"})
 
 S = EditCheck.Status
 
@@ -84,12 +86,11 @@ def save_post_text(post, user, text: str) -> tuple[EditCheck | None, str]:
     """Save the owner's edit as the text every platform version publishes. Returns ``(check, note)``.
 
     The edit is saved as a ``PostVersion``, and a check job for that exact text
-    is queued for the Mac. A scheduled or approved post goes back to review
-    first, so it publishes only after the owner approves it again. A published
-    version keeps the text it went out with. An edit that changes nothing saves
-    nothing and returns ``(None, "")``.
+    is queued for the Mac. A scheduled post stays scheduled and publishes the
+    edited text. A published version keeps the text it went out with. An edit
+    that changes nothing saves nothing and returns ``(None, "")``.
     """
-    from .chat import _back_to_review, _refresh_proposed
+    from . import posting_days
 
     text = clean_text(text)
     if not text:
@@ -103,7 +104,6 @@ def save_post_text(post, user, text: str) -> tuple[EditCheck | None, str]:
         live = [pp for pp in pps if pp.status not in POSTED_STATUSES]
         if all(pp.effective_caption == text for pp in live) and post.caption == text:
             return None, ""
-        reopened = [pp for pp in live if pp.status in REOPENED_STATUSES]
         for pp in pps:
             if pp.status in POSTED_STATUSES:
                 # A published version keeps the text it went out with.
@@ -116,20 +116,16 @@ def save_post_text(post, user, text: str) -> tuple[EditCheck | None, str]:
                 pp.save(update_fields=["platform_specific_caption", "updated_at"])
         post.caption = text
         post.save(update_fields=["caption", "updated_at"])
-        for pp in reopened:
-            pp.refresh_from_db()
-            _back_to_review(pp)
-        if reopened:
-            sync_post_scheduled_at(post)
-            _refresh_proposed(post)
         version = save_post_version(
             post, user, extra={"source": "owner_edit", "note": "The owner edited the text on the post's page."}
         )
         check = _queue(
             post.workspace, target=EditCheck.Target.LINKEDIN, text=text, post=post, version=version, user=user
         )
-    note = "It was scheduled, so it's back in review. Approve it again when you're ready." if reopened else ""
-    return check, note
+    times = sorted(pp.scheduled_at for pp in live if pp.status == "scheduled" and pp.scheduled_at)
+    tz = post.workspace.effective_timezone or "UTC"
+    note = f"It stays scheduled for {posting_days.when_label(times[0], tz)}" if times else ""
+    return check, posting_days.sentence(note) if note else ""
 
 
 # ---------------------------------------------------------------------------

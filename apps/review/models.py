@@ -17,6 +17,7 @@ import uuid
 
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 # Display labels for the content types producers send. The field accepts any
 # short slug so a new producer type works before it has a label here.
@@ -407,6 +408,7 @@ class Tweet(models.Model):
         REVIEW = "review", "To review"
         APPROVED = "approved", "Approved"
         POSTING = "posting", "Posting"
+        SCHEDULED = "scheduled", "Scheduled"
         POSTED = "posted", "Posted"
         FAILED = "failed", "Not posted"
         DISCARDED = "discarded", "Discarded"
@@ -436,6 +438,10 @@ class Tweet(models.Model):
     failure_reason = models.TextField(blank=True, default="")
     posted_at = models.DateTimeField(null=True, blank=True)
     posted_url = models.CharField(max_length=1024, blank=True, default="")
+    # The time the owner picked with Schedule. Empty when the tweet posts as soon as it's approved.
+    scheduled_at = models.DateTimeField(null=True, blank=True)
+    # When the last try to post it failed. The Scheduled page's failure alert reads it.
+    failed_at = models.DateTimeField(null=True, blank=True)
     platform_post = models.ForeignKey(
         "composer.PlatformPost",
         on_delete=models.SET_NULL,
@@ -524,3 +530,26 @@ class EditCheck(models.Model):
 
     def __str__(self):
         return f"EditCheck({self.target}, {self.status})"
+
+
+class DismissedFailure(models.Model):
+    """The owner dismissed the failure alert for one post or tweet on the Scheduled page.
+
+    A dismissal covers the failures up to ``dismissed_at``. When the same post
+    fails again later, its line comes back.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="+")
+    platform_post = models.ForeignKey(
+        "composer.PlatformPost", on_delete=models.CASCADE, null=True, blank=True, related_name="+"
+    )
+    tweet = models.ForeignKey(Tweet, on_delete=models.CASCADE, null=True, blank=True, related_name="+")
+    dismissed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    dismissed_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = "review_dismissed_failure"
+        indexes = [models.Index(fields=["workspace", "dismissed_at"], name="idx_dismissed_fail_ws")]

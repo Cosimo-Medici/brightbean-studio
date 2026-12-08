@@ -542,16 +542,6 @@ def _url(name, workspace, post=None, **kw):
 
 @pytest.mark.django_db
 class TestReviewActions:
-    def test_the_editor_link_for_an_agent_written_post_opens_its_review_page(
-        self, api, owner_client, workspace, linkedin
-    ):
-        post = _submit(api, linkedin)
-        editor = reverse("composer:compose_edit", kwargs={"workspace_id": workspace.id, "post_id": post.id})
-        r = owner_client.get(f"{editor}?account={linkedin.id}")
-        assert r.status_code == 302 and r.url == _url("item", workspace, post)
-        # The review page's own link to the editor still opens the editor.
-        assert owner_client.get(f"{editor}?editor=1").status_code == 200
-
     def test_a_chat_message_queues_a_change_for_the_agent(self, api, owner_client, workspace, linkedin):
         post = _submit(api, linkedin)
         r = owner_client.post(
@@ -563,10 +553,11 @@ class TestReviewActions:
         assert revision.status == "queued" and revision.comment.body == "Say who the reader is."
         assert post.platform_posts.get().status == "changes_requested"
         html = r.content.decode()
-        # The answer carries the chat with the message and the waiting line, and a disabled Approve button.
+        # The answer carries the chat with the message and the waiting line, and a Schedule button that waits.
         assert 'id="review-messages"' in html and "Say who the reader is." in html
         assert 'data-working="queued"' in html
-        assert "data-approve disabled" in html
+        assert "is-disabled" in html and "You can schedule it when the change arrives." in html
+        assert "data-schedule-default" not in html
         # The preview keeps its place: no version changed.
         assert 'id="review-preview"' not in html
         assert not FeedbackRule.objects.exists()
@@ -592,16 +583,17 @@ class TestReviewActions:
 
         page = owner_client.get(_url("item", workspace, post)).content.decode()
         assert "data-approve" not in page and "Scheduled for" in page
-        # A scheduled item takes no more chat messages.
-        assert 'id="review-composer"' not in page
+        assert "Change time" in page and "data-unschedule" in page
+        # A scheduled item still takes chat messages; a change returns it to review (EXE-282).
+        assert 'id="review-composer"' in page
 
-    def test_slot_under_ten_minutes_away_stays_a_draft(self, api, owner, workspace, linkedin):
+    def test_a_set_time_under_ten_minutes_away_takes_the_next_open_slot(self, api, owner, workspace, linkedin):
         post = _submit(api, linkedin)
         PlatformPost.objects.filter(post=post).update(planned_at=timezone.now() + timedelta(minutes=5))
         outcomes = services.approve_and_schedule(post, owner)
         pp = post.platform_posts.get()
-        assert pp.status == "draft" and pp.scheduled_at is None
-        assert "less than 10 minutes away" in outcomes[0]
+        assert pp.status == "scheduled" and pp.scheduled_at > timezone.now() + timedelta(hours=1)
+        assert "scheduled for" in outcomes[0]
 
     def test_approval_waits_for_an_open_revision(self, api, owner, workspace, linkedin, bluesky):
         post = _submit(api, linkedin, bluesky)
@@ -697,14 +689,15 @@ class TestReviewPages:
             for marker in markers:
                 assert marker in r.content, (content_type, marker)
             assert b"Fed note" in r.content  # sources
-            assert b"Nothing is scheduled. If you approve it, it goes out on " in r.content  # set time
+            assert b", the time set for it." in r.content and b"The default is " in r.content  # set time
             assert b"data-approve" in r.content
             assert b'id="review-composer"' in r.content
-            # The post text in one editor, one message box, and one Approve button: no pickers, checkboxes, or
-            # other form (EXE-282 added the editor).
+            # The post text in one editor, one message box, and one Schedule panel with its two forms: no
+            # selects, checkboxes, or other form (EXE-282 added the editor and the panel's day and time).
             page = r.content[r.content.index(b"data-item-title") : r.content.index(b'id="review-live"')]
             assert b"<select" not in page and b'type="checkbox"' not in page
-            assert page.count(b"<textarea") == 2 and page.count(b"<form") == 3
+            assert page.count(b"<textarea") == 2 and page.count(b"<form") == 4
+            assert page.count(b'type="date"') == 1 and page.count(b'type="time"') == 1
             assert page.count(b"data-edit-text") == 1 and b"First draft</textarea>" in page
 
         captions = owner_client.get(_url("captions", workspace, cases["video"][0]))

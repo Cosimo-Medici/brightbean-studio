@@ -39,12 +39,12 @@
     {% include "review/partials/header.html" with page="tweets" %}
 
     <div class="px-6 pt-4 pb-10 max-w-6xl">
-        <p class="text-sm text-stone-600">Each tweet arrives written and checked against your voice, with the story and the checked facts beside it. Edit the text, ask for a change, then approve or discard. Nothing posts until you approve it. When this workspace has a connected X account, the hub posts an approved tweet through the X API within 15 seconds. Otherwise your Mac posts it through Chrome within a minute while the Mac is on.</p>
+        <p class="text-sm text-stone-600">Each tweet arrives written and checked against your voice, with the story and the checked facts beside it. Edit the text, ask for a change, then schedule or discard. Nothing posts until you press Schedule. Schedule posts it immediately, or at a day and time you pick. When this workspace has a connected X account, the hub posts it through the X API within 15 seconds of its time. Otherwise your Mac posts it through Chrome within a minute of its time while the Mac is on.</p>
 
         {% include "review/partials/tweets_poll.html" %}
 
         <div id="tweets-open" class="mt-4 flex flex-col gap-4">
-            {% for card in open %}{% include "review/partials/tweet_card.html" with t=card.t c=card.c fact_url=card.fact_url posted_url=card.posted_url checks=card.checks sources=card.sources length=card.length edited=card.edited editable=card.editable working=card.working voice=card.voice visual=card.visual has_image=card.has_image image_alt=card.image_alt image_version=card.image_version check=card.check %}{% endfor %}
+            {% for card in open %}{% include "review/partials/tweet_card.html" with t=card.t c=card.c fact_url=card.fact_url posted_url=card.posted_url checks=card.checks sources=card.sources length=card.length edited=card.edited editable=card.editable working=card.working voice=card.voice visual=card.visual has_image=card.has_image image_alt=card.image_alt image_version=card.image_version check=card.check scheduled_label=card.scheduled_label pick_date=card.pick_date pick_time=card.pick_time min_date=card.min_date %}{% endfor %}
         </div>
         {% if not open %}<p id="tweets-empty" class="mt-6 text-sm text-stone-500">No tweets are waiting. The next ones arrive at 7:30 a.m. and 1:00 p.m. New York time, when there is a story worth one.</p>{% endif %}
 
@@ -52,7 +52,7 @@
         <details class="mt-8">
             <summary class="text-sm font-semibold text-stone-700 cursor-pointer">Posted ({{ posted|length }})</summary>
             <div class="mt-3 flex flex-col gap-4">
-                {% for card in posted %}{% include "review/partials/tweet_card.html" with t=card.t c=card.c fact_url=card.fact_url posted_url=card.posted_url checks=card.checks sources=card.sources length=card.length edited=card.edited editable=card.editable working=card.working voice=card.voice visual=card.visual has_image=card.has_image image_alt=card.image_alt image_version=card.image_version check=card.check %}{% endfor %}
+                {% for card in posted %}{% include "review/partials/tweet_card.html" with t=card.t c=card.c fact_url=card.fact_url posted_url=card.posted_url checks=card.checks sources=card.sources length=card.length edited=card.edited editable=card.editable working=card.working voice=card.voice visual=card.visual has_image=card.has_image image_alt=card.image_alt image_version=card.image_version check=card.check scheduled_label=card.scheduled_label pick_date=card.pick_date pick_time=card.pick_time min_date=card.min_date %}{% endfor %}
             </div>
         </details>
         {% endif %}
@@ -60,7 +60,7 @@
         <details class="mt-4">
             <summary class="text-sm font-semibold text-stone-700 cursor-pointer">Discarded ({{ discarded|length }})</summary>
             <div class="mt-3 flex flex-col gap-4">
-                {% for card in discarded %}{% include "review/partials/tweet_card.html" with t=card.t c=card.c fact_url=card.fact_url posted_url=card.posted_url checks=card.checks sources=card.sources length=card.length edited=card.edited editable=card.editable working=card.working voice=card.voice visual=card.visual has_image=card.has_image image_alt=card.image_alt image_version=card.image_version check=card.check %}{% endfor %}
+                {% for card in discarded %}{% include "review/partials/tweet_card.html" with t=card.t c=card.c fact_url=card.fact_url posted_url=card.posted_url checks=card.checks sources=card.sources length=card.length edited=card.edited editable=card.editable working=card.working voice=card.voice visual=card.visual has_image=card.has_image image_alt=card.image_alt image_version=card.image_version check=card.check scheduled_label=card.scheduled_label pick_date=card.pick_date pick_time=card.pick_time min_date=card.min_date %}{% endfor %}
             </div>
         </details>
         {% endif %}
@@ -91,8 +91,9 @@
             var n = weighted(box.value.trim());
             out.textContent = n + ' of ' + max + ' characters';
             out.classList.toggle('over', n > max);
-            var approve = card.querySelector('[data-approve]');
-            if (approve) approve.disabled = n > max || n === 0;
+            card.querySelectorAll('[data-approve], [data-schedule-at]').forEach(function (button) {
+                button.disabled = n > max || n === 0;
+            });
         }
         // The card's buttons send every action, so the form itself never submits. The production script policy blocks
         // inline handlers, so this is here and not on the form.
