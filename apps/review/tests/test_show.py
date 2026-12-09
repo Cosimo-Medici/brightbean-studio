@@ -305,13 +305,40 @@ class TestMovesAndJobs:
         assert _jobs(guest["id"]) == [("produce", "queued")]
 
     def test_the_other_stages_queue_nothing(self, api, guest):
-        for stage in ("in_conversation", "booked", "editing", "review", "published", "ideas"):
+        for stage in ("editing", "review", "ideas"):
             _update(api, guest["id"], stage=stage)
         assert _jobs(guest["id"]) == []
 
+    @pytest.mark.parametrize(
+        "stage, kind", [("in_conversation", "followup"), ("booked", "prepare"), ("published", "share")]
+    )
+    def test_a_guest_card_queues_followup_preparation_and_share_work(self, api, guest, stage, kind):
+        _update(api, guest["id"], stage=stage)
+        assert _jobs(guest["id"]) == [(kind, "queued")]
+
+    @pytest.mark.parametrize("stage", ["in_conversation", "booked", "published"])
+    def test_a_solo_card_queues_nothing_at_those_stages(self, api, solo, stage):
+        _update(api, solo["id"], stage=stage)
+        assert _jobs(solo["id"]) == []
+
+    def test_a_move_to_ideas_cancels_queued_jobs_and_keeps_a_claimed_one(self, api, guest):
+        _update(api, guest["id"], stage="booked")
+        assert _claim(api)["kind"] == "prepare"
+        _update(api, guest["id"], stage="in_conversation")
+        _update(api, guest["id"], stage="ideas")
+        assert _jobs(guest["id"]) == [("prepare", "claimed"), ("followup", "cancelled")]
+
+    def test_the_card_names_the_job_and_the_draft(self, api, guest):
+        _update(api, guest["id"], stage="booked")
+        from apps.review import show
+
+        view = show.card_view(ShowCard.objects.get(id=guest["id"]))
+        assert view["job_line"] == "Interview preparation queued"
+        assert view["draft_label"] == "Latest email draft and notes"
+
     def test_a_second_move_queues_nothing_while_a_job_is_queued(self, api, guest):
         _update(api, guest["id"], stage="reach_out")
-        _update(api, guest["id"], stage="ideas")
+        _update(api, guest["id"], stage="editing")
         _update(api, guest["id"], stage="reach_out")
         assert _jobs(guest["id"]) == [("outreach", "queued")]
 
@@ -364,7 +391,7 @@ class TestMovesAndJobs:
         body = r.json()
         assert (body["ok"], body["card_id"], body["stage"]) == (True, guest["id"], "reach_out")
         assert "Outreach draft queued" in body["card_html"]
-        _drag(owner_client, workspace, guest["id"], "ideas")
+        _drag(owner_client, workspace, guest["id"], "editing")
         _drag(owner_client, workspace, guest["id"], "reach_out")
         assert _jobs(guest["id"]) == [("outreach", "queued")]
         job = ShowJob.objects.get(card_id=guest["id"])
@@ -508,7 +535,7 @@ class TestThePage:
         assert headings == [
             "Status",
             "Links",
-            "Outreach email draft",
+            "Latest email draft and notes",
             "Role",
             "Why they draw viewers",
             "Audience",

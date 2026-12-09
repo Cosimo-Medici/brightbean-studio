@@ -45,7 +45,11 @@ answer them. Scopes:
   whose key is on the board stays as it is. ``GET /show/cards`` (either scope)
   lists every card and the stages. ``POST /show/cards/{id}/update`` (either
   scope) changes a card's stage, summary, details, links, draft, or note; a
-  stage change follows the same job rules as a drag on the page.
+  stage change follows the same job rules as a drag on the page. A guest card
+  queues ``outreach`` at Reach out, ``followup`` at In conversation, ``prepare``
+  at Booked, and ``share`` at Published; a solo card queues ``script`` at Reach
+  out. Both kinds queue ``produce`` at Recorded. A move to Discarded or Ideas
+  cancels the card's queued jobs.
   ``POST /show/jobs/claim`` and ``POST /show/jobs/{id}/done``
   (``claim_revisions``) hand the Mac a card's next job and take its result.
 

@@ -958,13 +958,18 @@ class ShowJob(models.Model):
 
     A move to **Reach out** queues ``outreach`` for a guest (write the outreach
     email draft) or ``script`` for a solo video (write the script). A move to
-    **Recorded** queues ``produce``. A card has one open job of a kind at a time.
+    **Recorded** queues ``produce``. For a guest, a move to **In conversation** queues
+    ``followup``, **Booked** queues ``prepare``, and **Published** queues ``share``.
+    A card has one open job of a kind at a time.
     """
 
     class Kind(models.TextChoices):
         OUTREACH = "outreach", "Outreach draft"
         SCRIPT = "script", "Script"
         PRODUCE = "produce", "Production"
+        FOLLOWUP = "followup", "Follow-up email"
+        PREPARE = "prepare", "Interview preparation"
+        SHARE = "share", "Share email"
 
     class Status(models.TextChoices):
         QUEUED = "queued", "Queued"

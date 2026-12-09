@@ -2,15 +2,22 @@
 
 The Mac submits cards through the API, each with a stable key, so a repeat
 submit makes no second card. The owner drags a card from one stage to the next.
-Two moves queue work for the Mac:
+These moves queue work for the Mac:
 
 * **Reach out** queues ``outreach`` for a guest card (write the outreach email
   draft) or ``script`` for a solo card (write the script).
+* **In conversation** queues ``followup`` for a guest card (write the follow-up
+  email).
+* **Booked** queues ``prepare`` for a guest card (write the interview questions
+  and the confirmation email).
 * **Recorded** queues ``produce``.
+* **Published** queues ``share`` for a guest card (write the share email).
+
+A solo card queues nothing at In conversation, Booked, or Published.
 
 A card has one open job of a kind at a time: a second move queues nothing while
-a job of that kind is queued or claimed. A move to **Discarded** cancels the
-card's queued jobs. The Mac claims a job, does the work, updates the card (the
+a job of that kind is queued or claimed. A move to **Discarded** or back to
+**Ideas** cancels the card's queued jobs. The Mac claims a job, does the work, updates the card (the
 draft, the links, a note), and reports the job done.
 """
 
@@ -42,6 +49,12 @@ JOB_LINES = {
     (ShowJob.Kind.SCRIPT, JOB.CLAIMED): "Writing the script",
     (ShowJob.Kind.PRODUCE, JOB.QUEUED): "Production queued",
     (ShowJob.Kind.PRODUCE, JOB.CLAIMED): "Production is running",
+    (ShowJob.Kind.FOLLOWUP, JOB.QUEUED): "Follow-up email queued",
+    (ShowJob.Kind.FOLLOWUP, JOB.CLAIMED): "Writing the follow-up email",
+    (ShowJob.Kind.PREPARE, JOB.QUEUED): "Interview preparation queued",
+    (ShowJob.Kind.PREPARE, JOB.CLAIMED): "Writing the questions and the confirmation email",
+    (ShowJob.Kind.SHARE, JOB.QUEUED): "Share email queued",
+    (ShowJob.Kind.SHARE, JOB.CLAIMED): "Writing the share email",
 }
 
 
@@ -70,6 +83,12 @@ def job_kind_for(card: ShowCard, stage: str) -> str | None:
         return ShowJob.Kind.OUTREACH if card.kind == ShowCard.Kind.GUEST else ShowJob.Kind.SCRIPT
     if stage == STAGE.RECORDED:
         return ShowJob.Kind.PRODUCE
+    if card.kind == ShowCard.Kind.GUEST:
+        return {
+            STAGE.IN_CONVERSATION: ShowJob.Kind.FOLLOWUP,
+            STAGE.BOOKED: ShowJob.Kind.PREPARE,
+            STAGE.PUBLISHED: ShowJob.Kind.SHARE,
+        }.get(stage)
     return None
 
 
@@ -211,7 +230,7 @@ def move(card: ShowCard, stage, user=None) -> ShowCard:
             kind = job_kind_for(card, stage)
             if kind:
                 queue_job(card, kind, user)
-            if stage == STAGE.DISCARDED:
+            if stage in (STAGE.DISCARDED, STAGE.IDEAS):
                 cancel_queued(card)
     return card
 
@@ -467,7 +486,7 @@ def card_view(card: ShowCard) -> dict:
         "kind_label": ShowCard.Kind(card.kind).label,
         "age_label": age_label(card.created_at),
         "job_line": job_line(card),
-        "draft_label": "Outreach email draft" if card.kind == ShowCard.Kind.GUEST else "Script",
+        "draft_label": "Latest email draft and notes" if card.kind == ShowCard.Kind.GUEST else "Script",
         "links": [link for link in (card.links or []) if isinstance(link, dict) and _is_web_url(link.get("url"))],
         "sections": detail_sections(card),
     }
