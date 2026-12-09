@@ -12,21 +12,22 @@
     {% include "review/partials/header.html" with page="essays" %}
 
     <div class="px-6 pt-4 pb-10 max-w-6xl">
-        <p class="text-sm text-stone-600">Essays for Substack and Medium. Tick Essay on an idea to write one. Your Mac writes it on Monday from the idea's sources and argument, with a cartoon and with a LinkedIn post and a tweet that introduce it. Nothing is scheduled until you press Schedule. The default is the next open Wednesday at 8:00 a.m. New York time, one essay a Wednesday.</p>
+        <p class="text-sm text-stone-600">Essays for Substack and Medium. Tick Essay on an idea to write one. GPT drafts the argument from the idea's research first. Edit it or ask for changes, then press Approve argument: only then does your Mac write the essay, with a cartoon and with a LinkedIn post and a tweet that introduce it. Nothing is scheduled until you press Schedule. The default is the next open Wednesday at 8:00 a.m. New York time, one essay a Wednesday.</p>
 
         <section class="mt-6" data-essay-group="writing" aria-labelledby="essays-writing">
-            <h2 id="essays-writing" class="text-sm font-semibold text-stone-800">Writing ({{ writing|length }})</h2>
+            <h2 id="essays-writing" class="text-sm font-semibold text-stone-800">Arguments and essays being written ({{ writing|length }})</h2>
             {% if writing %}
             <ul class="mt-2 flex flex-col gap-2">
                 {% for w in writing %}
-                <li class="essay-card py-3 flex flex-wrap items-baseline gap-x-3" data-essay-writing="{{ w.out.id }}">
-                    <span class="font-semibold text-stone-800">{{ w.out.idea.title }}</span>
-                    <span class="text-sm text-stone-600" data-writing-label>Essay: {{ w.label }}</span>
+                <li class="essay-card py-3" data-essay-writing="{{ w.arg.output_id }}" data-argument="{{ w.arg.id }}" data-state="{{ w.state }}">
+                    <a class="font-semibold text-stone-900 hover:underline" href="{{ w.url }}">{{ w.title }}</a>
+                    <span class="ml-2 review-chip{% if w.state == 'ready' %} accent{% endif %}" data-writing-label>{{ w.state_label }}</span>
+                    {% if w.state == "failed" and w.arg.failure_reason %}<p class="text-sm text-red-700 mt-1">{{ w.arg.failure_reason }}</p>{% endif %}
                 </li>
                 {% endfor %}
             </ul>
             {% else %}
-            <p class="mt-2 essay-note">No essay is being written.</p>
+            <p class="mt-2 essay-note">No argument or essay is being written.</p>
             {% endif %}
         </section>
 

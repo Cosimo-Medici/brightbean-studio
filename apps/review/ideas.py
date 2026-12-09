@@ -60,7 +60,7 @@ from django.utils import timezone
 from apps.composer.models import Idea, IdeaGroup, Post
 
 from . import chat
-from .models import IdeaOutput, ReviewIdea, WorkspaceChatRequest
+from .models import EssayArgument, IdeaOutput, ReviewIdea, WorkspaceChatRequest
 from .posting_days import POSTING_ZONE
 from .services import ReviewError
 
@@ -607,13 +607,14 @@ def start_writing(
     argument file (phase 6). *only* limits the call to those formats.
 
     An essay is one job (phase 7): its writer writes the LinkedIn post and the
-    tweet that introduce it, so a pick with Essay queues only the essay. The
-    essay waits until 6:00 a.m. New York time on Monday (``not_before``).
+    tweet that introduce it, so a pick with Essay queues only the essay. Since
+    8 December 2026 the essay is written in two stages: the pick queues its
+    argument at once, on any day, and the essay waits until the owner approves
+    the argument (``essay_arguments``).
     """
-    from . import posting_days
+    from . import essay_arguments
 
     queued = []
-    now = timezone.now()
     with transaction.atomic():
         idea = Idea.objects.select_for_update(of=("self",)).select_related("group", "workspace").get(id=idea.id)
         selected = selected_formats(idea)
@@ -648,9 +649,10 @@ def start_writing(
             out.completed_at = out.failed_step = out.written_from = None
             if uses or fmt == ESSAY:
                 out.uses_argument = True
-            if fmt == ESSAY:
-                out.not_before = posting_days.essay_write_release(now)
+            out.not_before = None
             out.save()
+            if fmt == ESSAY:
+                essay_arguments.ensure(out)
             queued.append(out)
     settle(idea)
     return queued
@@ -697,7 +699,7 @@ def settle(idea, *, force: bool = False) -> Idea:
     if all(s == OUT.WRITTEN for s in statuses):
         target = WRITTEN
     elif any(s in (OUT.WRITING, OUT.WRITTEN) for s in statuses) or (OUT.QUEUED, ESSAY) in rows:
-        # A queued essay waits in Writing for Monday (phase 7).
+        # A queued essay waits in Writing while its argument is drafted and approved.
         target = WRITING
     else:
         target = WRITE
@@ -882,10 +884,10 @@ def claim_write(
     the file itself gets the longest claim: the argument step takes up to hours.
     An older Mac sends no *shared_argument* and gets every queued format, as before.
 
-    Only a Mac that sends *essays* gets an essay (phase 7), and only from its
-    ``not_before``: 6:00 a.m. New York time on the Monday after the pick. An
-    essay gets the longest claim: the sources, the argument, and the writing
-    take hours.
+    Only a Mac that sends *essays* gets an essay (phase 7), and only after the
+    owner approved its argument (``essay_arguments``): the write job carries
+    the approved text as the essay's only brief. An essay gets the longest
+    claim: the writing, the cartoon, and the pieces take hours.
     """
     seconds = max(5 * 60, min(int(claim_seconds or WRITE_CLAIM_SECONDS), MAX_WRITE_CLAIM_SECONDS))
     now = timezone.now()
@@ -897,6 +899,7 @@ def claim_write(
             .filter(Q(status=OUT.QUEUED) | Q(status=OUT.WRITING, claim_expires_at__lt=now))
             .filter(Q(not_before__isnull=True) | Q(not_before__lte=now))
             .filter(idea__group__name__in=(WRITE, WRITING))
+            .filter(~Q(format=ESSAY) | Q(essay_argument__status=EssayArgument.Status.APPROVED))
         )
         if shared_argument:
             candidates = candidates.exclude(id__in=held(workspace).values("id"))
@@ -1165,23 +1168,6 @@ def also_write(idea, fmt: str, user, page_path: str = "", *, announce: bool = Tr
     return start_writing(idea, user, page_path, announce=announce, shared=True, only=[fmt])
 
 
-def write_essay_today(idea) -> IdeaOutput:
-    """Release the idea's queued essay for writing at once, before Monday: "write the essay today" (phase 7)."""
-    with transaction.atomic():
-        out = IdeaOutput.objects.select_for_update().filter(idea=idea, format=ESSAY).first()
-        if out is None:
-            raise ReviewError("No essay is queued for this idea. Tick Essay and move it to Write these.", status=409)
-        if out.status == OUT.WRITTEN:
-            raise ReviewError("The essay from this idea is already written.", status=409)
-        if out.status == OUT.WRITING:
-            raise ReviewError("Your Mac is already writing the essay from this idea.", status=409)
-        if out.status == OUT.FAILED:
-            raise ReviewError("The essay wasn't written. Press Try again on the card to queue it.", status=409)
-        out.not_before = timezone.now()
-        out.save(update_fields=["not_before", "updated_at"])
-    return out
-
-
 def idea_of_post(post) -> Idea | None:
     """The idea a LinkedIn post was written from, or ``None`` for a post with no idea behind it."""
     out = IdeaOutput.objects.filter(post=post, format=LINKEDIN).select_related("idea").first()
@@ -1264,7 +1250,8 @@ def output_payload(out: IdeaOutput) -> dict:
         "uses_argument": bool(out.uses_argument),
         "written_from": out.written_from,
         "failed_step": out.failed_step,
-        # Phase 7: when an essay can be claimed (6:00 a.m. New York time on a Monday), and the essay written.
+        # Phase 7: the essay written. ``not_before`` is empty since 8 December 2026: an essay waits for its
+        # approved argument, not for a day.
         "not_before": out.not_before.isoformat() if out.not_before else None,
         "essay_id": str(out.essay_id) if out.essay_id else None,
         "created_at": out.created_at.isoformat(),
@@ -1272,11 +1259,18 @@ def output_payload(out: IdeaOutput) -> dict:
 
 
 def write_job_body(out: IdeaOutput) -> dict:
-    """What a claimed ``write`` job carries: the output with its claim, and the idea with its research."""
-    return {
+    """What a claimed ``write`` job carries: the output with its claim, and the idea with its research. An essay
+    carries ``essay_argument``: the argument the owner approved, his direct edits included, as its only brief."""
+    from . import essay_arguments
+
+    body = {
         "output": {**output_payload(out), "claim_token": str(out.claim_token) if out.claim_token else None},
         "idea": payload(out.idea),
     }
+    if out.format == ESSAY:
+        arg = EssayArgument.objects.filter(output=out).first()
+        body["essay_argument"] = essay_arguments.payload(arg) if arg else None
+    return body
 
 
 def payload(idea) -> dict:
@@ -1339,8 +1333,8 @@ def listing(workspace, *, research=True) -> list[dict]:
 _WORKING_TEXT = {
     LINKEDIN: "Your Mac is writing this post. The chat says when it's ready to review. Nothing is scheduled.",
     TWEET: "Your Mac is writing this tweet. The chat says when it's on the Tweets page.",
-    ESSAY: "Your Mac is writing this essay, with the post and the tweet that introduce it. The chat says when "
-    "it's ready to review.",
+    ESSAY: "Argument approved, essay being written. Your Mac is writing it with the post and the tweet that "
+    "introduce it, and the chat says when it's ready to review.",
 }
 _CHECKING_TEXT = (
     "Your Mac is checking the sources and the argument first. Every format of this idea is written from them."
@@ -1378,18 +1372,32 @@ def card_view(idea) -> dict:
         if out.status == OUT.WRITTEN:
             view.update(link=url, link_text=_OPEN_TEXT.get(out.format, "Open it"))
         elif out.status == OUT.WRITING:
-            text = _CHECKING_TEXT if checking else _WORKING_TEXT.get(out.format, "Your Mac is writing it.")
+            text = (
+                _CHECKING_TEXT
+                if checking and out.format != ESSAY
+                else _WORKING_TEXT.get(out.format, "Your Mac is writing it.")
+            )
             view.update(text=text)
             if url:
                 view.update(link=url, link_text="Open its place on the Review board")
+            elif out.format == ESSAY:
+                from . import essay_arguments
+
+                arg = EssayArgument.objects.filter(output=out).first()
+                if arg is not None:
+                    view.update(link=essay_arguments.url_for(arg), link_text="Open the argument")
         elif out.status == OUT.FAILED:
-            view.update(text=f"Not written: {out.failure_reason or 'the Mac gave no reason.'}", retry=True)
+            what = "Argument not drafted" if out.failed_step == "essay_argument" else "Not written"
+            view.update(text=f"{what}: {out.failure_reason or 'the Mac gave no reason.'}", retry=True)
+        elif out.format == ESSAY:
+            # The essay's argument is drafted, revised, or waits for the owner's approval.
+            from . import essay_arguments
+
+            arg = EssayArgument.objects.filter(output=out).first()
+            line = essay_arguments.card_line(arg) if arg else {"text": "Your Mac drafts the argument within a minute."}
+            view.update(waiting=True, **line)
         elif out.uses_argument and out.format != LINKEDIN and post_busy and not _argument_passed(idea):
             view.update(text=_HELD_TEXT)
-        elif out.format == ESSAY:
-            from . import essays
-
-            view.update(text=essays.writing_label(out)[len("Essay: ") :], waiting=True)
         else:
             view.update(text="Queued. Your Mac starts it within a minute when it's on.")
         outputs.append(view)

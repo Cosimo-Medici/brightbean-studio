@@ -787,6 +787,89 @@ class EssayPieceJob(models.Model):
         return f"EssayPieceJob({self.piece}, {self.status})"
 
 
+class EssayArgument(models.Model):
+    """The argument an essay is written from, which the owner approves first (EXE-282, 8 December 2026).
+
+    Picking an idea with Essay ticked queues its essay output and this argument. GPT drafts it on the Mac from the
+    idea's research: the claim, the opening story, the points in order with the evidence for each and its source,
+    the strongest counterargument and the answer to it, and the ending. The owner edits the text in place or asks GPT
+    for changes in its chat. Nothing is written until he presses "Approve argument": then the essay output can be
+    claimed, and GPT writes the essay with this text as its only brief. Approving it schedules nothing.
+    """
+
+    class Status(models.TextChoices):
+        DRAFTING = "drafting", "Argument being drafted"
+        READY = "ready", "Argument ready"
+        CHANGING = "changing", "Being revised"
+        APPROVED = "approved", "Argument approved"
+        FAILED = "failed", "Argument not drafted"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="essay_arguments")
+    output = models.OneToOneField(IdeaOutput, on_delete=models.CASCADE, related_name="essay_argument")
+    idea = models.ForeignKey("composer.Idea", on_delete=models.CASCADE, related_name="essay_arguments")
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFTING)
+    text = models.TextField(blank=True, default="", help_text="The argument as it stands, in Markdown.")
+    drafted_text = models.TextField(blank=True, default="", help_text="The argument as GPT last wrote it.")
+    structured = models.JSONField(null=True, blank=True, help_text="GPT's last argument as fields.")
+    context = models.JSONField(default=dict, blank=True, help_text="The sources and the checks the Mac ran.")
+    # A change the owner asked GPT to make. Not empty while the Mac has the change to make.
+    change_request = models.TextField(blank=True, default="")
+    change_note = models.TextField(blank=True, default="", help_text="Why the last change wasn't made.")
+    change_reply = models.TextField(blank=True, default="", help_text="What GPT changed last time, in its words.")
+    failure_reason = models.TextField(blank=True, default="", help_text="Why the draft wasn't made.")
+    claim_token = models.UUIDField(null=True, blank=True)
+    claim_expires_at = models.DateTimeField(null=True, blank=True)
+    claim_count = models.PositiveIntegerField(default=0)
+    approved_at = models.DateTimeField(null=True, blank=True)
+    approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "review_essay_argument"
+        ordering = ["created_at"]
+        indexes = [models.Index(fields=["workspace", "status"], name="idx_essayarg_ws_status")]
+
+    def __str__(self):
+        return f"EssayArgument({self.status})"
+
+
+class EssayArgumentVersion(models.Model):
+    """One version of an essay's argument: GPT's draft, a direct edit, a GPT revision, or a restore of an earlier
+    version. Any version can be restored as the present text."""
+
+    class Source(models.TextChoices):
+        DRAFT = "draft", "Drafted by GPT"
+        EDIT = "edit", "Edited by you"
+        REVISION = "revision", "Revised by GPT"
+        RESTORE = "restore", "Restored"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    argument = models.ForeignKey(EssayArgument, on_delete=models.CASCADE, related_name="versions")
+    number = models.PositiveIntegerField()
+    source = models.CharField(max_length=10, choices=Source.choices)
+    text = models.TextField()
+    # GPT's reply for a revision, or the change the owner asked for.
+    note = models.TextField(blank=True, default="")
+    # The hub's checks on a direct edit, each in plain words. Empty when they pass or for GPT's versions.
+    warnings = models.JSONField(default=list, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "review_essay_argument_version"
+        ordering = ["number"]
+        constraints = [models.UniqueConstraint(fields=["argument", "number"], name="uniq_essayarg_version")]
+
+    def __str__(self):
+        return f"EssayArgumentVersion({self.number}, {self.source})"
+
+
 class EssayPublishSetup(models.Model):
     """What the Mac reports about its essay publishing settings in each claim call (EXE-282 phase 8).
 

@@ -17,7 +17,11 @@ kind ``publish`` gets the browser jobs that schedule an essay on Substack,
 check its public page, and import it into Medium (phase 8). An older hub
 answers 422 to the kind ``publish``. A Mac that sends the kind ``piece`` writes
 one missing introduction piece of an essay again, from the essay's folder; an
-older hub answers 422 to it.
+older hub answers 422 to it. A Mac that sends the kind ``argument`` drafts an
+essay's argument as soon as the owner picks the idea, and makes the changes he
+asks for in the argument's chat (8 December 2026). The essay itself is a
+``write`` job only after he approves the argument. An older hub answers 422 to
+the kind ``argument``.
 
 The kinds take turns. The worker sends the kind it received last, and the hub
 starts looking at the kind after it, so one busy kind can't hold the others
@@ -27,9 +31,9 @@ once even when two claim calls run at the same time.
 
 from __future__ import annotations
 
-from . import chat, edits, essay_publishing, essays, ideas, services, tweets
+from . import chat, edits, essay_arguments, essay_publishing, essays, ideas, services, tweets
 
-KINDS = ("chat", "tweet", "revision", "check", "write", "essay", "publish", "piece")
+KINDS = ("chat", "tweet", "revision", "check", "write", "essay", "publish", "piece", "argument")
 
 
 def turn_order(after: str | None = None, kinds=None) -> list[str]:
@@ -60,7 +64,8 @@ def claim_next(
 
     ``claimed`` is what that kind's own claim returns: a ``WorkspaceChatRequest``,
     a ``(job kind, Tweet)`` pair, a ``RevisionRequest``, an ``EditCheck``, an ``IdeaOutput``, an ``Essay``, or
-    an ``EssayPublishJob``, or an ``EssayPieceJob``. ``publish`` jobs go only to a Mac whose ``essay_publish`` names a Substack publication.
+    an ``EssayPublishJob``, an ``EssayPieceJob``, or an ``EssayArgument``. ``publish`` jobs go only to a Mac whose
+    ``essay_publish`` names a Substack publication.
     """
     for kind in turn_order(after, kinds):
         if kind == "chat":
@@ -83,6 +88,8 @@ def claim_next(
             claimed = essays.claim_change(workspace)
         elif kind == "piece":
             claimed = essays.claim_piece(workspace)
+        elif kind == "argument":
+            claimed = essay_arguments.claim(workspace)
         elif kind == "publish":
             ready = isinstance(essay_publish, dict) and bool(essay_publish.get("substack_url"))
             claimed = essay_publishing.claim(workspace) if ready else None

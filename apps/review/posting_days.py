@@ -238,15 +238,11 @@ def lock_posting_days(account_ids) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Essays (EXE-282 phase 7): written on Monday, published on Wednesday
+# Essays (EXE-282 phase 7): published on Wednesday
 # ---------------------------------------------------------------------------
 
-# Eliot, 8 December 2026: "Essay should write on Monday; I need two days for review to target posting on
-# Wednesday." An essay write job is claimable from 6:00 a.m. New York time on Monday. A pick made on a Monday
-# before 6:00 p.m. is written that day; a later pick waits for the next Monday.
-ESSAY_WRITE_WEEKDAY = 0
-ESSAY_WRITE_TIME = dt.time(6, 0)
-ESSAY_SAME_DAY_CUTOFF = dt.time(18, 0)
+# Since 8 December 2026 an essay has no writing day: GPT drafts its argument when the owner picks it, and writes
+# the essay when he approves the argument.
 # "essays should drop on wednesdays as default": Wednesday at 8:00 a.m. New York time, at least 24 hours away,
 # one essay a Wednesday. A Wednesday that is a federal holiday is skipped, as the posts skip it.
 ESSAY_WEEKDAY = 2
@@ -255,22 +251,6 @@ ESSAY_MINIMUM_LEAD = dt.timedelta(hours=24)
 ESSAY_SEARCH_WEEKS = 52
 # The tweet that introduces an essay posts this long after the essay's publish time.
 INTRO_TWEET_DELAY = dt.timedelta(minutes=30)
-
-
-def essay_write_release(picked_at: dt.datetime) -> dt.datetime:
-    """When an essay picked at *picked_at* can be claimed for writing: 6:00 a.m. New York time on a Monday.
-
-    A pick on a Monday before 6:00 p.m. is written that Monday (at once when it is already after 6:00 a.m.).
-    Any other pick waits for the next Monday. The day is counted in New York, so the release stays at 6:00 a.m.
-    local time on either side of a daylight-saving change.
-    """
-    local = picked_at.astimezone(POSTING_ZONE)
-    day = local.date()
-    if day.weekday() == ESSAY_WRITE_WEEKDAY and local.time() < ESSAY_SAME_DAY_CUTOFF:
-        target = day
-    else:
-        target = day + dt.timedelta(days=(ESSAY_WRITE_WEEKDAY - day.weekday()) % 7 or 7)
-    return dt.datetime.combine(target, ESSAY_WRITE_TIME, tzinfo=POSTING_ZONE)
 
 
 def essay_days_taken(workspace_id, *, since: dt.datetime, exclude_essay_id=None) -> set[dt.date]:

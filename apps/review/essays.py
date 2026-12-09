@@ -1,10 +1,11 @@
 """Long-form essays for Substack and Medium (EXE-282 phase 7).
 
-The owner ticks **Essay** on an idea, or picks "Also write as: Essay" on a written one. The essay output waits
-in **Writing** until 6:00 a.m. New York time on Monday (``posting_days.essay_write_release``), and the Mac claims
-it with the kind ``write`` when its claim says ``essays``. GPT writes the essay, the LinkedIn post and the tweet
-that introduce it, and the cartoon they share. The Mac submits the post to the Review board itself, then sends the
-essay and the tweet here (``written``).
+The owner ticks **Essay** on an idea, or picks "Also write as: Essay" on a written one. Since 8 December 2026 an
+essay is written in two stages (``essay_arguments``): GPT drafts its argument as soon as he picks it, he edits it or
+asks for changes, and he presses "Approve argument". Only then does the Mac claim the essay output with the kind
+``write`` (when its claim says ``essays``), on any day. GPT writes the essay from the approved argument in the
+style of his Medium essays, then the LinkedIn post and the tweet that introduce it, and the cartoon they share. The
+Mac submits the post to the Review board itself, then sends the essay and the tweet here (``written``).
 
 The essay has its own page. A direct edit there saves at once and keeps the schedule; the hub runs the essay's
 checks that need no model (``check_text``). A change the owner asks for in the essay's chat goes to GPT on the Mac
@@ -40,7 +41,7 @@ from apps.composer.models import Post
 from apps.composer.services import save_post_version
 
 from . import chat, markdown, posting_days
-from .models import ESSAY_LINK_PLACEHOLDER, EditCheck, Essay, EssayPieceJob, IdeaOutput, Tweet
+from .models import ESSAY_LINK_PLACEHOLDER, EditCheck, Essay, EssayArgument, EssayPieceJob, IdeaOutput, Tweet
 from .services import ReviewError
 
 S = Essay.Status
@@ -55,12 +56,13 @@ DEFAULT_WORDS = {
     "post": "the next open business-day slot after the essay is published",
 }
 # The essay rules the hub checks after a direct edit. The Mac's essay check uses the same numbers
-# (content-engine/weekly-posts/essay.cjs). The length is the orchestrator's assumption of 8 December 2026.
-ESSAY_WORDS = (1000, 1800)
+# (content-engine/weekly-posts/essay.cjs). Eliot's Medium essays run about 1,200 to 3,000 words, with up to nine
+# short section headings (content-engine/voice/essays/ESSAY-STYLE.md, 8 December 2026).
+ESSAY_WORDS = (1000, 3000)
 WORD_RULE = f"Essays run {ESSAY_WORDS[0]:,} to {ESSAY_WORDS[1]:,} words."
 TITLE_MAX_WORDS = 14
-SUBTITLE_WORDS = (6, 14)
-MAX_HEADINGS = 4
+SUBTITLE_WORDS = (4, 24)
+MAX_HEADINGS = 9
 MAX_TITLE_CHARS = 300
 MAX_BODY_CHARS = 60000
 CLAIM_SECONDS = 60 * 60
@@ -1093,8 +1095,11 @@ def check_text(essay: Essay, *, title: str, subtitle: str, body: str) -> list[st
     headings = len(re.findall(r"(?m)^#{1,6}\s+\S", body))
     if headings > MAX_HEADINGS:
         warnings.append(f"The essay has {headings} section headings. Use {MAX_HEADINGS} or fewer.")
-    known = numbers(f"{essay.written_title}\n{essay.written_subtitle}\n{essay.written_body}") | numbers(
-        str((essay.context or {}).get("argument") or "")
+    context = essay.context or {}
+    known = (
+        numbers(f"{essay.written_title}\n{essay.written_subtitle}\n{essay.written_body}")
+        | numbers(str(context.get("argument") or ""))
+        | numbers(str(context.get("approved_argument") or ""))
     )
     new = sorted(numbers(f"{title}\n{subtitle}\n{body}") - known, key=lambda n: (len(n), n))
     if new:
@@ -1134,13 +1139,16 @@ def url_for(essay: Essay) -> str:
 
 
 def writing_label(out: IdeaOutput, now: dt.datetime | None = None) -> str:
-    """What a queued or claimed essay output says: "Essay: written on Monday, 14 December"."""
-    now = now or timezone.now()
+    """What a queued or claimed essay output says, with its argument's stage: "Essay: argument ready for you"."""
+    from . import essay_arguments
+
     if out.status == IdeaOutput.Status.WRITING:
-        return "Essay: your Mac is writing it now. The chat says when it's ready to review."
-    if out.not_before is not None and out.not_before > now:
-        return f"Essay: written on {posting_days.day_label(out.not_before)}"
-    return "Essay: your Mac starts it within a minute when it's on."
+        return "Essay: argument approved, essay being written. The chat says when it's ready to review."
+    arg = EssayArgument.objects.filter(output=out).first()
+    if arg is None:
+        return "Essay: your Mac drafts the argument within a minute when it's on."
+    text = essay_arguments.card_line(arg, now)["text"]
+    return f"Essay: {text[:1].lower()}{text[1:]}"
 
 
 def payload(essay: Essay, now: dt.datetime | None = None) -> dict:
@@ -1207,10 +1215,13 @@ def chat_listing(workspace, now: dt.datetime | None = None) -> list[dict]:
     """The essays as the hub chat reads them, with the essays still being written, so "what essays are waiting"
     and "schedule the Anthropic essay" name one."""
     now = now or timezone.now()
+    from . import essay_arguments
+
     rows = [payload(e, now) for e in listing(workspace, now)]
     for out in IdeaOutput.objects.filter(
         workspace=workspace, format="essay", status__in=(IdeaOutput.Status.QUEUED, IdeaOutput.Status.WRITING)
     ).select_related("idea"):
+        arg = EssayArgument.objects.filter(output=out).first()
         rows.append(
             {
                 "id": None,
@@ -1220,17 +1231,22 @@ def chat_listing(workspace, now: dt.datetime | None = None) -> list[dict]:
                 "state": "writing",
                 "state_label": writing_label(out, now),
                 "not_before": out.not_before.isoformat() if out.not_before else None,
+                # The argument the essay is written from (8 December 2026): "approve the argument for 3" names it.
+                "argument_id": str(arg.id) if arg else None,
+                "argument_state": essay_arguments.state(arg) if arg else None,
+                "argument_url": essay_arguments.url_for(arg) if arg else None,
             }
         )
     return rows
 
 
 def waiting_count(workspace) -> int:
-    """Essays waiting for the owner: ready for review, or ready to publish."""
-    from . import essay_publishing
+    """Essays waiting for the owner: an argument ready for him, an essay ready for review, or ready to publish."""
+    from . import essay_arguments, essay_publishing
 
     now = timezone.now()
     review = Essay.objects.filter(workspace=workspace, status=S.REVIEW, change_request="").count()
     # An essay whose time has come is ready to publish by hand unless Substack holds it at that time (phase 8).
     due = Essay.objects.filter(workspace=workspace, status=S.SCHEDULED, scheduled_at__lte=now)
-    return review + sum(1 for essay in due if not essay_publishing.on_substack(essay, now))
+    arguments = essay_arguments.waiting_count(workspace)
+    return arguments + review + sum(1 for essay in due if not essay_publishing.on_substack(essay, now))

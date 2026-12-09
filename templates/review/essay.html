@@ -92,6 +92,15 @@
         </details>
         {% endif %}
 
+        {% if approved %}
+        {# The argument the owner approved before the essay was written, folded. #}
+        <details class="essay-card mt-4" data-approved-argument>
+            <summary class="cursor-pointer text-sm font-semibold text-stone-800">The approved argument{% if approved.approved_at %} <span class="font-normal text-stone-500">approved {{ approved.approved_at|date:"D j M, g:i a" }}</span>{% endif %}</summary>
+            <div class="essay-prose mt-3">{{ approved.html }}</div>
+            <a class="review-link text-sm" href="{{ approved.url }}">Open the argument's page and its versions</a>
+        </details>
+        {% endif %}
+
         <div class="essay-grid mt-4">
             {# The editor: the Markdown source, saved in place. A direct edit keeps the schedule. #}
             <section class="essay-card" aria-label="Edit the essay">
