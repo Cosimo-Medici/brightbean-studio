@@ -650,8 +650,8 @@ class Essay(models.Model):
     decided_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
-    # Phase 8: the Mac schedules the essay on Substack through the owner's Chrome and imports it into Medium the
-    # next day (``essay_publishing``). Every column is nullable, so the migration can run before the code.
+    # Phase 8: the Mac schedules the essay on Substack through the owner's Chrome and imports it into Medium an
+    # hour later (``essay_publishing``). Every column is nullable, so the migration can run before the code.
     # The Substack draft's edit address, once the Mac made the draft.
     substack_draft_url = models.CharField(max_length=1024, null=True, blank=True)
     # The time Substack holds the essay for, as the Mac read it back from Substack. Empty: not scheduled there.
@@ -681,7 +681,7 @@ class EssayPublishJob(models.Model):
     ``substack-schedule`` makes the Substack draft and sets Substack's own scheduler to the essay's time.
     ``substack-update`` makes the draft match the hub after Change time, Unschedule, or a text edit.
     ``substack-verify`` opens the public page after the essay's time and reports its address.
-    ``medium-import`` imports the published essay into Medium the next day and publishes the story.
+    ``medium-import`` imports the published essay into Medium an hour later and publishes the story.
     The Mac claims each one through the one claim call, as the kind ``publish``.
     """
 

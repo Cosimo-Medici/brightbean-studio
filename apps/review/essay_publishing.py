@@ -13,7 +13,7 @@ claim call as the kind ``publish``, runs it, and reports the result here.
   the public address through ``POST /api/v1/review/essays/{id}/published``, which marks the essay published and
   releases only the introduction pieces the owner scheduled. After three checks ten minutes apart with no live
   page, the hub raises an alert and the pieces stay held.
-- **Medium.** At 8:00 a.m. New York time the day after the essay is published, ``medium-import`` imports it into
+- **Medium.** One hour after the essay is published, on the same day, ``medium-import`` imports it into
   Medium and publishes the story, unless the owner turned "Also publish on Medium" off.
 
 When the Mac hasn't reported a Substack address, nothing is queued and the essay keeps the phase 7 manual handoff.
@@ -47,9 +47,9 @@ SUBSTACK_KINDS = (K.SUBSTACK_SCHEDULE, K.SUBSTACK_UPDATE)
 VERIFY_DELAY = dt.timedelta(minutes=5)
 VERIFY_RETRY_WAIT = dt.timedelta(minutes=10)
 VERIFY_CHECKS = 3
-# Medium imports the essay the day after it is published, at this time in New York.
-MEDIUM_IMPORT_TIME = dt.time(8, 0)
-MEDIUM_IMPORT_DAYS = 1
+# Medium imports the essay this long after Substack publishes it, on the same day. Medium's import tool backdates
+# the story to the Substack date, so a same-day import keeps the story at the top of followers' feeds.
+MEDIUM_IMPORT_DELAY = dt.timedelta(hours=1)
 # A claimed job runs up to four browser steps of up to ten minutes each.
 CLAIM_SECONDS = 45 * 60
 # The time Substack read back may differ from the essay's time by at most this much.
@@ -232,9 +232,8 @@ def after_published(essay: Essay) -> EssayPublishJob | None:
 
 
 def medium_time(published_at: dt.datetime) -> dt.datetime:
-    """8:00 a.m. New York time on the day after *published_at*."""
-    day = published_at.astimezone(posting_days.POSTING_ZONE).date() + dt.timedelta(days=MEDIUM_IMPORT_DAYS)
-    return dt.datetime.combine(day, MEDIUM_IMPORT_TIME, tzinfo=posting_days.POSTING_ZONE)
+    """One hour after *published_at*, on the same day."""
+    return published_at + MEDIUM_IMPORT_DELAY
 
 
 def set_medium(essay: Essay, on: bool, *, today: bool = False, user=None, now: dt.datetime | None = None) -> str:
@@ -261,9 +260,9 @@ def set_medium(essay: Essay, on: bool, *, today: bool = False, user=None, now: d
             if today:
                 raise ReviewError(
                     "The essay isn't published on Substack yet, so Medium has nothing to import. "
-                    "Medium imports it the day after Substack publishes it."
+                    "Medium imports it one hour after Substack publishes it."
                 )
-            return "Medium imports the essay at 8:00 a.m. New York time the day after Substack publishes it."
+            return "Medium imports the essay one hour after Substack publishes it, on the same day."
         at = now if today else max(medium_time(essay.published_at or now), now)
         queued = [j for j in open_jobs if j.status == J.QUEUED]
         if queued:
@@ -875,7 +874,7 @@ def medium_status(essay: Essay, now: dt.datetime | None = None) -> dict:
             f"Medium isn't set up on the Mac yet. Add the Medium account to {config_file(essay.workspace_id)}."
         )
     else:
-        out["label"] = "Medium imports it at 8:00 a.m. New York time the day after Substack publishes it."
+        out["label"] = "Medium imports it one hour after Substack publishes it, on the same day."
     return out
 
 

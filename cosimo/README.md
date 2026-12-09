@@ -511,8 +511,8 @@ the Mac's side, and its `runbooks/publish.md` lists each alert and what to do.
 - **The jobs.** `review_essay_publish_job` holds one row per job, of four kinds:
   `substack-schedule` (Schedule), `substack-update` (Change time, Unschedule, a
   direct edit, or a chat change to a scheduled essay), `substack-verify` (the
-  essay's time plus five minutes), and `medium-import` (8:00 a.m. New York
-  time the day after the essay is published, `MEDIUM_IMPORT_TIME`).
+  essay's time plus five minutes), and `medium-import` (one hour after the
+  essay is published, `MEDIUM_IMPORT_DELAY`).
   `apps/review/essay_publishing.py` queues, claims, and ends them. One job
   runs at a time per essay; changes while one waits merge into one update, and
   a change made while the Mac runs a job queues one more update after it.

@@ -4,7 +4,7 @@
 Schedule queues a Substack job only when the Mac reported a Substack publication; the Mac claims it through the one
 claim call as the kind ``publish`` and reports the draft and the time it read back. Change time, Unschedule, and a
 text edit queue one update. At the essay's time plus five minutes a check opens the public page; three failed checks
-raise an alert and keep the introduction pieces held. Medium imports the essay at 8:00 a.m. the next day. Runs
+raise an alert and keep the introduction pieces held. Medium imports the essay one hour after it is published. Runs
 against the real PostgreSQL test database through the real API, with a real key, and the real pages.
 """
 
@@ -452,7 +452,7 @@ class TestTheCheck:
         # With the check failed, the essay is "Ready to publish" again: the manual handoff is the fallback.
         assert essays.state(essay) == "ready" and "Ready to publish:" in _calendar(owner_client, workspace)
 
-    def test_only_the_verified_address_releases_the_pieces_and_medium_follows_the_next_morning(
+    def test_only_the_verified_address_releases_the_pieces_and_medium_follows_an_hour_later(
         self, api, owner, owner_client, workspace, linkedin
     ):
         essay, post, _ = _scheduled_on_substack(api, owner, owner_client, workspace, linkedin)
@@ -474,12 +474,10 @@ class TestTheCheck:
         assert (essay.status, essay.substack_url) == ("published", PUBLIC)
         tweet = Tweet.objects.get(id=essay.intro_tweet_id)
         assert tweet.status in ("scheduled", "approved") and PUBLIC in tweet.text
-        # Medium: at 8:00 a.m. New York time the next day.
+        # Medium: one hour after the essay is published.
         medium = EssayPublishJob.objects.get(kind=K.MEDIUM_IMPORT)
         assert medium.not_before == essay_publishing.medium_time(essay.published_at)
-        local = medium.not_before.astimezone(posting_days.POSTING_ZONE)
-        assert (local.hour, local.minute) == (8, 0)
-        assert local.date() == essay.published_at.astimezone(posting_days.POSTING_ZONE).date() + dt.timedelta(days=1)
+        assert medium.not_before == essay.published_at + dt.timedelta(hours=1)
         assert _setup(api) is None
         page = _page(owner_client, _essay_url(workspace, essay))
         assert f"Medium imports it on {posting_days.when_label(medium.not_before)}" in page
