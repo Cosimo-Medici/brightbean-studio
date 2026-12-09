@@ -245,6 +245,15 @@ def _apply_content(post, item, content: ItemContent, *, allow_new_platforms: boo
     if content.thumbnail_media_id is not None:
         item.thumbnail = assets[content.thumbnail_media_id]
         item_fields.append("thumbnail")
+        # The publish engine reads platform_extra["thumbnail_asset_id"], and the
+        # YouTube provider sets it with thumbnails.set after the upload
+        # (https://developers.google.com/youtube/v3/docs/thumbnails/set).
+        for pp in existing.values():
+            if pp.social_account.platform == "youtube":
+                extra = dict(pp.platform_extra or {})
+                extra["thumbnail_asset_id"] = str(content.thumbnail_media_id)
+                pp.platform_extra = extra
+                pp.save(update_fields=["platform_extra", "updated_at"])
     if item_fields and not item._state.adding:
         item.save(update_fields=[*item_fields, "updated_at"])
 

@@ -200,6 +200,17 @@ def _iso(value):
     return value.isoformat() if value else None
 
 
+def _public_url(platform: str, post_id: str) -> str | None:
+    """The public address of a published post, for platforms where the post ID builds it."""
+    if not post_id:
+        return None
+    if platform == "youtube":
+        return f"https://www.youtube.com/watch?v={post_id}"
+    if platform in ("twitter", "x"):
+        return f"https://x.com/i/status/{post_id}"
+    return None
+
+
 def item_payload(post: Post) -> dict:
     item = ReviewItem.objects.filter(post=post).select_related("thumbnail").first()
     pps = list(post.platform_posts.select_related("social_account").order_by("created_at"))
@@ -246,6 +257,11 @@ def item_payload(post: Post) -> dict:
                 "media_ids": pp.platform_specific_media or [m["id"] for m in media],
                 "planned_at": _iso(pp.planned_at),
                 "scheduled_at": _iso(pp.scheduled_at),
+                "published_at": _iso(pp.published_at),
+                "platform_post_id": pp.platform_post_id or None,
+                "public_url": _public_url(pp.social_account.platform, pp.platform_post_id)
+                if pp.status == "published"
+                else None,
             }
             for pp in pps
         ],

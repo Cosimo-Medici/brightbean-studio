@@ -751,3 +751,46 @@ class TestReviewPages:
         r = owner_client.get(reverse("composer:create_landing", kwargs={"workspace_id": workspace.id}))
         assert r.status_code == 200
         assert _url("board", workspace).encode() in r.content
+
+
+@pytest.mark.django_db
+class TestYouTubeThumbnailAndPublicLink:
+    def _youtube_api(self, workspace, owner):
+        youtube = SocialAccount.objects.create(
+            workspace=workspace,
+            platform="youtube",
+            account_platform_id="yt-1",
+            account_name="Cosimo on YouTube",
+            connection_status="connected",
+        )
+        issued = _issue(workspace, owner, [youtube], ["submit_content", "claim_revisions"])
+        return youtube, _SecureClient(HTTP_AUTHORIZATION=f"Bearer {issued.plaintext_token}")
+
+    def test_the_item_thumbnail_goes_to_the_youtube_version_and_the_public_link_returns(self, workspace, owner):
+        youtube, client = self._youtube_api(workspace, owner)
+        video = _asset(workspace, media_type="video", name="ep.mp4", mime="video/mp4")
+        thumb = _asset(workspace, name="thumb.png")
+        body = {
+            "type": "video",
+            "producer": "video-clips",
+            "source_id": "ep-1",
+            "title": "Episode",
+            "platform_versions": [
+                {"account_id": str(youtube.id), "caption": "Notes", "title": "Episode", "media_ids": [str(video.id)]}
+            ],
+            "thumbnail_media_id": str(thumb.id),
+        }
+        r = _post_json(client, "/api/v1/review/items", body)
+        assert r.status_code == 201, r.content
+        pp = PlatformPost.objects.get(post_id=r.json()["item"]["id"])
+        assert pp.platform_extra["thumbnail_asset_id"] == str(thumb.id)
+        version = r.json()["item"]["platform_versions"][0]
+        assert version["public_url"] is None and version["platform_post_id"] is None
+
+        PlatformPost.objects.filter(id=pp.id).update(
+            status="published", platform_post_id="abc123", published_at=timezone.now()
+        )
+        thread = client.get(f"/api/v1/review/items/{pp.post_id}/thread")
+        version = thread.json()["item"]["platform_versions"][0]
+        assert version["public_url"] == "https://www.youtube.com/watch?v=abc123"
+        assert version["platform_post_id"] == "abc123" and version["published_at"]
