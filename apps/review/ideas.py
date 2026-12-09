@@ -1086,6 +1086,14 @@ def argument_reported(workspace, idea, status: str, *, folder: str = "", reason:
                 out.claim_token = None
                 out.save(update_fields=["status", "failure_reason", "failed_step", "claim_token", "updated_at"])
                 failed.append(out.format)
+            # An essay's argument is drafted from the shared argument: it fails with it, and Try again drafts it again.
+            EssayArgument.objects.filter(idea_id=idea.id, status=EssayArgument.Status.DRAFTING).update(
+                status=EssayArgument.Status.FAILED,
+                failure_reason=reason[:1000],
+                claim_token=None,
+                claim_expires_at=None,
+                updated_at=timezone.now(),
+            )
     if failed:
         settle(idea)
         verb = "weren't" if len(failed) > 1 else "wasn't"
