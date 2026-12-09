@@ -15,10 +15,10 @@ from apps.review import results
 from apps.social_accounts.models import SocialAccount
 
 from .test_review import (  # noqa: F401 - pytest fixtures are found by name
-    _SecureClient,
     _asset,
     _issue,
     _post_json,
+    _SecureClient,
     owner,
     owner_client,
     workspace,
