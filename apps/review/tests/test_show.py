@@ -93,9 +93,14 @@ def _solo(n=1, **extra):
     }
 
 
-def _submit(api, cards):
+def _submit(api, cards, picked=True):
+    """Submit cards. By default each card also holds a picked title, so a move to Booked or Recorded isn't refused."""
     r = _post_json(api, CARDS, {"cards": cards})
     assert r.status_code == 200, r.content
+    if picked:
+        ShowCard.objects.filter(id__in=[c["id"] for c in r.json()["cards"]]).update(
+            title_plan={"titles": [{"title": "A picked title"}]}, picked_title="A picked title"
+        )
     return r.json()
 
 
@@ -531,7 +536,7 @@ class TestThePage:
         r = owner_client.get(url)
         assert r.status_code == 200
         html = r.content.decode()
-        headings = re.findall(r"<h3>([^<]+)</h3>", html)
+        headings = [h for h in re.findall(r"<h3>([^<]+)</h3>", html) if h != "Title for the video"]
         assert headings == [
             "Status",
             "Links",
@@ -574,7 +579,7 @@ class TestThePage:
         _update(api, solo["id"], draft="Cold open: the mark.")
         url = reverse("review:show_card", kwargs={"workspace_id": workspace.id, "card_id": solo["id"]})
         html = owner_client.get(url).content.decode()
-        assert re.findall(r"<h3>([^<]+)</h3>", html) == ["Script", "Details"]
+        assert [h for h in re.findall(r"<h3>([^<]+)</h3>", html) if h != "Title for the video"] == ["Script", "Details"]
         assert "Open with the mark.\nThen show the filing." in html
 
     def test_the_board_partial_shows_a_job_and_a_note_on_the_card(self, api, owner_client, workspace, guest):
@@ -600,3 +605,119 @@ class TestThePage:
         move = reverse("review:show_move", kwargs={"workspace_id": workspace.id, "card_id": guest["id"]})
         assert client.post(move, {"stage": "booked"}).status_code in (403, 404)
         assert ShowCard.objects.get(id=guest["id"]).stage == "ideas"
+
+
+PLAN = {
+    "evidence": {
+        "status": "found",
+        "videos": [
+            {
+                "title": "I sold my company for $40 million",
+                "channel": "Small Channel",
+                "link": "https://www.youtube.com/watch?v=abc123",
+                "views": 120000,
+                "published": "2026-03-01",
+                "channel_median_views": 30000,
+                "ratio": 4.0,
+                "subscribers": 8000,
+                "small_channel": True,
+            }
+        ],
+    },
+    "titles": [
+        {"title": "Why buyers cut your price in diligence", "format_used": "A cost named in the title"},
+        {"title": "The deal that never closed", "format_used": "A named case"},
+    ],
+    "thumbnail_texts": [{"text": "Price cut", "evidence_url": "https://www.youtube.com/watch?v=abc123"}],
+}
+
+
+@pytest.mark.django_db
+class TestTheTitleStep:
+    @pytest.fixture
+    def bare_guest(self, api):
+        return _submit(api, [_guest()], picked=False)["cards"][0]
+
+    @pytest.fixture
+    def bare_solo(self, api):
+        return _submit(api, [_solo()], picked=False)["cards"][0]
+
+    def test_a_guest_card_without_a_picked_title_cannot_move_to_booked(self, api, bare_guest):
+        _update(api, bare_guest["id"], title_plan=PLAN)
+        r = _update(api, bare_guest["id"], stage="booked")
+        assert r.status_code == 409
+        assert "Pick a title for Person 1 before you move it to Booked" in r.json()["detail"]
+        card = ShowCard.objects.get(id=bare_guest["id"])
+        assert card.stage == "ideas"
+        assert _jobs(card.id) == []
+
+    def test_the_reason_differs_when_no_options_exist(self, api, bare_guest):
+        r = _update(api, bare_guest["id"], stage="booked")
+        assert r.status_code == 409
+        assert "has no title options yet" in r.json()["detail"]
+
+    def test_a_pick_lets_the_guest_card_move_and_queues_the_questions(self, api, owner_client, workspace, bare_guest):
+        _update(api, bare_guest["id"], title_plan=PLAN)
+        url = reverse("review:show_pick_title", kwargs={"workspace_id": workspace.id, "card_id": bare_guest["id"]})
+        r = owner_client.post(url, {"title": "The deal that never closed"})
+        assert r.status_code == 200 and r.json()["picked_title"] == "The deal that never closed"
+        assert _update(api, bare_guest["id"], stage="booked").json()["card"]["stage"] == "booked"
+        assert _jobs(bare_guest["id"]) == [("prepare", "queued")]
+        claimed = _claim(api)
+        assert claimed["card"]["picked_title"] == "The deal that never closed"
+
+    def test_a_title_that_is_not_an_option_is_refused(self, api, owner_client, workspace, bare_guest):
+        _update(api, bare_guest["id"], title_plan=PLAN)
+        url = reverse("review:show_pick_title", kwargs={"workspace_id": workspace.id, "card_id": bare_guest["id"]})
+        r = owner_client.post(url, {"title": "A title I typed myself"})
+        assert r.status_code == 422
+        assert ShowCard.objects.get(id=bare_guest["id"]).picked_title == ""
+
+    def test_pressing_the_picked_title_again_clears_it(self, api, owner_client, workspace, bare_guest):
+        _update(api, bare_guest["id"], title_plan=PLAN)
+        url = reverse("review:show_pick_title", kwargs={"workspace_id": workspace.id, "card_id": bare_guest["id"]})
+        owner_client.post(url, {"title": "The deal that never closed"})
+        owner_client.post(url, {"title": ""})
+        assert ShowCard.objects.get(id=bare_guest["id"]).picked_title == ""
+
+    def test_the_mac_cannot_set_the_pick(self, api, bare_guest):
+        _update(api, bare_guest["id"], title_plan=PLAN, picked_title="The deal that never closed")
+        assert ShowCard.objects.get(id=bare_guest["id"]).picked_title == ""
+
+    def test_new_options_keep_a_pick_they_still_hold_and_clear_one_they_dropped(self, api, bare_guest):
+        _update(api, bare_guest["id"], title_plan=PLAN)
+        ShowCard.objects.filter(id=bare_guest["id"]).update(picked_title="The deal that never closed")
+        _update(api, bare_guest["id"], title_plan={**PLAN, "thumbnail_texts": []})
+        assert ShowCard.objects.get(id=bare_guest["id"]).picked_title == "The deal that never closed"
+        _update(api, bare_guest["id"], title_plan={**PLAN, "titles": [{"title": "A different title"}]})
+        assert ShowCard.objects.get(id=bare_guest["id"]).picked_title == ""
+
+    def test_a_solo_card_can_reach_out_without_a_title_but_not_record(self, api, bare_solo):
+        assert _update(api, bare_solo["id"], stage="reach_out").json()["card"]["stage"] == "reach_out"
+        r = _update(api, bare_solo["id"], stage="recorded")
+        assert r.status_code == 409
+        assert "so it can't move to Recorded" in r.json()["detail"]
+
+    def test_a_drag_without_a_pick_answers_with_the_reason(self, api, owner_client, workspace, bare_guest):
+        r = _drag(owner_client, workspace, bare_guest["id"], "booked")
+        assert r.status_code == 409
+        assert r.json()["ok"] is False and "title options" in r.json()["error"]
+        assert ShowCard.objects.get(id=bare_guest["id"]).stage == "ideas"
+
+    def test_the_open_card_shows_the_evidence_and_the_options(self, api, owner_client, workspace, bare_guest):
+        _update(api, bare_guest["id"], title_plan=PLAN)
+        url = reverse("review:show_card", kwargs={"workspace_id": workspace.id, "card_id": bare_guest["id"]})
+        html = owner_client.get(url).content.decode()
+        assert "Why buyers cut your price in diligence" in html
+        assert "8,000 subscribers" in html and "4.0 times the channel" in html
+        assert "https://www.youtube.com/watch?v=abc123" in html
+        assert "Pick one before you move this card to Booked" in html
+
+    def test_a_card_with_no_qualifying_video_says_so(self, api, owner_client, workspace, bare_guest):
+        _update(
+            api,
+            bare_guest["id"],
+            title_plan={"evidence": {"status": "no demand evidence found", "videos": []}, "titles": []},
+        )
+        url = reverse("review:show_card", kwargs={"workspace_id": workspace.id, "card_id": bare_guest["id"]})
+        assert "No demand evidence found" in owner_client.get(url).content.decode()

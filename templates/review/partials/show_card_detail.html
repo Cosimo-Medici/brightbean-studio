@@ -35,6 +35,54 @@
         </div>
         {% endif %}
 
+        {% with tv=view.title_view %}
+        {% if tv.checked or tv.titles %}
+        <div class="show-section show-titles">
+            <h3>Title for the video</h3>
+            {% if tv.titles %}
+            <p class="text-xs text-stone-500 mb-2">
+                {% if tv.picked %}Picked. Press the picked title again to clear it.{% else %}Pick one before you move this card to {% if view.card.kind == "guest" %}Booked{% else %}Recorded{% endif %}. The first 30 seconds of the video must deliver the title's promise.{% endif %}
+            </p>
+            <ul>
+                {% for t in tv.titles %}
+                <li>
+                    <button type="button" data-title="{{ t.title }}"
+                            class="show-title-option w-full text-left rounded-md border px-3 py-2 text-sm {% if t.picked %}border-orange-400 bg-orange-50 font-semibold{% else %}border-stone-300 bg-white{% endif %}"
+                            aria-pressed="{% if t.picked %}true{% else %}false{% endif %}"
+                            @click="pickTitle('{{ view.card.id }}', $el.dataset.title)">
+                        {{ t.title }}
+                        {% if t.format_used %}<span class="block text-xs font-normal text-stone-500">{{ t.format_used }}</span>{% endif %}
+                    </button>
+                </li>
+                {% endfor %}
+            </ul>
+            {% if tv.thumbnail_texts %}
+            <p class="mt-3 text-xs font-semibold text-stone-600">Thumbnail text options</p>
+            <ul>{% for text in tv.thumbnail_texts %}<li>{{ text }}</li>{% endfor %}</ul>
+            {% endif %}
+            {% elif tv.no_evidence %}
+            <p>No demand evidence found. The Mac found no video on this topic with views at 3 times its channel's median or more.</p>
+            {% else %}
+            <p>The Mac has found topic evidence and has not drafted titles yet.</p>
+            {% endif %}
+        </div>
+        {% if tv.videos %}
+        <div class="show-section show-evidence">
+            <h3>Topic evidence</h3>
+            <p class="text-xs text-stone-500 mb-1">Videos with views at 3 times their channel's median or more. Channels under 100,000 subscribers come first.</p>
+            <ul>
+                {% for v in tv.videos %}
+                <li>
+                    {% if v.url %}<a href="{{ v.url }}" target="_blank" rel="noopener noreferrer">{{ v.title }}</a>{% else %}{{ v.title }}{% endif %}
+                    <span class="block text-xs text-stone-500">{{ v.channel }}, {{ v.subscribers }}. {{ v.views }} views on {{ v.published }}, {{ v.ratio }} times the channel's median of {{ v.median }}.</span>
+                </li>
+                {% endfor %}
+            </ul>
+        </div>
+        {% endif %}
+        {% endif %}
+        {% endwith %}
+
         {% if view.links %}
         <div class="show-section show-links">
             <h3>Links</h3>

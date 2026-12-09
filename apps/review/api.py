@@ -1644,6 +1644,8 @@ class ShowCardUpdateIn(Schema):
     links: list[dict] | None = None
     draft: str | None = None
     note: str | None = None
+    # Topic evidence and drafted title options. The owner picks the title on the hub; the Mac never sets that pick.
+    title_plan: dict | None = None
 
 
 class ShowJobClaimIn(Schema):

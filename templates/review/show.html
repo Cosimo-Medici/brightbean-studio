@@ -282,8 +282,13 @@ function showBoard() {
                 },
                 body: 'stage=' + encodeURIComponent(stage)
             }).then((response) => {
-                if (!response.ok) throw new Error('move_failed');
-                return response.json();
+                if (response.ok) return response.json();
+                // The hub refuses a move with a reason in plain words, such as a missing title pick.
+                return response.json().catch(() => ({})).then((body) => {
+                    var error = new Error('move_failed');
+                    error.reason = body && body.error;
+                    throw error;
+                });
             }).then((payload) => {
                 if (!payload || !payload.card_html) return;
                 // A card dragged again before this reply arrived stays where the owner put it.
@@ -294,9 +299,28 @@ function showBoard() {
                     if (fresh) current.replaceWith(fresh);
                 }
                 if (this.openId === payload.card_id) this._loadDetail(payload.card_id);
-            }).catch(() => {
-                this._showError('The card did not move. The board shows where it is.');
+            }).catch((error) => {
+                this._showError((error && error.reason) || 'The card did not move. The board shows where it is.');
                 this.refreshBoard();
+                if (this.openId === cardId) this._loadDetail(cardId);
+            });
+        },
+
+        // The owner picks one of the card's title options. Picking the same title again clears the pick.
+        pickTitle(cardId, title) {
+            fetch(this._cardUrl(cardId, 'title'), {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'Accept': 'application/json',
+                    'X-CSRFToken': this._csrfToken(),
+                },
+                body: 'title=' + encodeURIComponent(title)
+            }).then((response) => response.json().then((body) => {
+                if (!response.ok) throw new Error(body.error || 'The title was not saved.');
+                this._loadDetail(cardId);
+            })).catch((error) => {
+                this._showError(error.message || 'The title was not saved.');
             });
         },
 

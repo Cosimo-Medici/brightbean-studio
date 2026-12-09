@@ -833,6 +833,20 @@ def show_card(request, workspace_id, card_id):
 @login_required
 @require_permission("create_posts")
 @require_POST
+def show_pick_title(request, workspace_id, card_id):
+    """The owner picks one of the card's title options, or clears the pick."""
+    workspace = _workspace(request, workspace_id)
+    card = _show_card(workspace, card_id)
+    try:
+        show.pick_title(card, request.POST.get("title", ""))
+    except ReviewError as exc:
+        return JsonResponse({"ok": False, "error": str(exc)}, status=exc.status)
+    return JsonResponse({"ok": True, "card_id": str(card.id), "picked_title": card.picked_title})
+
+
+@login_required
+@require_permission("create_posts")
+@require_POST
 def show_move(request, workspace_id, card_id):
     """A drag to another column. The answer carries the card as it reads in its new column."""
     workspace = _workspace(request, workspace_id)

@@ -1023,6 +1023,17 @@ class ShowCard(models.Model):
     links = models.JSONField(default=list, blank=True, help_text="A list of {label, url}.")
     draft = models.TextField(blank=True, default="", help_text="The outreach email draft, or the solo script.")
     note = models.TextField(blank=True, default="", help_text="A status line, or why a job failed.")
+    title_plan = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Topic evidence and drafted title options: {evidence, titles, thumbnail_texts}. The Mac writes it.",
+    )
+    picked_title = models.CharField(
+        max_length=300,
+        blank=True,
+        default="",
+        help_text="The title the owner picked from the title options. Only the owner sets it.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

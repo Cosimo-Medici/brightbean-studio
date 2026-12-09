@@ -15,6 +15,10 @@ These moves queue work for the Mac:
 
 A solo card queues nothing at In conversation, Booked, or Published.
 
+A guest card can't move to **Booked**, and no card can move to **Recorded**,
+until the owner has picked a title from the card's title options (``title_plan``).
+The Mac finds topic evidence and drafts the options. Only the owner picks.
+
 A card has one open job of a kind at a time: a second move queues nothing while
 a job of that kind is queued or claimed. A move to **Discarded** or back to
 **Ideas** cancels the card's queued jobs. The Mac claims a job, does the work, updates the card (the
@@ -90,6 +94,43 @@ def job_kind_for(card: ShowCard, stage: str) -> str | None:
             STAGE.PUBLISHED: ShowJob.Kind.SHARE,
         }.get(stage)
     return None
+
+
+def title_options(card: ShowCard) -> list[str]:
+    """The titles the Mac drafted for the card."""
+    plan = card.title_plan if isinstance(card.title_plan, dict) else {}
+    rows = plan.get("titles") if isinstance(plan.get("titles"), list) else []
+    return [str(r.get("title")).strip() for r in rows if isinstance(r, dict) and str(r.get("title") or "").strip()]
+
+
+def needs_title(card: ShowCard, stage: str) -> bool:
+    """A guest card moving to Booked, or any card moving to Recorded, needs a picked title first."""
+    if stage == STAGE.RECORDED:
+        return True
+    return stage == STAGE.BOOKED and card.kind == ShowCard.Kind.GUEST
+
+
+def title_refusal(card: ShowCard, stage: str) -> str:
+    """Why the card can't move yet, in plain words. Empty when it can."""
+    if not needs_title(card, stage) or card.picked_title:
+        return ""
+    where = STAGE(stage).label
+    if title_options(card):
+        return f"Pick a title for {card.title} before you move it to {where}. Open the card and choose one of the title options."
+    return (
+        f"{card.title} has no title options yet, so it can't move to {where}. "
+        "The Mac finds topic evidence and drafts five titles. Run the title step for this card, then pick one."
+    )
+
+
+def pick_title(card: ShowCard, title: str) -> ShowCard:
+    """Record the owner's pick. It must be one of the drafted options. An empty title clears the pick."""
+    title = str(title or "").strip()
+    if title and title not in title_options(card):
+        raise ReviewError("That title isn't one of the options on this card.")
+    card.picked_title = title
+    card.save(update_fields=["picked_title", "updated_at"])
+    return card
 
 
 # ---------------------------------------------------------------------------
@@ -219,6 +260,9 @@ def move(card: ShowCard, stage, user=None) -> ShowCard:
     with transaction.atomic():
         card = ShowCard.objects.select_for_update().get(id=card.id)
         if card.stage != stage:
+            refusal = title_refusal(card, stage)
+            if refusal:
+                raise ReviewError(refusal, status=409)
             top = (
                 ShowCard.objects.filter(workspace=card.workspace, stage=stage)
                 .exclude(id=card.id)
@@ -253,6 +297,15 @@ def update(card: ShowCard, changes: dict, user=None) -> ShowCard:
     if changes.get("note") is not None:
         card.note = str(changes["note"]).strip()
         fields.append("note")
+    if changes.get("title_plan") is not None:
+        if not isinstance(changes["title_plan"], dict):
+            raise ReviewError("title_plan is a record of evidence and title options.")
+        card.title_plan = changes["title_plan"]
+        fields.append("title_plan")
+        # New options replace the old. A pick the new options no longer hold is cleared.
+        if card.picked_title and card.picked_title not in title_options(card):
+            card.picked_title = ""
+            fields.append("picked_title")
     stage = stage_of(changes["stage"]) if changes.get("stage") is not None else None
     if fields:
         card.save(update_fields=[*fields, "updated_at"])
@@ -349,6 +402,8 @@ def payload(card: ShowCard) -> dict:
         "links": card.links,
         "draft": card.draft,
         "note": card.note,
+        "title_plan": card.title_plan,
+        "picked_title": card.picked_title,
         "jobs": [job_payload(j) for j in card.jobs.all()],
         "created_at": _iso(card.created_at),
         "updated_at": _iso(card.updated_at),
@@ -480,8 +535,53 @@ def job_line(card: ShowCard) -> str:
     return ""
 
 
+def _count(n) -> str:
+    return f"{n:,}" if isinstance(n, int) else ""
+
+
+def title_view(card: ShowCard) -> dict:
+    """The evidence and the title options as the card shows them."""
+    plan = card.title_plan if isinstance(card.title_plan, dict) else {}
+    evidence = plan.get("evidence") if isinstance(plan.get("evidence"), dict) else {}
+    videos = []
+    for row in _rows(evidence.get("videos")):
+        subs = row.get("subscribers")
+        videos.append(
+            {
+                "title": _text(row.get("title")),
+                "channel": _text(row.get("channel")),
+                "url": row.get("link") if _is_web_url(row.get("link")) else "",
+                "views": _count(row.get("views")),
+                "ratio": _text(row.get("ratio")),
+                "median": _count(row.get("channel_median_views")),
+                "published": _text(row.get("published")),
+                "subscribers": f"{_count(subs)} subscribers" if isinstance(subs, int) else "subscribers not shown",
+                "small_channel": bool(row.get("small_channel")),
+            }
+        )
+    titles = []
+    for row in _rows(plan.get("titles")):
+        text = _text(row.get("title"))
+        if text:
+            titles.append(
+                {"title": text, "format_used": _text(row.get("format_used")), "picked": text == card.picked_title}
+            )
+    thumbs = [_text(r.get("text")) for r in _rows(plan.get("thumbnail_texts")) if _text(r.get("text"))]
+    checked = bool(evidence)
+    return {
+        "checked": checked,
+        "no_evidence": checked and not videos,
+        "videos": videos,
+        "titles": titles,
+        "thumbnail_texts": thumbs,
+        "picked": card.picked_title,
+        "needs_pick": bool(titles) and not card.picked_title,
+    }
+
+
 def card_view(card: ShowCard) -> dict:
     return {
+        "title_view": title_view(card),
         "card": card,
         "kind_label": ShowCard.Kind(card.kind).label,
         "age_label": age_label(card.created_at),
