@@ -24,6 +24,11 @@ urlpatterns = [
     path("tweets/<uuid:tweet_id>/<str:action>/", views.tweet_action, name="tweet_action"),
     path("essays/", essay_views.essays_page, name="essays"),
     path("essays/<uuid:essay_id>/", essay_views.essay_page, name="essay"),
+    path("essays/arguments/<uuid:argument_id>/", essay_views.argument_page, name="essay_argument"),
+    path("essays/arguments/<uuid:argument_id>/preview/", essay_views.argument_preview, name="essay_argument_preview"),
+    path(
+        "essays/arguments/<uuid:argument_id>/<str:action>/", essay_views.argument_action, name="essay_argument_action"
+    ),
     path("essays/<uuid:essay_id>/preview/", essay_views.essay_preview, name="essay_preview"),
     path("essays/<uuid:essay_id>/cartoon/", essay_views.essay_cartoon, name="essay_cartoon"),
     path("essays/<uuid:essay_id>/<str:action>/", essay_views.essay_action, name="essay_action"),

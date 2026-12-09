@@ -2,7 +2,7 @@
 """Long-form essays (EXE-282 phase 7).
 
 Essay on an idea ticks and locks the LinkedIn post and the tweet that introduce it. The essay waits in Writing until
-6:00 a.m. New York time on Monday, and only a Mac that claims with ``essays`` writes it. The Mac sends the essay, the
+the owner approves its argument (test_essay_arguments.py), and only a Mac that claims with ``essays`` writes it. The Mac sends the essay, the
 tweet, and the post it submitted; both introduction pieces hold the placeholder and can't post until the owner saves
 the essay's Substack address. The essay's default time is the next open Wednesday at 8:00 a.m. New York time. Runs
 against the real PostgreSQL test database through the real API, with a real key, and the real pages.
@@ -20,8 +20,16 @@ from django.urls import reverse
 from django.utils import timezone
 
 from apps.composer.models import Post
-from apps.review import essays, ideas, markdown, posting_days, services, tweets
-from apps.review.models import EditCheck, Essay, IdeaOutput, ReviewIdea, Tweet, WorkspaceChatMessage
+from apps.review import essay_arguments, essays, ideas, markdown, posting_days, services, tweets
+from apps.review.models import (
+    EditCheck,
+    Essay,
+    EssayArgument,
+    IdeaOutput,
+    ReviewIdea,
+    Tweet,
+    WorkspaceChatMessage,
+)
 from apps.review.posting_days import POSTING_ZONE
 from apps.review.services import ReviewError
 
@@ -76,10 +84,20 @@ def _essay_idea(api, owner_client, workspace, n=1):
     return idea_id
 
 
+ARGUMENT_TEXT = (
+    "## The claim\n\nThe chip deal is a floor, so Amazon gains either way.\n\n"
+    "## The points, in order\n\n1. The floor is $110 billion over 8 years.\n\n"
+    "## The strongest counterargument\n\nA Bernstein analyst calls it a bet on demand.\n\n"
+    "## The ending\n\nThe floor protects Amazon."
+)
+
+
 def _release(idea_id):
-    """Monday 6:00 a.m. has come: the essay can be claimed."""
-    IdeaOutput.objects.filter(idea_id=idea_id, format="essay").update(
-        not_before=timezone.now() - dt.timedelta(minutes=1)
+    """The owner approved the essay's argument: the essay can be claimed."""
+    out = IdeaOutput.objects.get(idea_id=idea_id, format="essay")
+    arg = essay_arguments.ensure(out)
+    EssayArgument.objects.filter(id=arg.id).update(
+        status="approved", text=ARGUMENT_TEXT, drafted_text=ARGUMENT_TEXT, approved_at=timezone.now()
     )
 
 
@@ -208,77 +226,46 @@ class TestTheToggle:
         outs = {o.format: o for o in IdeaOutput.objects.filter(idea_id=idea_id)}
         # Only the essay is queued: its writer writes its own post and tweet. The standalone post stays.
         assert set(outs) == {"linkedin", "essay"} and outs["linkedin"].post_id == post.id
-        assert outs["essay"].status == "queued" and outs["essay"].not_before is not None
+        assert outs["essay"].status == "queued" and outs["essay"].not_before is None
+        assert EssayArgument.objects.get(output=outs["essay"]).status == "drafting"
         assert _column(idea_id) == "Writing"
 
 
 # ---------------------------------------------------------------------------
-# 2. Monday writing
+# 2. Writing after the argument is approved
 # ---------------------------------------------------------------------------
-
-
-class TestTheMondayRelease:
-    def test_a_pick_waits_for_6_am_on_the_next_monday(self):
-        release = posting_days.essay_write_release(ny(2026, 12, 9, 15, 0))  # a Wednesday
-        assert release == ny(2026, 12, 14, 6, 0)
-
-    def test_a_monday_pick_before_6_pm_is_written_that_day(self):
-        assert posting_days.essay_write_release(ny(2026, 12, 14, 5, 0)) == ny(2026, 12, 14, 6, 0)
-        assert posting_days.essay_write_release(ny(2026, 12, 14, 17, 59)) == ny(2026, 12, 14, 6, 0)
-        # At 6:00 p.m. it waits a week.
-        assert posting_days.essay_write_release(ny(2026, 12, 14, 18, 0)) == ny(2026, 12, 21, 6, 0)
-
-    def test_the_release_stays_at_6_am_new_york_across_daylight_saving(self):
-        # Clocks go back on Sunday 1 November 2026: a Saturday pick is released at 6:00 a.m. EST, 11:00 UTC.
-        nov = posting_days.essay_write_release(ny(2026, 10, 31, 12, 0))
-        assert nov.astimezone(NY).hour == 6 and nov.astimezone(dt.UTC).hour == 11
-        # Clocks go forward on Sunday 8 March 2026: released at 6:00 a.m. EDT, 10:00 UTC.
-        mar = posting_days.essay_write_release(ny(2026, 3, 7, 12, 0))
-        assert mar.astimezone(NY).hour == 6 and mar.astimezone(dt.UTC).hour == 10
-        assert mar.astimezone(NY).date() == dt.date(2026, 3, 9)
-        # A pick given in UTC late on Sunday is still a Sunday in New York.
-        assert posting_days.essay_write_release(dt.datetime(2026, 12, 14, 3, 0, tzinfo=dt.UTC)) == ny(
-            2026, 12, 14, 6, 0
-        )
 
 
 @pytest.mark.django_db
 class TestWriting:
-    def test_the_essay_waits_in_writing_with_its_day(self, api, owner_client, workspace):
+    def test_the_essay_waits_in_writing_for_its_argument(self, api, owner_client, workspace):
         idea_id = _essay_idea(api, owner_client, workspace)
         out = IdeaOutput.objects.get(idea_id=idea_id)
-        # One job: the essay. Its writer writes the post and the tweet that introduce it.
+        # One job: the essay. Its writer writes the post and the tweet that introduce it. No writing day.
         assert out.format == "essay" and list(IdeaOutput.objects.filter(idea_id=idea_id)) == [out]
-        assert out.not_before == posting_days.essay_write_release(out.created_at)
+        assert out.not_before is None
+        assert EssayArgument.objects.get(output=out).status == "drafting"
         assert _column(idea_id) == "Writing"
-        day = posting_days.day_label(out.not_before)
         board = _board(owner_client, workspace)
-        assert 'data-format="essay" data-status="queued"' in board and f"written on {day}" in board
+        assert 'data-format="essay" data-status="queued"' in board and "drafts the argument" in board
 
-    def test_only_a_mac_that_writes_essays_claims_one_and_only_from_monday(self, api, owner_client, workspace):
+    def test_only_a_mac_that_writes_essays_claims_one_and_only_after_approval(self, api, owner_client, workspace):
         idea_id = _essay_idea(api, owner_client, workspace)
-        IdeaOutput.objects.filter(idea_id=idea_id).update(not_before=timezone.now() + dt.timedelta(days=2))
         assert _claim(api, kinds=["write"], shared_argument=True, essays=True) is None
         _release(idea_id)
         # A Mac from before essays never gets one.
         assert _claim(api, kinds=["write"], shared_argument=True) is None
         job = _claim(api, kinds=["write"], shared_argument=True, essays=True)
         assert job["output"]["format"] == "essay" and job["idea"]["id"] == idea_id
+        # The job carries the approved argument as the essay's only brief.
+        assert job["essay_argument"]["text"] == ARGUMENT_TEXT and job["essay_argument"]["status"] == "approved"
         out = IdeaOutput.objects.get(id=job["output"]["id"])
-        # The sources, the argument, and the writing take hours: the claim lasts four.
+        # The writing, the cartoon, and the pieces take hours: the claim lasts four.
         assert out.claim_expires_at - out.claimed_at == dt.timedelta(hours=4)
 
-    def test_write_the_essay_today_releases_it_early(self, api, owner_client, workspace):
-        idea_id = _essay_idea(api, owner_client, workspace)
-        IdeaOutput.objects.filter(idea_id=idea_id).update(not_before=timezone.now() + dt.timedelta(days=5))
-        request_id = _chat_request(owner_client, api, workspace, "write the essay today")
-        r = _post_json(api, f"/api/v1/review/chat/ideas/{idea_id}/essay-today", {"request_id": request_id})
-        assert r.status_code == 200, r.content
-        assert IdeaOutput.objects.get(idea_id=idea_id).not_before <= timezone.now()
-        assert _claim(api, kinds=["write"], essays=True)["output"]["format"] == "essay"
-        # Once it is being written, the release is refused with the reason.
-        again = _post_json(api, f"/api/v1/review/chat/ideas/{idea_id}/essay-today", {"request_id": request_id})
-        assert again.status_code == 409 and "already writing" in again.content.decode()
+    def test_the_monday_release_is_gone(self, api):
+        assert not hasattr(posting_days, "essay_write_release")
+        assert not hasattr(ideas, "write_essay_today")
 
     def test_an_older_hub_refuses_the_essay_kind_with_422_naming_it(self, api):
         # The engine reads this answer to drop the kind (an unknown kind on any hub).
@@ -451,7 +438,7 @@ class TestThePages:
         html = _page(owner_client, reverse("review:essays", kwargs={"workspace_id": workspace.id}))
         assert 'data-nav="essays"' in html and 'data-essays-waiting title="Essays waiting for you">1<' in html
         writing = html.split('data-essay-group="writing"')[1].split("</section>")[0]
-        assert Essay.objects.count() == 1 and "Essay: written on" in writing
+        assert Essay.objects.count() == 1 and "Argument being drafted" in writing
         assert ideas.Idea.objects.get(id=writing_id).title in writing
         review = html.split('data-essay-group="review"')[1].split("</section>")[0]
         assert essay.title in review and "Ready for review" in review
@@ -651,12 +638,14 @@ class TestEdits:
     def test_each_check_fails_and_names_the_problem(self, api, owner_client, workspace, linkedin):
         idea_id = _essay_idea(api, owner_client, workspace)
         essay, _, _ = _write_essay(api, linkedin, workspace, idea_id)
-        short = "I wrote 42 words about [the 10-K](https://example.com/10k).\n\n# A\n\n# B\n\n# C\n\n# D\n\n# E"
+        short = "I wrote 42 words about [the 10-K](https://example.com/10k).\n\n" + "\n\n".join(
+            f"# {letter}" for letter in "ABCDEFGHIJ"
+        )
         warnings = essays.check_text(essay, title=" ".join(["word"] * 15), subtitle="Too short", body=short)
         joined = " ".join(warnings)
-        assert "Essays run 1,000 to 1,800 words." in joined
+        assert "Essays run 1,000 to 3,000 words." in joined
         assert "The title is 15 words." in joined and "The subtitle is 2 words." in joined
-        assert "5 section headings" in joined
+        assert "10 section headings" in joined and "Use 9 or fewer." in joined
         assert "These numbers aren't in the essay GPT wrote or in its sources: 42." in joined
         assert "The link to Reuters is gone." in joined
         # And each passes on the essay GPT wrote.

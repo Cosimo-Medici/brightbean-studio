@@ -417,13 +417,10 @@ Medium import are phase 8.
   writer writes the two introduction pieces, so they have no outputs of their
   own. A post or a tweet already written from the idea stays as it is. A
   research suggestion of an essay isn't ticked for the owner.
-- **Monday.** The essay output holds `IdeaOutput.not_before`: 6:00 a.m. New
-  York time on the next Monday (`posting_days.essay_write_release`). A pick on
-  a Monday before 6:00 p.m. is written that day. The card waits in Writing with
-  "Essay: written on Monday, 14 December". Only a Mac that sends `essays: true`
-  in the jobs claim gets an essay, and only from that time.
-  `POST /api/v1/review/chat/ideas/{id}/essay-today` releases one at once ("write
-  the essay today").
+- **The argument first.** Since 8 December 2026 an essay has no writing day.
+  The pick queues the essay's argument at once, and the essay waits until
+  Eliot approves it (see "An essay's argument" below). Only a Mac that sends
+  `essays: true` in the jobs claim gets an essay.
 - **The written essay.** The Mac submits the introduction post to the Review
   board as an item, then calls `POST /api/v1/review/outputs/{id}/essay` with the
   title, the subtitle, the Markdown body, the context (the argument and the
@@ -456,10 +453,10 @@ Medium import are phase 8.
   "Scheduled for" its time once the essay has its address.
 - **Direct edits and changes.** A direct edit keeps the schedule. The hub runs
   the checks that need no model at once and stores a done `EditCheck` with
-  target `essay`: 1,000 to 1,800 words, a title of at most 14 words, a
-  subtitle of 6 to 14 words, at most four section headings, every number in
-  the essay GPT wrote or in the argument, and a link to every source GPT
-  linked. A change asked in the essay's chat goes to GPT on the Mac as the job
+  target `essay`: 1,000 to 3,000 words, a title of at most 14 words, a
+  subtitle of 4 to 24 words, at most nine section headings, every number in
+  the essay GPT wrote, in the argument, or in the approved argument, and a
+  link to every source GPT linked. A change asked in the essay's chat goes to GPT on the Mac as the job
   kind `essay` and returns a scheduled essay to review. The Mac answers with
   `POST /api/v1/review/essays/{id}/changed` or `/change-failed`.
 - **The schedule.** The default is the next Wednesday at 8:00 a.m. New York
@@ -609,6 +606,66 @@ refuses an essay with no tweet, because its route requires the tweet, so that
 output fails with "this hub needs its update to take an essay without its
 tweet". An older hub also answers 422 to the kind `piece`, and the Mac drops
 that kind for 10 minutes.
+
+## An essay's argument — EXE-282, 8 December 2026
+
+An essay is written in two stages (`apps/review/essay_arguments.py`). Eliot's
+decisions of 8 December 2026: Monday is no longer a gate; posts and tweets that
+don't introduce an essay keep the automatic shared argument; a pick isn't
+approval, and approving the argument isn't approval to publish.
+
+- **The draft.** A pick with Essay ticked queues the essay output and an
+  `EssayArgument` (table `review_essay_argument`) at once, on any day. The Mac
+  claims it through the one claim call as the kind `argument` with `action`
+  `draft`; the job carries the argument, the essay output, and the idea with
+  its research, and the claim lasts four hours. GPT drafts the claim, the
+  opening story, the points in order with the evidence for each and its
+  source, the strongest counterargument and the answer to it, and the ending.
+  The Mac checks each quote on its page and answers with
+  `POST /api/v1/review/essay-arguments/{id}/drafted` (`text` in Markdown,
+  `structured`, and `context` with the sources) or `/fail` with the reason.
+- **The page.** `essays/arguments/<id>/` shows the argument in an editor with
+  a live, sanitized preview, Save edit and Cancel, the hub's checks after a
+  direct edit (a dropped section, a number that isn't in GPT's draft or its
+  sources), one chat for changes, every version with Restore, the sources, and
+  **Approve argument**. Its states: "Argument being drafted", "Argument
+  ready", "Being revised", "Argument approved, essay being written", "Essay
+  written", and "Argument not drafted". The Essays list shows each argument
+  under "Arguments and essays being written", and the nav counts an argument
+  that is ready.
+- **Versions.** `review_essay_argument_version` holds GPT's draft, each direct
+  edit, each revision, and each restore. Restore makes an earlier version the
+  present text as a new version.
+- **A change.** A message in the argument's chat sets the state to "Being
+  revised". The Mac claims it as the kind `argument` with `action` `revise`:
+  the job carries the present text, Eliot's direct edits included, and the
+  change. It answers with `/revised` (the text and a reply that says what
+  changed) or `/fail`, which keeps the text and shows the reason.
+- **Approval.** Approve argument records `approved_at` and who approved it.
+  Only then can the essay output be claimed as a `write` job, which carries
+  `essay_argument`: the approved text. Approval schedules nothing. An essay
+  that fails after approval is written again from the same argument.
+- **A failed draft.** `/fail` on a draft fails the argument and the essay
+  output (`failed_step` `essay_argument`). The card reads "Argument not
+  drafted: <reason>" with Try again, and so does the argument's page. Try
+  again drafts it again.
+- **The board and the essay.** The essay's line on its card reads "Argument
+  ready for you." with "Open the argument", and follows the other states. The
+  card stays in Writing until the essay is written. After the essay arrives,
+  its page keeps the approved argument, folded.
+- **The chat.** "Approve the argument for 3" calls
+  `POST /api/v1/review/chat/essay-arguments/{id}/approve`, and a change asked
+  in the workspace chat calls `/chat/essay-arguments/{id}/change`. The chat's
+  essay list gives each essay being written its `argument_id`,
+  `argument_state`, and `argument_url`.
+
+Deploy order: run migration `review.0018_essay_argument` (it follows
+`review.0017_show_followup_prepare_share_jobs`). It adds two tables and changes
+no column, so the code before it runs unchanged. Deploy the hub, then update
+the content engine on the Mac. An essay queued before the update gets its
+argument the first time the Mac asks for the kind `argument`. Until the Mac
+updates, it never asks for that kind, and the hub gives it no essay to write,
+because no argument is approved.
 
 ## Content-engine handoff
 

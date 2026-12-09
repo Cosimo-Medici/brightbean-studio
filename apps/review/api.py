@@ -71,7 +71,7 @@ from apps.api.middleware import log_audit_entry
 from apps.api.routers.posts import _resolve_account
 from apps.composer.models import Idea, Post
 
-from . import chat, edits, essay_publishing, essays, ideas, jobs, services, show, tweets
+from . import chat, edits, essay_arguments, essay_publishing, essays, ideas, jobs, services, show, tweets
 from .models import ReviewItem, RevisionRequest, WorkspaceChatRequest
 from .services import ItemContent, PlatformVersionInput, ReviewError
 
@@ -1246,19 +1246,130 @@ def chat_essay_change(request, essay_id: uuid.UUID, payload: ChatEssayChangeIn):
     return {**_essay_body(essay), "outcome": "GPT makes the change on your Mac. The essay waits for review after it."}
 
 
-@router.post("/chat/ideas/{idea_id}/essay-today", response=dict, summary="Write an idea's queued essay before Monday")
-def chat_idea_essay_today(request, idea_id: uuid.UUID, payload: ChatActionIn):
+# ---------------------------------------------------------------------------
+# An essay's argument, approved before the essay is written (EXE-282, 8 December 2026)
+# ---------------------------------------------------------------------------
+
+
+class ArgumentDraftedIn(Schema):
+    claim_token: uuid.UUID
+    # The argument as Markdown: the text the owner reads, edits, and approves.
+    text: str
+    # GPT's argument as fields: claim, opening, points with their evidence, counterargument, answer, ending.
+    structured: dict | None = None
+    # The sources and the checks the Mac ran on the evidence.
+    context: dict | None = None
+
+
+class ArgumentRevisedIn(Schema):
+    claim_token: uuid.UUID
+    text: str
+    reply: str
+    structured: dict | None = None
+
+
+class ChatArgumentChangeIn(ChatActionIn):
+    body: str
+
+
+def _get_argument(request, argument_id):
+    from .models import EssayArgument
+
+    arg = (
+        EssayArgument.objects.select_related("output", "idea", "workspace")
+        .filter(id=argument_id, workspace_id=request.api_key.workspace_id)
+        .first()
+    )
+    if arg is None:
+        raise Http404()
+    return arg
+
+
+def _argument_body(arg) -> dict:
+    from .models import EssayArgument
+
+    return {"argument": essay_arguments.payload(EssayArgument.objects.select_related("output").get(id=arg.id))}
+
+
+def _argument_outcome(request, action, fn, *args, **kwargs):
     enforce_http_rate_limits(request, is_write=True)
     _require_any(request, "claim_revisions")
-    _acting(request, payload.request_id)
-    idea = _get_idea(request, idea_id)
     try:
-        ideas.write_essay_today(idea)
+        arg = fn(request.api_key.workspace, *args, **kwargs)
     except ReviewError as exc:
         _raise(exc)
-    log_audit_entry(request, action="review.chat.essay_today", target_id=idea.id, status_code=200)
-    body = ideas.payload(_get_idea(request, idea_id))
-    return {"idea": body, "outputs": body["outputs"], "outcome": "Your Mac writes the essay today, within a minute."}
+    log_audit_entry(request, action=f"review.essay_arguments.{action}", target_id=arg.id, status_code=200)
+    return _argument_body(arg)
+
+
+@router.post("/essay-arguments/{argument_id}/drafted", response=dict, summary="Send the argument GPT drafted")
+def essay_arguments_drafted(request, argument_id: uuid.UUID, payload: ArgumentDraftedIn):
+    """The Mac drafted an essay's argument. It waits for the owner, and nothing is written until he approves it."""
+    return _argument_outcome(
+        request,
+        "drafted",
+        essay_arguments.drafted,
+        argument_id,
+        payload.claim_token,
+        text=payload.text,
+        structured=payload.structured,
+        context=payload.context,
+    )
+
+
+@router.post("/essay-arguments/{argument_id}/revised", response=dict, summary="Send the argument GPT changed")
+def essay_arguments_revised(request, argument_id: uuid.UUID, payload: ArgumentRevisedIn):
+    return _argument_outcome(
+        request,
+        "revised",
+        essay_arguments.revised,
+        argument_id,
+        payload.claim_token,
+        text=payload.text,
+        reply=payload.reply,
+        structured=payload.structured,
+    )
+
+
+@router.post("/essay-arguments/{argument_id}/fail", response=dict, summary="Report that an argument job didn't finish")
+def essay_arguments_fail(request, argument_id: uuid.UUID, payload: FailIn):
+    """A draft that wasn't made fails the argument, with Try again. A change that wasn't made leaves it as it was."""
+    return _argument_outcome(
+        request, "fail", essay_arguments.report_failed, argument_id, payload.claim_token, payload.reason
+    )
+
+
+@router.post("/chat/essay-arguments/{argument_id}/approve", response=dict, summary="Approve an essay's argument")
+def chat_argument_approve(request, argument_id: uuid.UUID, payload: ChatActionIn):
+    """ "Approve the argument for 3": the essay is written from it now. Nothing is scheduled."""
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    _, user, _ = _acting(request, payload.request_id)
+    arg = _get_argument(request, argument_id)
+    try:
+        arg = essay_arguments.approve(arg, user)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.chat.argument_approve", target_id=arg.id, status_code=200)
+    return {
+        **_argument_body(arg),
+        "outcome": f'Approved the argument for "{arg.idea.title}". Your Mac writes the essay from it within a minute '
+        "when it's on. Nothing is scheduled.",
+    }
+
+
+@router.post("/chat/essay-arguments/{argument_id}/change", response=dict, summary="Send a change to an argument")
+def chat_argument_change(request, argument_id: uuid.UUID, payload: ChatArgumentChangeIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    _, user, _ = _acting(request, payload.request_id)
+    arg = _get_argument(request, argument_id)
+    try:
+        arg = essay_arguments.request_change(arg, payload.body, user)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.chat.argument_change", target_id=arg.id, status_code=200)
+    return {**_argument_body(arg), "outcome": "GPT changes the argument on your Mac. It waits for you after that."}
 
 
 @router.post("/outputs/{output_id}/fail", response=dict, summary="Report that a format of an idea wasn't written")
@@ -1422,7 +1533,9 @@ def jobs_claim(request, payload: JobClaimIn):
     ``current_version``, ``thread``, and ``rules``; ``check`` carries ``check``; ``write`` carries
     ``output`` (with its ``claim_token``) and ``idea`` (with its research); ``essay`` carries ``essay`` (with its
     ``claim_token`` and ``context``), ``change``, and ``topic_folder``; ``piece`` carries ``job`` (the piece
-    and its ``claim_token``), ``essay`` (with its cartoon), ``idea``, and ``topic_folder``.
+    and its ``claim_token``), ``essay`` (with its cartoon), ``idea``, and ``topic_folder``; ``argument`` carries
+    ``action`` (``draft`` or ``revise``), ``argument`` (with its ``claim_token`` and present text), ``change``,
+    ``output``, and ``idea``. A ``write`` job for an essay carries ``essay_argument``, the approved argument.
     """
     enforce_http_rate_limits(request, is_write=True)
     _require_any(request, "claim_revisions")
@@ -1465,6 +1578,8 @@ def jobs_claim(request, payload: JobClaimIn):
         body, target = essay_publishing.job_body(value), value.id
     elif kind == "piece":
         body, target = essays.piece_job_body(value), value.id
+    elif kind == "argument":
+        body, target = essay_arguments.job_body(value), value.id
     else:
         body, target = {"check": edits.payload(value)}, value.id
     log_audit_entry(request, action=f"review.jobs.claim_{kind}", target_id=target, status_code=200)

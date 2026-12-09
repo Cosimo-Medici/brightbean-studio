@@ -211,7 +211,7 @@ class TestAlsoWriteAs:
         # Essay queues one essay job (phase 7). The written tweet stays as it is.
         assert owner_client.post(_also_url(workspace, idea_id, "essay"), HTTP_HX_REQUEST="true").status_code == 200
         essay_out = IdeaOutput.objects.get(idea_id=idea_id, format="essay")
-        assert (essay_out.status, essay_out.uses_argument) == ("queued", True) and essay_out.not_before is not None
+        assert (essay_out.status, essay_out.uses_argument) == ("queued", True) and essay_out.not_before is None
         assert ReviewIdea.objects.get(idea_id=idea_id).formats == ["essay", "linkedin", "tweet"]
         assert IdeaOutput.objects.get(idea_id=idea_id, format="tweet").status == "written"
 

@@ -20,8 +20,8 @@ from django.views.decorators.http import require_GET, require_POST
 
 from apps.members.decorators import membership_permissions, require_permission
 
-from . import essay_publishing, essays, markdown, posting_days
-from .models import Essay, EssayPublishJob, IdeaOutput, Tweet
+from . import essay_arguments, essay_publishing, essays, markdown, posting_days
+from .models import Essay, EssayArgument, EssayPublishJob, Tweet
 from .services import ReviewError
 from .views import _picked_time, _picker_values, _workspace
 
@@ -261,6 +261,19 @@ def essay_context(request, workspace, essay: Essay) -> dict:
         "sources": _sources(essay),
         "argument": _argument(essay),
         "idea": essay.idea,
+        # The argument the owner approved before the essay was written, folded (8 December 2026).
+        "approved": _approved_view(essay),
+    }
+
+
+def _approved_view(essay: Essay) -> dict | None:
+    arg = essay_arguments.of_essay(essay)
+    if arg is None or not arg.text:
+        return None
+    return {
+        "html": markdown.render(arg.text),
+        "url": essay_arguments.url_for(arg),
+        "approved_at": arg.approved_at,
     }
 
 
@@ -272,13 +285,16 @@ def essays_page(request, workspace_id):
     workspace = _workspace(request, workspace_id)
     now = timezone.now()
     rows = essays.listing(workspace)
+    # Each essay before it is written: its argument being drafted, waiting for the owner, or approved.
     writing = [
-        {"out": out, "label": essays.writing_label(out, now)[len("Essay: ") :]}
-        for out in IdeaOutput.objects.filter(
-            workspace=workspace, format="essay", status__in=(IdeaOutput.Status.QUEUED, IdeaOutput.Status.WRITING)
-        )
-        .select_related("idea")
-        .order_by("created_at")
+        {
+            "arg": arg,
+            "title": arg.idea.title,
+            "url": essay_arguments.url_for(arg),
+            "state": essay_arguments.state(arg),
+            "state_label": essay_arguments.STATE_LABELS[essay_arguments.state(arg)],
+        }
+        for arg in essay_arguments.listing(workspace)
     ]
     groups = [
         ("review", "Ready for review", [e for e in rows if e.status == Essay.Status.REVIEW]),
@@ -441,3 +457,123 @@ def essay_cartoon(request, workspace_id, essay_id):
     response = HttpResponse(data, content_type=essay.cartoon.mime_type or "image/png")
     response["Content-Disposition"] = f'attachment; filename="{name}"'
     return response
+
+
+# ---------------------------------------------------------------------------
+# An essay's argument: drafted by GPT, edited or changed, approved before the essay is written (8 December 2026)
+# ---------------------------------------------------------------------------
+
+ARGUMENT_ACTIONS = ("save", "change", "approve", "restore", "retry")
+
+
+def _essay_argument(workspace, argument_id) -> EssayArgument:
+    return get_object_or_404(
+        EssayArgument.objects.select_related("workspace", "idea", "output__essay"),
+        id=argument_id,
+        workspace=workspace,
+    )
+
+
+def argument_context(request, workspace, arg: EssayArgument) -> dict:
+    st = essay_arguments.state(arg)
+    can_review = membership_permissions(request).get("approve_posts", False)
+    versions = list(arg.versions.select_related("created_by").order_by("-number"))
+    essay = arg.output.essay if arg.output.essay_id else None
+    return {
+        "workspace": workspace,
+        "arg": arg,
+        "state": st,
+        "state_label": essay_arguments.STATE_LABELS[st],
+        "can_review": can_review,
+        "editable": bool(can_review and arg.status == EssayArgument.Status.READY),
+        "drafting_now": essay_arguments.claimed(arg),
+        "preview": markdown.render(arg.text),
+        "check": essay_arguments.check_state(arg),
+        "edited": bool(arg.drafted_text) and arg.text != arg.drafted_text,
+        "versions": [
+            {
+                "v": v,
+                "label": v.get_source_display(),
+                "current": v.text == arg.text,
+            }
+            for v in versions
+        ],
+        "sources": _argument_sources(arg),
+        "essay": essay,
+        "essay_url": essays.url_for(essay) if essay else "",
+        "idea": arg.idea,
+    }
+
+
+def _argument_sources(arg: EssayArgument) -> list[dict]:
+    rows = []
+    for s in (arg.context or {}).get("sources") or []:
+        if not isinstance(s, dict):
+            continue
+        url = str(s.get("url") or "")
+        if url.startswith(("https://", "http://")):
+            rows.append({"name": str(s.get("name") or url), "url": url, "quote": str(s.get("quote") or "")})
+    return rows
+
+
+@login_required
+@require_permission("create_posts")
+@require_GET
+def argument_page(request, workspace_id, argument_id):
+    workspace = _workspace(request, workspace_id)
+    arg = _essay_argument(workspace, argument_id)
+    return render(request, "review/essay_argument.html", argument_context(request, workspace, arg))
+
+
+@login_required
+@require_permission("create_posts")
+@require_POST
+def argument_preview(request, workspace_id, argument_id):
+    """The argument the owner is typing, rendered and sanitized, for the preview beside the editor."""
+    workspace = _workspace(request, workspace_id)
+    _essay_argument(workspace, argument_id)
+    text = str(request.POST.get("text") or "")[: essay_arguments.MAX_TEXT_CHARS]
+    return render(request, "review/partials/argument_preview.html", {"preview": markdown.render(text)})
+
+
+@login_required
+@require_permission("approve_posts")
+@require_POST
+def argument_action(request, workspace_id, argument_id, action):
+    """Save an edit, ask GPT for a change, approve, restore a version, or draft a failed argument again. Comes back
+    to the argument's page with a message."""
+    workspace = _workspace(request, workspace_id)
+    if action not in ARGUMENT_ACTIONS:
+        raise Http404()
+    arg = _essay_argument(workspace, argument_id)
+    back = essay_arguments.url_for(arg)
+    try:
+        if action == "save":
+            _arg, version = essay_arguments.save_edit(arg, request.user, request.POST.get("text", ""))
+            if version is None:
+                messages.info(request, "Nothing changed.")
+            else:
+                messages.success(request, "Saved.")
+        elif action == "change":
+            essay_arguments.request_change(arg, request.POST.get("body", ""), request.user)
+            messages.success(request, "GPT makes the change on your Mac. The argument waits for you after it.")
+        elif action == "approve":
+            essay_arguments.approve(arg, request.user)
+            messages.success(
+                request,
+                "Approved. Your Mac writes the essay from this argument within a minute when it's on. "
+                "Nothing is scheduled.",
+            )
+        elif action == "restore":
+            try:
+                version_id = uuid.UUID(request.POST.get("version", ""))
+            except ValueError:
+                raise ReviewError("That version isn't on this argument.", status=404) from None
+            essay_arguments.restore(arg, version_id, request.user)
+            messages.success(request, "Restored. It's the present text, saved as a new version.")
+        elif action == "retry":
+            essay_arguments.retry(arg, request.user, back)
+            messages.success(request, "Your Mac drafts the argument again within a minute when it's on.")
+    except ReviewError as exc:
+        messages.error(request, str(exc))
+    return redirect(back)
