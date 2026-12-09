@@ -1,4 +1,5 @@
 """Results for posted YouTube items (EXE-289). The Google calls are faked; the database is real."""
+# ruff: noqa: F811
 
 from __future__ import annotations
 
