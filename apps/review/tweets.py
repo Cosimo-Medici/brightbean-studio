@@ -661,9 +661,7 @@ def chat_listing(workspace, posted: int = 30) -> list[dict]:
     shown = newest_batch_first(rows.filter(status__in=OPEN_STATUSES)) + list(
         rows.filter(status=Tweet.Status.POSTED).order_by("-posted_at")[:posted]
     )
-    ideas = dict(
-        IdeaOutput.objects.filter(tweet_id__in=[t.id for t in shown]).values_list("tweet_id", "idea_id")
-    )
+    ideas = dict(IdeaOutput.objects.filter(tweet_id__in=[t.id for t in shown]).values_list("tweet_id", "idea_id"))
     return [
         {
             "n": n,

@@ -36,9 +36,7 @@ from .test_review import (  # noqa: F401 - pytest fixtures are found by name
 )
 
 FOLDER = "/Users/owner/Library/Application Support/cosimo-content/ideas/the-idea"
-GATE_REASON = (
-    "The sources and the argument didn't pass: the surprise quote isn't on https://example.com/filing-1."
-)
+GATE_REASON = "The sources and the argument didn't pass: the surprise quote isn't on https://example.com/filing-1."
 
 
 def _report(api, idea_id, status, **body):
@@ -188,9 +186,7 @@ class TestTheGateFailsEveryFormat:
 
 @pytest.mark.django_db
 class TestAlsoWriteAs:
-    def test_the_written_card_offers_the_formats_not_yet_written_with_the_essay(
-        self, api, owner_client, workspace
-    ):
+    def test_the_written_card_offers_the_formats_not_yet_written_with_the_essay(self, api, owner_client, workspace):
         idea_id = _ideas(api, "2026-12-08-am", [_daily(1)], "daily")[0]["id"]
         _move(owner_client, workspace, idea_id, "Write these")
         _write_tweet(api, _claim(api, kinds=["write"]), written_from="research")
@@ -219,9 +215,7 @@ class TestAlsoWriteAs:
         assert ReviewIdea.objects.get(idea_id=idea_id).formats == ["essay", "linkedin", "tweet"]
         assert IdeaOutput.objects.get(idea_id=idea_id, format="tweet").status == "written"
 
-    def test_a_written_posts_page_offers_a_tweet_from_the_shared_argument(
-        self, api, owner_client, workspace, linkedin
-    ):
+    def test_a_written_posts_page_offers_a_tweet_from_the_shared_argument(self, api, owner_client, workspace, linkedin):
         idea_id = _ideas(api, "2026-12-07", [_weekly(1)])[0]["id"]
         _move(owner_client, workspace, idea_id, "Write these")
         post = _written_post(api, owner_client, workspace, linkedin, idea_id)
@@ -244,9 +238,7 @@ class TestAlsoWriteAs:
         _write_tweet(api, job, written_from="argument")
         assert _column(idea_id) == "Written"
 
-    def test_a_tweets_card_offers_a_post_and_the_two_link_to_each_other(
-        self, api, owner_client, workspace, linkedin
-    ):
+    def test_a_tweets_card_offers_a_post_and_the_two_link_to_each_other(self, api, owner_client, workspace, linkedin):
         idea_id = _ideas(api, "2026-12-08-am", [_daily(1)], "daily")[0]["id"]
         _move(owner_client, workspace, idea_id, "Write these")
         _write_tweet(api, _claim(api, kinds=["write"]), written_from="research")
@@ -287,7 +279,9 @@ class TestAlsoWriteAs:
         _move(owner_client, workspace, idea_id, "Write these")
         request_id = _claim(api, kinds=["chat"])["request"]["id"]
         post = _submit(api, linkedin, source_id=f"chat:{request_id}:1", ready=False)
-        _post_json(api, f"/api/v1/review/chat/ideas/{idea_id}/move", {"request_id": request_id, "post_id": str(post.id)})
+        _post_json(
+            api, f"/api/v1/review/chat/ideas/{idea_id}/move", {"request_id": request_id, "post_id": str(post.id)}
+        )
         html = _item_page(owner_client, workspace, post)
         assert "data-idea-related" in html and "data-also-format" not in html
 
@@ -328,9 +322,13 @@ class TestTheChat:
         assert body["outcome"].startswith("Queued the tweet.")
         assert [o["format"] for o in body["outputs"] if o["status"] == "queued"] == ["tweet"]
         # A repeat is refused.
-        again = _post_json(api, f"/api/v1/review/chat/ideas/{idea_id}/also", {"request_id": request_id, "format": "tweet"})
+        again = _post_json(
+            api, f"/api/v1/review/chat/ideas/{idea_id}/also", {"request_id": request_id, "format": "tweet"}
+        )
         assert again.status_code == 409
-        essay = _post_json(api, f"/api/v1/review/chat/ideas/{idea_id}/also", {"request_id": request_id, "format": "essay"})
+        essay = _post_json(
+            api, f"/api/v1/review/chat/ideas/{idea_id}/also", {"request_id": request_id, "format": "essay"}
+        )
         assert essay.status_code == 200, essay.content
         assert [o["format"] for o in essay.json()["outputs"] if o["status"] == "queued"] == ["essay", "tweet"]
 
@@ -350,7 +348,9 @@ class TestTheChat:
         assert IdeaOutput.objects.get(tweet=third).idea_id == Idea.objects.get(id=listed[2]["idea_id"]).id
         request_id = _chat_request(owner_client, api, workspace, "turn tweet 3 into a post")
         r = _post_json(
-            api, f"/api/v1/review/chat/ideas/{listed[2]['idea_id']}/also", {"request_id": request_id, "format": "linkedin"}
+            api,
+            f"/api/v1/review/chat/ideas/{listed[2]['idea_id']}/also",
+            {"request_id": request_id, "format": "linkedin"},
         )
         assert r.status_code == 200, r.content
         out = IdeaOutput.objects.get(idea_id=listed[2]["idea_id"], format="linkedin")

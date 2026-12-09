@@ -1012,7 +1012,9 @@ def retry(idea, fmt: str, user, page_path: str = "") -> list[IdeaOutput]:
     formats = [fmt]
     if failed.failed_step == ARGUMENT:
         formats = list(
-            IdeaOutput.objects.filter(idea=idea, status=OUT.FAILED, failed_step=ARGUMENT).values_list("format", flat=True)
+            IdeaOutput.objects.filter(idea=idea, status=OUT.FAILED, failed_step=ARGUMENT).values_list(
+                "format", flat=True
+            )
         )
         ReviewIdea.objects.filter(idea_id=idea.id, argument_status="failed").update(
             argument_status=None, argument_reason=None, updated_at=timezone.now()
@@ -1071,9 +1073,11 @@ def argument_reported(workspace, idea, status: str, *, folder: str = "", reason:
             row.topic_folder = str(folder)[:1024]
         row.save(update_fields=["argument_status", "argument_reason", "argument_at", "topic_folder", "updated_at"])
         if status == "failed":
-            outs = IdeaOutput.objects.select_for_update().filter(
-                idea_id=idea.id, status__in=(OUT.QUEUED, OUT.WRITING)
-            ).filter(Q(uses_argument=True) | Q(format=LINKEDIN))
+            outs = (
+                IdeaOutput.objects.select_for_update()
+                .filter(idea_id=idea.id, status__in=(OUT.QUEUED, OUT.WRITING))
+                .filter(Q(uses_argument=True) | Q(format=LINKEDIN))
+            )
             for out in outs:
                 out.status, out.failure_reason, out.failed_step = OUT.FAILED, reason, ARGUMENT
                 out.claim_token = None

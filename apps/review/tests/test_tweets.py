@@ -262,17 +262,24 @@ class TestRewrite:
         assert r.status_code == 200 and "Being rewritten" in r.content.decode()
         job = _claim(api)
         assert (job["kind"], job["tweet"]["text"], job["tweet"]["change_request"]) == (
-            "rewrite", edited.strip(), "Make this fit."
+            "rewrite",
+            edited.strip(),
+            "Make this fit.",
         )
         rewritten = "A still lengthy revision. " * 20
         done = _post_json(
-            api, f"/api/v1/review/tweets/{tweet_id}/rewritten",
+            api,
+            f"/api/v1/review/tweets/{tweet_id}/rewritten",
             {"claim_token": job["claim_token"], "text": rewritten},
         )
         assert done.status_code == 200, done.content
         tweet = Tweet.objects.get(id=tweet_id)
         assert (tweet.text, tweet.written_text, tweet.status, tweet.change_request, tweet.claim_token) == (
-            rewritten.strip(), rewritten.strip(), "review", "", None
+            rewritten.strip(),
+            rewritten.strip(),
+            "review",
+            "",
+            None,
         )
         assert _claim(api) is None
         assert _act(owner_client, workspace, tweet_id, "approve").status_code == 422
@@ -285,13 +292,17 @@ class TestRewrite:
         job = _claim(api)
         assert job["tweet"]["text"] == _row()["text"]
         done = _post_json(
-            api, f"/api/v1/review/tweets/{tweet_id}/rewritten",
+            api,
+            f"/api/v1/review/tweets/{tweet_id}/rewritten",
             {"claim_token": job["claim_token"], "text": "  "},
         )
         assert done.status_code == 422, done.content
         tweet = Tweet.objects.get(id=tweet_id)
         assert (tweet.text, tweet.status, tweet.change_request, str(tweet.claim_token)) == (
-            _row()["text"], "review", "Shorter.", job["claim_token"]
+            _row()["text"],
+            "review",
+            "Shorter.",
+            job["claim_token"],
         )
 
     def test_a_requested_change_goes_to_the_mac_and_comes_back(self, api, owner_client, workspace):
@@ -436,7 +447,9 @@ def test_the_left_navigation_links_the_tweets_page_with_the_waiting_count(api, o
     assert '<span class="sidebar-badge">2</span>' in item.group(1)
 
     tweets_page = owner_client.get(link).content.decode()
-    assert re.search(rf'<a href="{re.escape(link)}" data-nav="tweets" class="mb-1 sidebar-nav-item active">', tweets_page)
+    assert re.search(
+        rf'<a href="{re.escape(link)}" data-nav="tweets" class="mb-1 sidebar-nav-item active">', tweets_page
+    )
 
 
 def _real_png() -> bytes:
@@ -629,7 +642,15 @@ class TestScheduleTweets:
 
         tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
         soon = (timezone.now() + dt.timedelta(minutes=3)).astimezone(POSTING_ZONE)
-        r = _act(owner_client, workspace, tweet_id, "schedule", when="pick", date=soon.date().isoformat(), time=soon.strftime("%H:%M"))
+        r = _act(
+            owner_client,
+            workspace,
+            tweet_id,
+            "schedule",
+            when="pick",
+            date=soon.date().isoformat(),
+            time=soon.strftime("%H:%M"),
+        )
         assert r.status_code == 422 and "at least 10 minutes" in r.content.decode()
         assert Tweet.objects.get(id=tweet_id).status == "review"
 
