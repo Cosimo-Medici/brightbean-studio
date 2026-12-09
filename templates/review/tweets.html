@@ -66,6 +66,8 @@
         {% endif %}
     </div>
 </div>
+{% load static %}
+<script src="{% static 'js/autosave.js' %}"></script>
 <script nonce="{{ request.csp_nonce }}">
     // The character count as X counts it: every link is 23, and a character outside the Latin ranges is 2.
     (function () {
@@ -99,11 +101,6 @@
         // inline handlers, so this is here and not on the form.
         document.addEventListener('submit', function (e) { if (e.target.matches('[data-tweet-form]')) e.preventDefault(); });
         document.addEventListener('input', function (e) { if (e.target.matches('[data-tweet-text]')) count(e.target); });
-        // Cancel puts the saved text back after the event, so the count is read again on the next turn.
-        document.addEventListener('reset', function (e) {
-            if (!e.target.matches('[data-tweet-form]')) return;
-            setTimeout(function () { e.target.querySelectorAll('[data-tweet-text]').forEach(count); }, 0);
-        });
         document.body.addEventListener('htmx:afterSwap', function () { document.querySelectorAll('[data-tweet-text]').forEach(count); });
         var all = function () { document.querySelectorAll('[data-tweet-text]').forEach(count); };
         all();

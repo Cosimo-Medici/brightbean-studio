@@ -47,6 +47,8 @@
 {% endblock %}
 
 {% block extra_js %}
+{% load static %}
+<script src="{% static 'js/autosave.js' %}"></script>
 <script nonce="{{ request.csp_nonce }}">
 (function () {
     function scrollChat() {
@@ -96,36 +98,19 @@
             if (e.detail.elt === form && e.detail.successful) { box.value = ''; box.focus(); }
         });
     }
-    // The post editor: the character count, the box height where field-sizing isn't supported, and the Schedule
-    // button, which waits while an edit isn't saved. The production script policy blocks inline handlers, so this is here.
+    // The post editor: the character count and the box height where field-sizing isn't supported. Saving is in
+    // js/autosave.js. The production script policy blocks inline handlers, so this is here.
     function syncEditor() {
         var box = document.querySelector('[data-edit-text]');
-        var dirty = !!box && box.value !== box.defaultValue;
-        if (box) {
-            if (!(window.CSS && CSS.supports('field-sizing', 'content'))) {
-                box.style.height = 'auto';
-                box.style.height = (box.scrollHeight + 2) + 'px';
-            }
-            var count = document.querySelector('[data-edit-count]');
-            if (count) count.textContent = Array.from(box.value.trim()).length.toLocaleString('en-US') + ' characters';
-            var unsaved = document.querySelector('[data-edit-unsaved]');
-            if (unsaved) unsaved.hidden = !dirty;
+        if (!box) return;
+        if (!(window.CSS && CSS.supports('field-sizing', 'content'))) {
+            box.style.height = 'auto';
+            box.style.height = (box.scrollHeight + 2) + 'px';
         }
-        document.querySelectorAll('#review-actions button[type="submit"]').forEach(function (button) {
-            if (dirty && !button.disabled) {
-                button.disabled = true;
-                button.dataset.waitsForEdit = '1';
-                button.title = 'Save or cancel your edit first';
-            } else if (!dirty && button.dataset.waitsForEdit) {
-                button.disabled = false;
-                delete button.dataset.waitsForEdit;
-                button.removeAttribute('title');
-            }
-        });
+        var count = document.querySelector('[data-edit-count]');
+        if (count) count.textContent = Array.from(box.value.trim()).length.toLocaleString('en-US') + ' characters';
     }
     document.addEventListener('input', function (e) { if (e.target.matches('[data-edit-text]')) syncEditor(); });
-    // A reset puts the saved text back after the event, so the editor is read again on the next turn.
-    document.addEventListener('reset', function (e) { if (e.target.matches('[data-post-editor]')) setTimeout(syncEditor, 0); });
 
     document.body.addEventListener('htmx:afterSettle', function () { scrollChat(); renderPdfs(); syncEditor(); });
     scrollChat();

@@ -367,6 +367,7 @@ def essay_action(request, workspace_id, essay_id, action):
         raise Http404()
     essay = _essay(workspace, essay_id)
     back = _essay_url(essay)
+    autosave = action == "save" and request.headers.get("X-Autosave") == "1"
     try:
         if action == "save":
             essay, check = essays.save_edit(
@@ -376,6 +377,19 @@ def essay_action(request, workspace_id, essay_id, action):
                 subtitle=request.POST.get("subtitle", ""),
                 body=request.POST.get("body", ""),
             )
+            if autosave:
+                # The editor stays as it is. The answer carries the check label and the "Edited by you" chip only.
+                response = render(
+                    request,
+                    "review/partials/autosave_essay.html",
+                    {
+                        "check": essays.check_state(essay),
+                        "edited": (essay.title, essay.subtitle, essay.body)
+                        != (essay.written_title, essay.written_subtitle, essay.written_body),
+                    },
+                )
+                response["X-Autosave"] = "saved"
+                return response
             if check is None:
                 messages.info(request, "Nothing changed.")
             elif essay.status == Essay.Status.SCHEDULED:
@@ -435,6 +449,8 @@ def essay_action(request, workspace_id, essay_id, action):
             if request.POST.get("next") == "calendar":
                 back = reverse("calendar:calendar", kwargs={"workspace_id": workspace.id})
     except ReviewError as exc:
+        if autosave:
+            return HttpResponse(str(exc), status=exc.status, content_type="text/plain; charset=utf-8")
         messages.error(request, str(exc))
     return redirect(back)
 
@@ -477,7 +493,6 @@ def _essay_argument(workspace, argument_id) -> EssayArgument:
 def argument_context(request, workspace, arg: EssayArgument) -> dict:
     st = essay_arguments.state(arg)
     can_review = membership_permissions(request).get("approve_posts", False)
-    versions = list(arg.versions.select_related("created_by").order_by("-number"))
     essay = arg.output.essay if arg.output.essay_id else None
     return {
         "workspace": workspace,
@@ -490,19 +505,17 @@ def argument_context(request, workspace, arg: EssayArgument) -> dict:
         "preview": markdown.render(arg.text),
         "check": essay_arguments.check_state(arg),
         "edited": bool(arg.drafted_text) and arg.text != arg.drafted_text,
-        "versions": [
-            {
-                "v": v,
-                "label": v.get_source_display(),
-                "current": v.text == arg.text,
-            }
-            for v in versions
-        ],
+        "versions": _version_rows(arg),
         "sources": _argument_sources(arg),
         "essay": essay,
         "essay_url": essays.url_for(essay) if essay else "",
         "idea": arg.idea,
     }
+
+
+def _version_rows(arg: EssayArgument) -> list[dict]:
+    versions = arg.versions.select_related("created_by").order_by("-number")
+    return [{"v": v, "label": v.get_source_display(), "current": v.text == arg.text} for v in versions]
 
 
 def _argument_sources(arg: EssayArgument) -> list[dict]:
@@ -547,9 +560,26 @@ def argument_action(request, workspace_id, argument_id, action):
         raise Http404()
     arg = _essay_argument(workspace, argument_id)
     back = essay_arguments.url_for(arg)
+    autosave = action == "save" and request.headers.get("X-Autosave") == "1"
     try:
         if action == "save":
-            _arg, version = essay_arguments.save_edit(arg, request.user, request.POST.get("text", ""))
+            arg, version = essay_arguments.save_edit(arg, request.user, request.POST.get("text", ""))
+            if autosave:
+                # The editor stays as it is. The answer carries the check label, the chip, and the version list.
+                response = render(
+                    request,
+                    "review/partials/autosave_argument.html",
+                    {
+                        "workspace": workspace,
+                        "arg": arg,
+                        "editable": True,
+                        "check": essay_arguments.check_state(arg),
+                        "edited": bool(arg.drafted_text) and arg.text != arg.drafted_text,
+                        "versions": _version_rows(arg),
+                    },
+                )
+                response["X-Autosave"] = "saved"
+                return response
             if version is None:
                 messages.info(request, "Nothing changed.")
             else:
@@ -575,5 +605,7 @@ def argument_action(request, workspace_id, argument_id, action):
             essay_arguments.retry(arg, request.user, back)
             messages.success(request, "Your Mac drafts the argument again within a minute when it's on.")
     except ReviewError as exc:
+        if autosave:
+            return HttpResponse(str(exc), status=exc.status, content_type="text/plain; charset=utf-8")
         messages.error(request, str(exc))
     return redirect(back)

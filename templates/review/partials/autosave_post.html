@@ -1,0 +1,4 @@
+{% comment %}The pieces around the post editor that an autosave updates. The editor itself is never in this answer.{% endcomment %}
+{% include "review/partials/live.html" %}
+<p id="review-edit-note" class="mt-2 text-xs font-semibold text-stone-700" data-edit-note>{{ edit_note }}</p>
+{% include "review/partials/edit_check.html" with check=check check_id=check_id check_url=check_url %}

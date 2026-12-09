@@ -334,8 +334,28 @@ def save_edit(arg: EssayArgument, user, text: str) -> tuple[EssayArgument, Essay
             return arg, None
         arg.text = text
         arg.save(update_fields=["text", "updated_at"])
-        version = _version(arg, V.EDIT, text, warnings=check_text(arg, text), user=user)
+        warnings = check_text(arg, text)
+        version = _extendable_edit(arg, user)
+        if version is not None:
+            version.text, version.warnings = text, warnings
+            version.save(update_fields=["text", "warnings"])
+        else:
+            version = _version(arg, V.EDIT, text, warnings=warnings, user=user)
     return arg, version
+
+
+def _extendable_edit(arg: EssayArgument, user):
+    """The newest version, when it is this user's direct edit under ``edits.COALESCE_WINDOW`` old, else ``None``.
+
+    Autosave saves after each pause. A stretch of editing updates one version in place. A version GPT wrote or
+    a restore is never overwritten: the edit adds a version after it.
+    """
+    from .edits import COALESCE_WINDOW
+
+    newest = arg.versions.order_by("-number").first()
+    if newest is None or user is None or newest.source != V.EDIT or newest.created_by_id != user.id:
+        return None
+    return newest if timezone.now() - newest.created_at < COALESCE_WINDOW else None
 
 
 def restore(arg: EssayArgument, version_id, user) -> EssayArgument:

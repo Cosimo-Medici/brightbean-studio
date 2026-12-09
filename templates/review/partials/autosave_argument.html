@@ -1,0 +1,4 @@
+{% comment %}The pieces around the argument editor that an autosave updates. The editor itself is never in this answer.{% endcomment %}
+<span id="argument-edited" class="review-chip" data-edited{% if not edited %} style="display:none"{% endif %}>Edited by you</span>
+{% include "review/partials/edit_check.html" with check=check check_id="argument-check" check_url="" %}
+{% include "review/partials/essay_argument_versions.html" %}

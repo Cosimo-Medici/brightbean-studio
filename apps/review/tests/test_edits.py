@@ -289,7 +289,7 @@ class TestTweetChecks:
         html = r.content.decode()
         assert "Checking your edit" in html and f'id="tweet-check-{tweet.id}"' in html
         assert reverse("review:tweet_check", kwargs={"workspace_id": workspace.id, "tweet_id": tweet.id}) in html
-        assert "data-cancel" in html
+        assert "data-autosave-status" in html and "data-cancel" not in html and "data-save" not in html
 
     def test_saving_the_same_text_queues_nothing(self, owner_client, workspace):
         tweet = _tweet(workspace)

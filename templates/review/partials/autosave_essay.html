@@ -1,0 +1,3 @@
+{% comment %}The pieces around the essay editor that an autosave updates. The editor itself is never in this answer.{% endcomment %}
+<span id="essay-edited" class="review-chip" data-edited{% if not edited %} style="display:none"{% endif %}>Edited by you</span>
+{% include "review/partials/edit_check.html" with check=check check_id="essay-check" check_url="" %}

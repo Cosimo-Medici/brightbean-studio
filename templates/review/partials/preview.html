@@ -49,22 +49,19 @@
         </div>
         {% if pp.effective_title and content_type != "newsletter" %}<p class="px-4 pt-2 text-sm font-semibold text-stone-900">{{ pp.effective_title }}</p>{% endif %}
         {% if can_edit and forloop.first %}
-        {% comment %}The owner edits the text every version publishes, in place. Saving doesn't go to the agent; the Mac checks it.{% endcomment %}
-        <form id="review-editor" class="px-4 py-3" data-platform-post="{{ pp.id }}" data-post-editor
-              method="post" action="{% url 'review:edit' workspace_id=workspace.id post_id=post.id %}"
-              hx-post="{% url 'review:edit' workspace_id=workspace.id post_id=post.id %}"
-              hx-target="#review-live" hx-swap="outerHTML">
+        {% comment %}The owner edits the text every version publishes, in place. It saves by itself and doesn't go to the agent; the Mac checks it.{% endcomment %}
+        <form id="review-editor" class="px-4 py-3" data-platform-post="{{ pp.id }}" data-post-editor data-autosave="post-{{ post.id }}"
+              method="post" action="{% url 'review:edit' workspace_id=workspace.id post_id=post.id %}">
             {% csrf_token %}
+            <input type="hidden" name="base" value="{{ post_text }}" data-autosave-extra>
             <label class="sr-only" for="review-edit-text">Post text</label>
-            <textarea id="review-edit-text" name="text" class="review-edit-text" data-edit-text>{{ post_text }}</textarea>
+            <textarea id="review-edit-text" name="text" class="review-edit-text" data-edit-text data-autosave-field data-autosave-required data-autosave-label="post">{{ post_text }}</textarea>
             <div class="mt-2 flex flex-wrap items-center gap-2">
                 <span class="review-edit-count" data-edit-count>{{ post_text|length|intcomma }} characters</span>
                 <span class="ml-auto"></span>
-                <button type="reset" class="review-btn" data-edit-cancel>Cancel</button>
-                <button type="submit" class="review-btn" data-edit-save>Save edit</button>
+                <span class="autosave-status" data-autosave-status role="status" aria-live="polite"></span>
             </div>
-            <p class="mt-2 text-xs text-amber-700" data-edit-unsaved hidden>Your edit isn't saved. Save it or cancel it before you schedule.</p>
-            {% if edit_note %}<p class="mt-2 text-xs font-semibold text-stone-700" data-edit-note>{{ edit_note }}</p>{% endif %}
+            <p id="review-edit-note" class="mt-2 text-xs font-semibold text-stone-700" data-edit-note>{{ edit_note }}</p>
             {% url 'review:item_check' workspace_id=workspace.id post_id=post.id as check_url %}
             {% include "review/partials/edit_check.html" with check=check check_id="review-edit-check" check_url=check_url %}
         </form>

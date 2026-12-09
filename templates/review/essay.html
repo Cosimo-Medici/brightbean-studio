@@ -17,7 +17,7 @@
                 <a class="text-xs font-semibold text-orange-700 hover:underline" href="{% url 'review:essays' workspace_id=workspace.id %}">All essays</a>
                 <div class="mt-1 flex flex-wrap items-center gap-1.5">
                     <span class="review-chip{% if state == 'ready' %} accent{% endif %}" data-state-label>{{ state_label }}</span>
-                    {% if edited %}<span class="review-chip">Edited by you</span>{% endif %}
+                    <span id="essay-edited" class="review-chip" data-edited{% if not edited %} style="display:none"{% endif %}>Edited by you</span>
                     <span class="text-[11px] text-stone-500">Written {{ e.created_at|date:"D j M, g:i a" }}</span>
                     {% if idea %}<a class="text-[11px] font-semibold text-orange-700 hover:underline" href="{% url 'composer:create_landing' workspace_id=workspace.id %}">From the idea "{{ idea.title }}"</a>{% endif %}
                 </div>
@@ -105,20 +105,19 @@
             {# The editor: the Markdown source, saved in place. A direct edit keeps the schedule. #}
             <section class="essay-card" aria-label="Edit the essay">
                 {% if editable %}
-                <form method="post" action="{% url 'review:essay_action' workspace_id=workspace.id essay_id=e.id action='save' %}" data-essay-editor
-                      hx-post="{% url 'review:essay_preview' workspace_id=workspace.id essay_id=e.id %}" hx-trigger="input delay:400ms, reset delay:50ms" hx-target="#essay-preview" hx-swap="innerHTML">
+                <form method="post" action="{% url 'review:essay_action' workspace_id=workspace.id essay_id=e.id action='save' %}" data-essay-editor data-autosave="essay-{{ e.id }}"
+                      hx-post="{% url 'review:essay_preview' workspace_id=workspace.id essay_id=e.id %}" hx-trigger="input delay:400ms" hx-target="#essay-preview" hx-swap="innerHTML">
                     {% csrf_token %}
                     <label class="essay-field" for="essay-title">Title</label>
-                    <input id="essay-title" name="title" class="review-input essay-title-input mt-1" value="{{ e.title }}" maxlength="300" required>
+                    <input id="essay-title" name="title" class="review-input essay-title-input mt-1" value="{{ e.title }}" maxlength="300" data-autosave-field data-autosave-required data-autosave-label="title" required>
                     <label class="essay-field mt-3" for="essay-subtitle">Subtitle</label>
-                    <input id="essay-subtitle" name="subtitle" class="review-input mt-1" value="{{ e.subtitle }}" maxlength="300">
+                    <input id="essay-subtitle" name="subtitle" class="review-input mt-1" value="{{ e.subtitle }}" maxlength="300" data-autosave-field>
                     <label class="essay-field mt-3" for="essay-body">Body, in Markdown</label>
-                    <textarea id="essay-body" name="body" class="essay-source mt-1" data-essay-body required>{{ e.body }}</textarea>
+                    <textarea id="essay-body" name="body" class="essay-source mt-1" data-essay-body data-autosave-field data-autosave-required data-autosave-label="essay body" required>{{ e.body }}</textarea>
                     <div class="mt-2 flex flex-wrap items-center gap-2">
-                        <span class="essay-note">A saved edit keeps the essay's time.</span>
+                        <span class="essay-note">Edits save by themselves and keep the essay's time.</span>
                         <span class="ml-auto"></span>
-                        <button type="reset" class="review-btn" data-cancel>Cancel</button>
-                        <button type="submit" class="review-btn primary" data-save>Save edit</button>
+                        <span class="autosave-status" data-autosave-status role="status" aria-live="polite"></span>
                     </div>
                 </form>
                 {% include "review/partials/edit_check.html" with check=check check_id="essay-check" check_url="" %}
@@ -202,4 +201,9 @@
         </div>
     </div>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+{% load static %}
+<script src="{% static 'js/autosave.js' %}"></script>
 {% endblock %}

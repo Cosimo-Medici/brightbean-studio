@@ -287,11 +287,14 @@ def item(request, workspace_id, post_id):
     return render(request, "review/item.html", _item_context(request, workspace, post))
 
 
-def _live(request, workspace, post, *, seen_version=None):
+def _live(request, workspace, post, *, seen_version=None, editing=False, since=""):
     """The chat, the Approve button, and the preview when its version changed, for an in-place swap."""
     context = _item_context(request, workspace, post)
     context["oob"] = True
     context["preview_changed"] = str(context["version_number"]) != str(seen_version)
+    if editing:
+        context["preview_changed"] = False
+        context["state_token"], context["version_number"] = since, seen_version or ""
     return render(request, "review/partials/live.html", context)
 
 
@@ -304,7 +307,16 @@ def live(request, workspace_id, post_id):
     post = _post(workspace, post_id)
     if request.GET.get("since") == services.state_token(post):
         return HttpResponse(status=204)
-    return _live(request, workspace, post, seen_version=request.GET.get("v"))
+    return _live(
+        request,
+        workspace,
+        post,
+        seen_version=request.GET.get("v"),
+        # The owner's page holds text the server hasn't stored. The answer leaves the preview and the editor alone
+        # and keeps the poll's token and version, so the change arrives on the first poll after the editing stops.
+        editing=request.GET.get("editing") == "1",
+        since=request.GET.get("since", ""),
+    )
 
 
 @login_required
@@ -353,14 +365,36 @@ def edit(request, workspace_id, post_id):
     workspace = _workspace(request, workspace_id)
     post = _post(workspace, post_id)
     is_htmx = request.headers.get("HX-Request") == "true"
+    autosave = request.headers.get("X-Autosave") == "1"
     note = ""
     try:
-        _check, note = edits.save_post_text(post, request.user, request.POST.get("text", ""))
+        _check, note = edits.save_post_text(post, request.user, request.POST.get("text", ""), request.POST.get("base"))
     except ReviewError as exc:
-        if is_htmx:
+        if is_htmx or autosave:
             return HttpResponse(str(exc), status=exc.status, content_type="text/plain; charset=utf-8")
         messages.error(request, str(exc))
         return redirect(_item_url(workspace, post))
+    if autosave:
+        # The editor stays as it is. The answer carries only the pieces around it: the poll with the token and
+        # version this save made, the check label, and the schedule note.
+        post = _post(workspace, post_id)
+        response = render(
+            request,
+            "review/partials/autosave_post.html",
+            {
+                "workspace": workspace,
+                "post": post,
+                "state_token": services.state_token(post),
+                "version_number": services.latest_version_number(post),
+                "working": "",
+                "edit_note": note,
+                "check": edits.post_state(post),
+                "check_id": "review-edit-check",
+                "check_url": reverse("review:item_check", kwargs={"workspace_id": workspace.id, "post_id": post.id}),
+            },
+        )
+        response["X-Autosave"] = "saved"
+        return response
     if is_htmx:
         post = _post(workspace, post_id)
         context = _item_context(request, workspace, post)
@@ -688,6 +722,7 @@ def tweet_action(request, workspace_id, tweet_id, action):
         raise Http404()
     tweet = _tweet(workspace, tweet_id)
     text = request.POST.get("text")
+    autosave = action == "save" and request.headers.get("X-Autosave") == "1"
     try:
         if action == "save":
             tweet = tweets.save_text(tweet, text or "", request.user)
@@ -707,10 +742,26 @@ def tweet_action(request, workspace_id, tweet_id, action):
         else:
             tweet = tweets.request_change(tweet, request.POST.get("body", ""), text, request.user)
     except ReviewError as exc:
-        if request.headers.get("HX-Request") == "true":
+        if autosave or request.headers.get("HX-Request") == "true":
             return HttpResponse(str(exc), status=exc.status, content_type="text/plain; charset=utf-8")
         messages.error(request, str(exc))
         return redirect(reverse("review:tweets", kwargs={"workspace_id": workspace.id}))
+    if autosave:
+        # The card stays as it is. The answer carries the check label and the "Edited by you" chip only.
+        view = _tweet_view(tweet)
+        response = render(
+            request,
+            "review/partials/autosave_tweet.html",
+            {
+                "t": tweet,
+                "edited": view["edited"],
+                "check": view["check"],
+                "check_id": f"tweet-check-{tweet.id}",
+                "check_url": reverse("review:tweet_check", kwargs={"workspace_id": workspace.id, "tweet_id": tweet.id}),
+            },
+        )
+        response["X-Autosave"] = "saved"
+        return response
     if request.headers.get("HX-Request") == "true":
         return _tweet_card(request, workspace, tweet)
     return redirect(reverse("review:tweets", kwargs={"workspace_id": workspace.id}))

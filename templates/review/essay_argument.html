@@ -18,7 +18,7 @@
                 <h1 class="mt-1 text-lg font-semibold text-stone-900">The argument for "{{ idea.title }}"</h1>
                 <div class="mt-1 flex flex-wrap items-center gap-1.5">
                     <span class="review-chip{% if state == 'ready' %} accent{% endif %}" data-state-label>{{ state_label }}</span>
-                    {% if edited %}<span class="review-chip">Edited by you</span>{% endif %}
+                    <span id="argument-edited" class="review-chip" data-edited{% if not edited %} style="display:none"{% endif %}>Edited by you</span>
                     <a class="text-[11px] font-semibold text-orange-700 hover:underline" href="{% url 'composer:create_landing' workspace_id=workspace.id %}">From the idea "{{ idea.title }}"</a>
                 </div>
             </div>
@@ -62,16 +62,15 @@
             {# The editor: the argument's Markdown, saved in place as a new version. #}
             <section class="essay-card" aria-label="Edit the argument">
                 {% if editable %}
-                <form method="post" action="{% url 'review:essay_argument_action' workspace_id=workspace.id argument_id=arg.id action='save' %}" data-argument-editor
-                      hx-post="{% url 'review:essay_argument_preview' workspace_id=workspace.id argument_id=arg.id %}" hx-trigger="input delay:400ms, reset delay:50ms" hx-target="#argument-preview" hx-swap="innerHTML">
+                <form method="post" action="{% url 'review:essay_argument_action' workspace_id=workspace.id argument_id=arg.id action='save' %}" data-argument-editor data-autosave="argument-{{ arg.id }}"
+                      hx-post="{% url 'review:essay_argument_preview' workspace_id=workspace.id argument_id=arg.id %}" hx-trigger="input delay:400ms" hx-target="#argument-preview" hx-swap="innerHTML">
                     {% csrf_token %}
                     <label class="essay-field" for="argument-text">The argument, in Markdown</label>
-                    <textarea id="argument-text" name="text" class="essay-source mt-1" data-argument-text required>{{ arg.text }}</textarea>
+                    <textarea id="argument-text" name="text" class="essay-source mt-1" data-argument-text data-autosave-field data-autosave-required data-autosave-label="argument" required>{{ arg.text }}</textarea>
                     <div class="mt-2 flex flex-wrap items-center gap-2">
-                        <span class="essay-note">GPT writes the essay from this text, in this order. A saved edit is a new version.</span>
+                        <span class="essay-note">GPT writes the essay from this text, in this order. Edits save by themselves.</span>
                         <span class="ml-auto"></span>
-                        <button type="reset" class="review-btn" data-cancel>Cancel</button>
-                        <button type="submit" class="review-btn primary" data-save>Save edit</button>
+                        <span class="autosave-status" data-autosave-status role="status" aria-live="polite"></span>
                     </div>
                 </form>
                 {% include "review/partials/edit_check.html" with check=check check_id="argument-check" check_url="" %}
@@ -109,29 +108,7 @@
             </section>
 
             <section class="essay-card essay-side" aria-label="Versions and sources">
-                <h4>Versions</h4>
-                {% if versions %}
-                <ul class="flex flex-col gap-2" data-versions>
-                    {% for row in versions %}
-                    <li data-version="{{ row.v.number }}">
-                        <details>
-                            <summary class="cursor-pointer text-sm"><span class="font-semibold text-stone-700">Version {{ row.v.number }}: {{ row.label }}</span> <span class="text-stone-500">{{ row.v.created_at|date:"D j M, g:i a" }}</span>{% if row.current %} <span class="review-chip">Present text</span>{% endif %}</summary>
-                            {% if row.v.note %}<p class="mt-1 essay-note">{{ row.v.note }}</p>{% endif %}
-                            <pre class="mt-2 whitespace-pre-wrap text-xs text-stone-700" data-version-text>{{ row.v.text }}</pre>
-                            {% if editable and not row.current %}
-                            <form method="post" action="{% url 'review:essay_argument_action' workspace_id=workspace.id argument_id=arg.id action='restore' %}" class="mt-2">
-                                {% csrf_token %}
-                                <input type="hidden" name="version" value="{{ row.v.id }}">
-                                <button type="submit" class="review-btn" data-restore>Restore this version</button>
-                            </form>
-                            {% endif %}
-                        </details>
-                    </li>
-                    {% endfor %}
-                </ul>
-                {% else %}
-                <p class="essay-note">No version yet. The first one is GPT's draft.</p>
-                {% endif %}
+                {% include "review/partials/essay_argument_versions.html" %}
                 {% if sources %}<h4>Sources</h4>
                 <ul class="flex flex-col gap-2">
                     {% for s in sources %}<li><a class="review-link text-sm" href="{{ s.url }}" target="_blank" rel="noopener noreferrer">{{ s.name }}</a>{% if s.quote %}<blockquote>"{{ s.quote }}"</blockquote>{% endif %}</li>{% endfor %}
@@ -140,4 +117,9 @@
         </div>
     </div>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+{% load static %}
+<script src="{% static 'js/autosave.js' %}"></script>
 {% endblock %}

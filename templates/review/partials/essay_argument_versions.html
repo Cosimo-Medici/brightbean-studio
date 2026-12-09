@@ -1,0 +1,25 @@
+<div id="argument-versions">
+                <h4>Versions</h4>
+                {% if versions %}
+                <ul class="flex flex-col gap-2" data-versions>
+                    {% for row in versions %}
+                    <li data-version="{{ row.v.number }}">
+                        <details>
+                            <summary class="cursor-pointer text-sm"><span class="font-semibold text-stone-700">Version {{ row.v.number }}: {{ row.label }}</span> <span class="text-stone-500">{{ row.v.created_at|date:"D j M, g:i a" }}</span>{% if row.current %} <span class="review-chip">Present text</span>{% endif %}</summary>
+                            {% if row.v.note %}<p class="mt-1 essay-note">{{ row.v.note }}</p>{% endif %}
+                            <pre class="mt-2 whitespace-pre-wrap text-xs text-stone-700" data-version-text>{{ row.v.text }}</pre>
+                            {% if editable and not row.current %}
+                            <form method="post" action="{% url 'review:essay_argument_action' workspace_id=workspace.id argument_id=arg.id action='restore' %}" class="mt-2">
+                                {% csrf_token %}
+                                <input type="hidden" name="version" value="{{ row.v.id }}">
+                                <button type="submit" class="review-btn" data-restore>Restore this version</button>
+                            </form>
+                            {% endif %}
+                        </details>
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% else %}
+                <p class="essay-note">No version yet. The first one is GPT's draft.</p>
+                {% endif %}
+</div>

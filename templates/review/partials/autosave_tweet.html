@@ -1,0 +1,3 @@
+{% comment %}The pieces around the tweet editor that an autosave updates. The editor itself is never in this answer.{% endcomment %}
+<span id="tweet-edited-{{ t.id }}" class="review-chip" data-edited{% if not edited or t.status == "posted" %} style="display:none"{% endif %}>Edited by you</span>
+{% include "review/partials/edit_check.html" with check=check check_id=check_id check_url=check_url %}

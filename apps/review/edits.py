@@ -29,7 +29,7 @@ from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from apps.composer.models import PlatformPost, Post
-from apps.composer.services import save_post_version
+from apps.composer.services import post_snapshot, save_post_version
 
 from .models import EditCheck, ReviewItem, Tweet
 from .services import ReviewError, open_revisions
@@ -44,6 +44,10 @@ MAX_WARNING_CHARS = 500
 
 # A post in these statuses is out or going out, so its text can't change.
 POSTED_STATUSES = frozenset({"publishing", "published"})
+
+# Autosave saves after each pause in typing. An owner's edit by the same person within this long of the version's
+# creation updates that version in place, so the history holds one row for a stretch of editing, not one a pause.
+COALESCE_WINDOW = dt.timedelta(minutes=10)
 
 S = EditCheck.Status
 
@@ -82,13 +86,20 @@ def edit_refusal(post, pps=None, *, working: bool | None = None) -> str:
     return ""
 
 
-def save_post_text(post, user, text: str) -> tuple[EditCheck | None, str]:
+def save_post_text(post, user, text: str, base: str | None = None) -> tuple[EditCheck | None, str]:
     """Save the owner's edit as the text every platform version publishes. Returns ``(check, note)``.
 
     The edit is saved as a ``PostVersion``, and a check job for that exact text
     is queued for the Mac. A scheduled post stays scheduled and publishes the
     edited text. A published version keeps the text it went out with. An edit
     that changes nothing saves nothing and returns ``(None, "")``.
+
+    The edit updates the newest version in place when that version is this owner's direct edit and is under
+    ``COALESCE_WINDOW`` old. Any other newest version (the agent's, a restore, the essay's address, another
+    person's edit) is never overwritten: the edit adds a version.
+
+    *base* is the text the owner's page last held from the server. When the stored text has moved on from it
+    (the agent or another tab changed the post), the save is refused so it can't replace text the owner never saw.
     """
     from . import posting_days
 
@@ -102,6 +113,12 @@ def save_post_text(post, user, text: str) -> tuple[EditCheck | None, str]:
         if refusal:
             raise ReviewError(refusal, status=409)
         live = [pp for pp in pps if pp.status not in POSTED_STATUSES]
+        if base is not None and clean_text(base) != post_text(post, pps) and post_text(post, pps) != text:
+            raise ReviewError(
+                "This post changed while you were editing. Reload the page to see the new text. "
+                "Your text stays in the box until you do.",
+                status=409,
+            )
         if all(pp.effective_caption == text for pp in live) and post.caption == text:
             return None, ""
         for pp in pps:
@@ -116,9 +133,13 @@ def save_post_text(post, user, text: str) -> tuple[EditCheck | None, str]:
                 pp.save(update_fields=["platform_specific_caption", "updated_at"])
         post.caption = text
         post.save(update_fields=["caption", "updated_at"])
-        version = save_post_version(
-            post, user, extra={"source": "owner_edit", "note": "The owner edited the text on the post's page."}
-        )
+        extra = {"source": "owner_edit", "note": "The owner edited the text on the post's page."}
+        version = _extendable_version(post, user)
+        if version is not None:
+            version.snapshot = {**post_snapshot(post), **extra}
+            version.save(update_fields=["snapshot"])
+        else:
+            version = save_post_version(post, user, extra=extra)
         check = _queue(
             post.workspace, target=EditCheck.Target.LINKEDIN, text=text, post=post, version=version, user=user
         )
@@ -126,6 +147,22 @@ def save_post_text(post, user, text: str) -> tuple[EditCheck | None, str]:
     tz = post.workspace.effective_timezone or "UTC"
     note = f"It stays scheduled for {posting_days.when_label(times[0], tz)}" if times else ""
     return check, posting_days.sentence(note) if note else ""
+
+
+def _extendable_version(post, user, now=None):
+    """The newest version, when it is this user's direct edit under ``COALESCE_WINDOW`` old, else ``None``.
+
+    ``PostVersion`` has no source column. A direct edit marks its snapshot with ``source == "owner_edit"`` and
+    its ``created_by``.
+    """
+    newest = post.versions.order_by("-version_number").first()
+    if newest is None or user is None or newest.created_by_id != user.id:
+        return None
+    if (newest.snapshot or {}).get("source") != "owner_edit":
+        return None
+    if (now or timezone.now()) - newest.created_at >= COALESCE_WINDOW:
+        return None
+    return newest
 
 
 # ---------------------------------------------------------------------------
