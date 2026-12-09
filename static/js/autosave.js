@@ -2,8 +2,7 @@
  * Autosave for the hub's text editors: the LinkedIn post, the tweet, the essay, and the essay's argument (EXE-296).
  *
  * A form marked data-autosave="<key>" saves by itself. Its saved fields carry data-autosave-field. A field that
- * must not save empty carries data-autosave-required, and data-autosave-label names it in the status. A hidden
- * input marked data-autosave-extra travels with each save (the post's "base" text). The form's action, or
+ * must not save empty carries data-autosave-required, and data-autosave-label names it in the status. The form's action, or
  * data-autosave-url, receives each save. A span with data-autosave-status shows "Saving…", "Saved", or the
  * problem in plain words.
  *
@@ -91,7 +90,6 @@
         var form = st.form;
         var params = new URLSearchParams();
         fields(form).forEach(function (f) { params.append(f.name, f.value); });
-        form.querySelectorAll('[data-autosave-extra]').forEach(function (f) { params.append(f.name, f.value); });
         var url = form.getAttribute('data-autosave-url') || form.getAttribute('action');
         return fetch(url, {
             method: 'POST',
@@ -129,9 +127,6 @@
                 return response.text().then(function (html) {
                     st.saved = snap;
                     st.failed = false;
-                    st.form.querySelectorAll('[data-autosave-extra]').forEach(function (f) {
-                        if (f.name === 'base') f.value = fields(st.form).filter(function (x) { return x.name === 'text'; }).map(function (x) { return x.value; })[0] || f.value;
-                    });
                     apply(html);
                     setStatus(st, 'Saved', false);
                     return dirty(st) ? save(st) : true;
@@ -147,6 +142,8 @@
                 return (kind.indexOf('text/plain') === 0 ? response.text() : Promise.resolve('')).then(function (message) {
                     st.failed = true;
                     setStatus(st, message || 'Couldn’t save. Reload the page, then try again.', true);
+                    // A 409 is a refusal that can pass (the agent is changing the post): keep the sentence and try again.
+                    if (response.status === 409) st.retry = setTimeout(function () { save(st); }, RETRY_MS);
                     return false;
                 });
             }

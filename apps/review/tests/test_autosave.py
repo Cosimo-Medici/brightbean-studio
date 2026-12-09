@@ -116,12 +116,14 @@ class TestLinkedInAutosave:
         post.refresh_from_db()
         agent = save_post_version(post, None, extra={"source": "producer", "note": "The agent changed it."})
         count = post.versions.count()
-        r = _autosave(owner_client, workspace, post, SECOND, base=EDITED)
+        r = _autosave(owner_client, workspace, post, SECOND)
         assert r.status_code == 200
         assert post.versions.count() == count + 1
         agent.refresh_from_db()
         assert agent.snapshot["source"] == "producer"
         assert post.versions.order_by("-version_number").first().snapshot["source"] == "owner_edit"
+        post.refresh_from_db()
+        assert post.caption == SECOND
 
     def test_a_save_after_the_window_adds_a_version(self, api, owner_client, workspace, linkedin):
         post = _submit(api, linkedin)
@@ -149,15 +151,6 @@ class TestLinkedInAutosave:
         assert r.status_code == 422 or r.status_code == 400
         post.refresh_from_db()
         assert post.caption == caption and post.versions.count() == count and not EditCheck.objects.exists()
-
-    def test_a_save_over_text_the_page_never_saw_is_refused(self, api, owner_client, workspace, linkedin):
-        post = _submit(api, linkedin)
-        stored = post.caption
-        _autosave(owner_client, workspace, post, EDITED)
-        r = _autosave(owner_client, workspace, post, SECOND, base=stored)
-        assert r.status_code == 409 and "changed while you were editing" in r.content.decode()
-        post.refresh_from_db()
-        assert post.caption == EDITED
 
     def test_a_refusal_comes_back_as_the_servers_sentence(self, api, owner, owner_client, workspace, linkedin):
         post = _submit(api, linkedin)

@@ -86,7 +86,7 @@ def edit_refusal(post, pps=None, *, working: bool | None = None) -> str:
     return ""
 
 
-def save_post_text(post, user, text: str, base: str | None = None) -> tuple[EditCheck | None, str]:
+def save_post_text(post, user, text: str) -> tuple[EditCheck | None, str]:
     """Save the owner's edit as the text every platform version publishes. Returns ``(check, note)``.
 
     The edit is saved as a ``PostVersion``, and a check job for that exact text
@@ -97,9 +97,6 @@ def save_post_text(post, user, text: str, base: str | None = None) -> tuple[Edit
     The edit updates the newest version in place when that version is this owner's direct edit and is under
     ``COALESCE_WINDOW`` old. Any other newest version (the agent's, a restore, the essay's address, another
     person's edit) is never overwritten: the edit adds a version.
-
-    *base* is the text the owner's page last held from the server. When the stored text has moved on from it
-    (the agent or another tab changed the post), the save is refused so it can't replace text the owner never saw.
     """
     from . import posting_days
 
@@ -113,12 +110,6 @@ def save_post_text(post, user, text: str, base: str | None = None) -> tuple[Edit
         if refusal:
             raise ReviewError(refusal, status=409)
         live = [pp for pp in pps if pp.status not in POSTED_STATUSES]
-        if base is not None and clean_text(base) != post_text(post, pps) and post_text(post, pps) != text:
-            raise ReviewError(
-                "This post changed while you were editing. Reload the page to see the new text. "
-                "Your text stays in the box until you do.",
-                status=409,
-            )
         if all(pp.effective_caption == text for pp in live) and post.caption == text:
             return None, ""
         for pp in pps:

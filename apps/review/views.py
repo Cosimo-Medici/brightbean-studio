@@ -368,7 +368,7 @@ def edit(request, workspace_id, post_id):
     autosave = request.headers.get("X-Autosave") == "1"
     note = ""
     try:
-        _check, note = edits.save_post_text(post, request.user, request.POST.get("text", ""), request.POST.get("base"))
+        _check, note = edits.save_post_text(post, request.user, request.POST.get("text", ""))
     except ReviewError as exc:
         if is_htmx or autosave:
             return HttpResponse(str(exc), status=exc.status, content_type="text/plain; charset=utf-8")
