@@ -382,6 +382,24 @@ class TestAFailedDraft:
         assert (arg.status, arg.failure_reason, out.status, out.failed_step) == ("drafting", "", "queued", None)
         assert _argument_job(api)["action"] == "draft"
 
+    def test_a_failed_shared_argument_fails_the_draft_and_try_again_drafts_it(self, api, owner_client, workspace):
+        idea_id = _essay_idea(api, owner_client, workspace)
+        _argument_job(api)
+        r = _post_json(
+            api,
+            f"/api/v1/review/ideas/{idea_id}/argument",
+            {"status": "failed", "reason": "No source backs the claim."},
+        )
+        assert r.status_code == 200, r.content
+        arg = EssayArgument.objects.get()
+        assert (arg.status, arg.failure_reason, arg.claim_token) == ("failed", "No source backs the claim.", None)
+        assert IdeaOutput.objects.get(idea_id=idea_id).status == "failed"
+        url = reverse(
+            "composer:idea_output_retry", kwargs={"workspace_id": workspace.id, "idea_id": idea_id, "fmt": "essay"}
+        )
+        owner_client.post(url, HTTP_HX_REQUEST="true")
+        assert EssayArgument.objects.get().status == "drafting" and _argument_job(api)["action"] == "draft"
+
     def test_the_card_try_again_drafts_it_again(self, api, owner_client, workspace):
         idea_id = _essay_idea(api, owner_client, workspace)
         job = _argument_job(api)
