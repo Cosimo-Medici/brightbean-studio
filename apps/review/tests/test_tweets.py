@@ -637,22 +637,30 @@ class TestScheduleTweets:
         self._card(owner_client, workspace, tweet_id)
         assert Tweet.objects.get(id=tweet_id).status == "posted"
 
-    def test_a_time_under_ten_minutes_away_is_refused_and_nothing_changes(self, api, owner_client, workspace):
+    def test_a_time_in_an_earlier_minute_is_refused_and_nothing_changes(self, api, owner_client, workspace):
         from apps.review.posting_days import POSTING_ZONE
 
         tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]
-        soon = (timezone.now() + dt.timedelta(minutes=3)).astimezone(POSTING_ZONE)
+        past = (timezone.now() - dt.timedelta(minutes=2)).astimezone(POSTING_ZONE)
         r = _act(
             owner_client,
             workspace,
             tweet_id,
             "schedule",
             when="pick",
-            date=soon.date().isoformat(),
-            time=soon.strftime("%H:%M"),
+            date=past.date().isoformat(),
+            time=past.strftime("%H:%M"),
         )
-        assert r.status_code == 422 and "at least 10 minutes" in r.content.decode()
+        assert r.status_code == 422
+        assert "That time has passed. Pick the present minute or a later one." in r.content.decode()
         assert Tweet.objects.get(id=tweet_id).status == "review"
+
+    def test_a_time_one_minute_ahead_or_in_the_present_minute_is_accepted(self, api, owner, workspace):
+        now = timezone.now().replace(second=30, microsecond=0)
+        ids = [t["id"] for t in _send(api, [_row(1), _row(2)])["tweets"]]
+        for tweet_id, at in zip(ids, (now + dt.timedelta(minutes=1), now.replace(second=0)), strict=True):
+            tweet = tweets.schedule(Tweet.objects.get(id=tweet_id), owner, at=at, now=now)
+            assert tweet.status == "scheduled" and tweet.scheduled_at == at
 
     def test_change_time_moves_the_same_hub_post_and_stays_scheduled(self, api, owner_client, workspace, x_account):
         tweet_id = _send(api, [_row(1)])["tweets"][0]["id"]

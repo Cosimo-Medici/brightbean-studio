@@ -227,8 +227,8 @@ def schedule_held(
     if at is not None:
         if at.tzinfo is None:
             raise ReviewError("Give the time with its time zone.")
-        if at - now < posting_days.MINIMUM_SCHEDULE_LEAD:
-            raise ReviewError("Pick a time at least 10 minutes from now.")
+        if posting_days.minute_passed(at, now):
+            raise ReviewError(posting_days.TIME_PASSED)
     with transaction.atomic():
         essay = _locked(essay)
         if not held(essay):
@@ -283,12 +283,12 @@ def hold_post(post, user, *, at: dt.datetime | None = None, now: dt.datetime | N
     return [posting_days.sentence(SCHEDULED_HELD) + " " + intro_when(essay, "post", now)]
 
 
-def hold_tweet(tweet, user, *, at: dt.datetime | None = None) -> bool:
+def hold_tweet(tweet, user, *, at: dt.datetime | None = None, now: dt.datetime | None = None) -> bool:
     """Schedule on a tweet that introduces an essay with no address yet. False for any other tweet."""
     essay = essay_of_tweet(tweet)
     if not held(essay):
         return False
-    schedule_held(essay, "tweet", user, at=at)
+    schedule_held(essay, "tweet", user, at=at, now=now)
     return True
 
 
@@ -700,8 +700,8 @@ def schedule(essay: Essay, user, *, at: dt.datetime | None = None, now: dt.datet
     if at is not None:
         if at.tzinfo is None:
             raise ReviewError("Give the time with its time zone.")
-        if at - now < posting_days.MINIMUM_SCHEDULE_LEAD:
-            raise ReviewError("Pick a time at least 10 minutes from now.")
+        if posting_days.minute_passed(at, now):
+            raise ReviewError(posting_days.TIME_PASSED)
     with transaction.atomic():
         posting_days.lock_essay_days(essay.workspace_id)
         essay = _locked(essay)
@@ -858,7 +858,7 @@ def published(
 
     Publishing approves neither piece. The address goes in place of the placeholder in the post and the tweet. A
     piece the owner scheduled goes in through the normal path: at the time he picked, or at its default (the tweet
-    30 minutes after the essay's time, immediately when that is less than 10 minutes away; the post in the next
+    30 minutes after the essay's time, immediately when that time has passed; the post in the next
     open business-day slot after it). A picked time that has passed leaves the piece in review. A piece he didn't
     schedule stays in review with the address and posts nothing. Phase 8's Chrome step calls the same function
     through ``POST /api/v1/review/essays/{id}/published``. Saving the address again only updates the addresses.
@@ -916,7 +916,7 @@ def _release_tweet(essay: Essay, tweet: Tweet, user, now: dt.datetime) -> str:
     if not intro_scheduled(essay, "tweet"):
         return f"{who} is in review with the address. It posts nothing until you schedule it."
     when, picked = intro_tweet_time(essay, now)
-    if when is not None and when - now < posting_days.MINIMUM_SCHEDULE_LEAD:
+    if when is not None and posting_days.minute_passed(when, now):
         if picked:
             return (
                 f"{who} stays in review with the address: the time you picked, "
@@ -939,7 +939,7 @@ def _release_post(essay: Essay, post, user, now: dt.datetime) -> str:
     if not intro_scheduled(essay, "post"):
         return f"{who} is in review with the address. It posts nothing until you schedule it."
     when, picked = intro_post_time(essay, now)
-    if picked and when - now < posting_days.MINIMUM_SCHEDULE_LEAD:
+    if picked and posting_days.minute_passed(when, now):
         return (
             f"{who} stays in review with the address: the time you picked, "
             f"{posting_days.when_label(when)}, has passed. Schedule it again on its page."

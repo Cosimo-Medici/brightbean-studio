@@ -199,15 +199,21 @@ class TestActions:
         assert pp.status == "scheduled" and pp.scheduled_at == at and pp.planned_at == at
         assert post.scheduled_at == at
 
-    def test_move_refuses_the_past_and_short_notice(self, owner_client, workspace, api, linkedin, owner):
-        post, _ = _scheduled(api, linkedin, owner, source_id="weekly:2026-11-30:3")
+    def test_move_refuses_an_earlier_minute_and_accepts_the_present_and_next_minute(
+        self, owner_client, workspace, api, linkedin, owner
+    ):
+        post, pp = _scheduled(api, linkedin, owner, source_id="weekly:2026-11-30:3")
         rid = self._request(owner_client, workspace, api)
-        past = timezone.now() - timedelta(hours=1)
-        r = _post_json(api, f"/api/v1/review/chat/posts/{post.id}/move", {"request_id": rid, "at": past.isoformat()})
+        url = f"/api/v1/review/chat/posts/{post.id}/move"
+        past = timezone.now() - timedelta(minutes=2)
+        r = _post_json(api, url, {"request_id": rid, "at": past.isoformat()})
         assert r.status_code == 422
-        soon = timezone.now() + timedelta(minutes=3)
-        r = _post_json(api, f"/api/v1/review/chat/posts/{post.id}/move", {"request_id": rid, "at": soon.isoformat()})
-        assert r.status_code == 409
+        assert "That time has passed. Pick the present minute or a later one." in r.content.decode()
+        for at in (timezone.now() + timedelta(minutes=1, seconds=5), timezone.now() + timedelta(minutes=3)):
+            r = _post_json(api, url, {"request_id": rid, "at": at.isoformat()})
+            assert r.status_code == 200, r.content
+            pp.refresh_from_db()
+            assert pp.scheduled_at == at
 
     def test_revise_a_scheduled_post_returns_it_to_review_and_queues_the_change(
         self, owner_client, workspace, api, linkedin, owner

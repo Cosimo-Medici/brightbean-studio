@@ -92,15 +92,23 @@ class TestScheduleButton:
         )
         assert other.platform_posts.get().status == "scheduled"
 
-    def test_a_picked_time_under_ten_minutes_away_is_refused(self, api, owner_client, workspace, linkedin):
+    def test_a_picked_time_one_minute_ahead_or_in_the_present_minute_is_accepted(self, api, owner, linkedin, workspace):
+        now = timezone.now().replace(second=30, microsecond=0)
+        for n, at in enumerate((now + dt.timedelta(minutes=1), now.replace(second=0))):
+            post = _untimed(api, linkedin, f"weekly:s-min-{n}")
+            services.schedule_post(post, owner, at=at.replace(second=0), now=now, confirm_taken=True)
+            assert post.platform_posts.get().status == "scheduled"
+            assert post.platform_posts.get().scheduled_at == at.replace(second=0)
+
+    def test_a_picked_time_in_an_earlier_minute_is_refused(self, api, owner_client, workspace, linkedin):
         post = _untimed(api, linkedin, "weekly:s-4")
-        soon = (timezone.now() + dt.timedelta(minutes=4)).astimezone(POSTING_ZONE)
+        past = (timezone.now() - dt.timedelta(minutes=2)).astimezone(POSTING_ZONE)
         r = owner_client.post(
             _url("schedule", workspace, post),
-            {"when": "pick", "date": soon.date().isoformat(), "time": soon.strftime("%H:%M")},
+            {"when": "pick", "date": past.date().isoformat(), "time": past.strftime("%H:%M")},
             follow=True,
         )
-        assert "Pick a time at least 10 minutes from now." in html_lib.unescape(r.content.decode())
+        assert "That time has passed. Pick the present minute or a later one." in html_lib.unescape(r.content.decode())
         assert post.platform_posts.get().status == "pending_review"
 
     def test_a_day_another_post_holds_needs_a_second_click(self, api, owner, owner_client, workspace, linkedin):

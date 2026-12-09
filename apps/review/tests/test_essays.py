@@ -617,6 +617,47 @@ class TestTheSchedule:
 
 
 @pytest.mark.django_db
+class TestAPickedTimeIsOpenFromThePresentMinute:
+    SENTENCE = "That time has passed. Pick the present minute or a later one."
+
+    @pytest.mark.parametrize("ahead_seconds", [60, 0])
+    def test_the_essay_takes_a_time_one_minute_ahead_or_in_the_present_minute(self, workspace, owner, ahead_seconds):
+        now = timezone.now().replace(second=30, microsecond=0)
+        at = now.replace(second=0) + dt.timedelta(seconds=ahead_seconds)
+        essay = Essay.objects.create(workspace=workspace, source_id="t:min", title="Essay", body="x")
+        assert essays.schedule(essay, owner, at=at, now=now).scheduled_at == at
+
+    def test_the_essay_refuses_an_earlier_minute(self, workspace, owner):
+        now = timezone.now().replace(second=30, microsecond=0)
+        essay = Essay.objects.create(workspace=workspace, source_id="t:past", title="Essay", body="x")
+        with pytest.raises(ReviewError, match="That time has passed"):
+            essays.schedule(essay, owner, at=now.replace(second=0) - dt.timedelta(minutes=1), now=now)
+        assert Essay.objects.get(id=essay.id).status == "review"
+
+    @pytest.mark.parametrize("ahead_seconds", [60, 0])
+    def test_the_introduction_pieces_take_the_same_times(
+        self, api, owner, owner_client, workspace, linkedin, ahead_seconds
+    ):
+        idea_id = _essay_idea(api, owner_client, workspace)
+        essay, post, _ = _write_essay(api, linkedin, workspace, idea_id)
+        now = timezone.now().replace(second=30, microsecond=0)
+        at = now.replace(second=0) + dt.timedelta(seconds=ahead_seconds)
+        assert essays.hold_post(post, owner, at=at, now=now)
+        assert essays.hold_tweet(essay.intro_tweet, owner, at=at, now=now)
+        essay.refresh_from_db()
+        assert (essay.intro_post_at, essay.intro_tweet_at) == (at, at)
+
+    def test_the_introduction_pieces_refuse_an_earlier_minute(self, api, owner, owner_client, workspace, linkedin):
+        idea_id = _essay_idea(api, owner_client, workspace)
+        essay, post, _ = _write_essay(api, linkedin, workspace, idea_id)
+        now = timezone.now().replace(second=30, microsecond=0)
+        past = now.replace(second=0) - dt.timedelta(minutes=1)
+        with pytest.raises(ReviewError, match="That time has passed"):
+            essays.hold_post(post, owner, at=past, now=now)
+        with pytest.raises(ReviewError, match="That time has passed"):
+            tweets.schedule(essay.intro_tweet, owner, at=past, now=now)
+
+
 class TestEdits:
     def test_a_direct_edit_keeps_the_schedule_and_runs_the_checks(self, api, owner, owner_client, workspace, linkedin):
         idea_id = _essay_idea(api, owner_client, workspace)

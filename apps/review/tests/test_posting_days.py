@@ -199,13 +199,20 @@ class TestApproval:
         services.approve_and_schedule(post, owner, now=ny(2026, 12, 13, 15))
         assert post.platform_posts.get().scheduled_at == ny(2026, 12, 17, 9)
 
-    def test_a_named_time_under_ten_minutes_away_takes_the_next_open_slot(self, api, owner, workspace, linkedin):
+    def test_a_named_time_a_few_minutes_away_is_kept_and_one_that_has_passed_takes_the_next_open_slot(
+        self, api, owner, workspace, linkedin
+    ):
         workspace.timezone = "America/New_York"
         workspace.save(update_fields=["timezone"])
         post = _untimed(api, linkedin, "chat:named-2")
         PlatformPost.objects.filter(post=post).update(planned_at=ny(2026, 12, 14, 12, 15))
-        outcomes = services.approve_and_schedule(post, owner, now=ny(2026, 12, 14, 12, 10))
-        pp = post.platform_posts.get()
+        services.approve_and_schedule(post, owner, now=ny(2026, 12, 14, 12, 10))
+        assert post.platform_posts.get().scheduled_at == ny(2026, 12, 14, 12, 15)
+
+        late = _untimed(api, linkedin, "chat:named-3")
+        PlatformPost.objects.filter(post=late).update(planned_at=ny(2026, 12, 14, 12, 15))
+        outcomes = services.approve_and_schedule(late, owner, now=ny(2026, 12, 14, 12, 16))
+        pp = late.platform_posts.get()
         assert pp.status == "scheduled" and pp.scheduled_at == ny(2026, 12, 15, 12, 15)
         assert outcomes == ["Eliot on LinkedIn: scheduled for Tuesday, 15 December at 12:15 p.m."]
 

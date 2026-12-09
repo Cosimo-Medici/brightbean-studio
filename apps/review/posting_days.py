@@ -15,7 +15,7 @@ so the order in which he schedules posts sets the posting order.
   X versions of a video are posted from Chrome, not by the hub.
 * The next open slot is on the next business day or later (Eliot, 8 December
   2026). Today never counts for the default. A time he picks can be any day,
-  today included, at least ``MINIMUM_SCHEDULE_LEAD`` ahead.
+  today included, from the present minute on (``minute_passed``).
 
 This module is the only place that computes posting days. The content engine
 on the Mac reads them from the hub's chat calendar (``posting_days`` and
@@ -39,9 +39,8 @@ POSTING_ZONE = ZoneInfo("America/New_York")
 POSTING_TIME = dt.time(12, 15)
 # Monday is 0 and Friday is 4, as in ``datetime.date.weekday``.
 POSTING_WEEKDAYS = frozenset({0, 1, 2, 3, 4})
-# A picked time must be at least this far ahead. A post scheduled a few minutes
-# out can publish before anyone sees the result.
-MINIMUM_SCHEDULE_LEAD = dt.timedelta(minutes=10)
+# The one refusal for a picked time in an earlier minute.
+TIME_PASSED = "That time has passed. Pick the present minute or a later one."
 # How far ahead Schedule looks for an open day.
 SEARCH_DAYS = 120
 # How many coming posting days the chat calendar lists.
@@ -207,9 +206,16 @@ def next_open_slot(account, *, now: dt.datetime | None = None, exclude_post=None
         if not is_posting_day(day) or day in taken:
             continue
         slot = dt.datetime.combine(day, POSTING_TIME, tzinfo=POSTING_ZONE)
-        if slot - now >= MINIMUM_SCHEDULE_LEAD:
+        if slot > now:
             return OpenSlot(slot)
     return None
+
+
+def minute_passed(at: dt.datetime, now: dt.datetime | None = None) -> bool:
+    """True when *at* is in an earlier minute than the present one. The picker has minute resolution, so the
+    present minute still counts as open. This is the only check on a picked time."""
+    now = now or timezone.now()
+    return at < now.replace(second=0, microsecond=0)
 
 
 def coming_days(*, now: dt.datetime | None = None, count: int = LISTED_DAYS) -> list[dt.datetime]:

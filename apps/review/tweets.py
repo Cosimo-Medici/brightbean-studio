@@ -27,6 +27,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from . import posting_days
 from .models import ESSAY_LINK_PLACEHOLDER, Tweet
 from .services import ReviewError
 
@@ -40,8 +41,6 @@ LINK = re.compile(r"https?://\S+")
 EDITABLE = (S.REVIEW, S.FAILED, S.SCHEDULED)
 # Schedule or Unschedule leave a tweet in one of these states.
 SCHEDULABLE = (S.REVIEW, S.FAILED, S.SCHEDULED)
-# A picked time must be at least this far ahead, as for LinkedIn posts.
-MINIMUM_SCHEDULE_LEAD = dt.timedelta(minutes=10)
 
 
 def weighted_length(text: str) -> int:
@@ -341,7 +340,9 @@ def approve(tweet: Tweet, user, text: str | None = None) -> Tweet:
     return schedule(tweet, user, at=None, text=text)
 
 
-def schedule(tweet: Tweet, user, *, at: dt.datetime | None = None, text: str | None = None) -> Tweet:
+def schedule(
+    tweet: Tweet, user, *, at: dt.datetime | None = None, text: str | None = None, now: dt.datetime | None = None
+) -> Tweet:
     """Schedule the tweet as it reads on the page: immediately when *at* is None, otherwise at *at*.
 
     With a connected X account, the hub post for the tweet is scheduled at that
@@ -354,17 +355,17 @@ def schedule(tweet: Tweet, user, *, at: dt.datetime | None = None, text: str | N
     with transaction.atomic():
         tweet = _locked(tweet)
         _editable(tweet)
-        now = timezone.now()
+        now = now or timezone.now()
         if at is not None:
             if at.tzinfo is None:
                 raise ReviewError("Give the time with its time zone.")
-            if at - now < MINIMUM_SCHEDULE_LEAD:
-                raise ReviewError("Pick a time at least 10 minutes from now.")
+            if posting_days.minute_passed(at, now):
+                raise ReviewError(posting_days.TIME_PASSED)
         before = tweet.text
         tweet.text = _check_text(tweet.text if text is None else text, tweet.max_chars)
         # A tweet that introduces an essay with no address yet (EXE-282 phase 7): Schedule records the owner's
         # press on the essay. The tweet stays in review, holds no time, and posts once the essay has its address.
-        if essays.hold_tweet(tweet, user, at=at):
+        if essays.hold_tweet(tweet, user, at=at, now=now):
             if tweet.text != before:
                 tweet.save(update_fields=["text", "updated_at"])
                 _queue_check(tweet, before, user)

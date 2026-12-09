@@ -32,7 +32,6 @@ from apps.media_library.models import MediaAsset
 
 from . import posting_days
 from .models import FeedbackRule, ReviewItem, RevisionRequest
-from .posting_days import MINIMUM_SCHEDULE_LEAD
 
 DEFAULT_CLAIM_SECONDS = 30 * 60
 MAX_CLAIM_SECONDS = 4 * 60 * 60
@@ -601,7 +600,7 @@ class DefaultTime:
 
 def default_time(post, pp, *, now) -> DefaultTime:
     """The time Schedule with no picked time gives *pp*."""
-    if pp.planned_at is not None and pp.planned_at - now >= MINIMUM_SCHEDULE_LEAD and pp.status != "scheduled":
+    if pp.planned_at is not None and pp.planned_at > now and pp.status != "scheduled":
         return DefaultTime(pp, pp.planned_at, "set")
     if not posting_days.takes_open_slot(pp.social_account):
         return DefaultTime(pp, None, "none")
@@ -649,7 +648,7 @@ def schedule_post(
     set for it in the chat, or the next open slot on the next business day or
     later. A version on a platform outside the slot rule with no set time stays
     approved with no time. With *at*, every version goes to that time, on any
-    day, if it is at least ``MINIMUM_SCHEDULE_LEAD`` ahead. When another post
+    day, if it is in the present minute or later. When another post
     already holds that day and *confirm_taken* is False, nothing changes and
     ``DayTakenError`` names the other posts. A scheduled version moves and stays
     scheduled; a failed one is scheduled again. Returns one line per version.
@@ -667,8 +666,8 @@ def schedule_post(
     if at is not None:
         if at.tzinfo is None:
             raise ReviewError("Give the time with its time zone.")
-        if at - now < MINIMUM_SCHEDULE_LEAD:
-            raise ReviewError("Pick a time at least 10 minutes from now.")
+        if posting_days.minute_passed(at, now):
+            raise ReviewError(posting_days.TIME_PASSED)
     if not can_schedule and any(pp.status in UNSCHEDULABLE_STATES for pp in targets):
         raise ReviewError("You don't have permission to schedule posts.", status=403)
     # A post that introduces an essay with no address yet (EXE-282 phase 7): Schedule records the owner's press

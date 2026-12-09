@@ -37,7 +37,7 @@ from apps.members.models import WorkspaceMembership
 
 from . import posting_days, services
 from .models import ReviewItem, RevisionRequest, WorkspaceChatMessage, WorkspaceChatRequest
-from .services import MINIMUM_SCHEDULE_LEAD, ReviewError
+from .services import ReviewError
 
 HISTORY_LIMIT = 40
 DEFAULT_CLAIM_SECONDS = 30 * 60
@@ -281,8 +281,8 @@ def move_post(post, at: dt.datetime, *, now=None) -> str:
     if at is None or at.tzinfo is None:
         raise ReviewError("Give the new time with its time zone.")
     now = now or timezone.now()
-    if at <= now:
-        raise ReviewError("The new time is in the past. Pick a time that hasn't happened yet.")
+    if posting_days.minute_passed(at, now):
+        raise ReviewError(posting_days.TIME_PASSED)
     workspace = post.workspace
     with transaction.atomic():
         post = _lock_post(post)
@@ -298,10 +298,6 @@ def move_post(post, at: dt.datetime, *, now=None) -> str:
                 continue
             fields = ["updated_at"]
             if pp.status == "scheduled" or pp.scheduled_at is not None:
-                if pp.status == "scheduled" and at - now < MINIMUM_SCHEDULE_LEAD:
-                    raise ReviewError(
-                        "A scheduled post needs at least 10 minutes' notice. Pick a later time.", status=409
-                    )
                 pp.scheduled_at = at
                 fields.append("scheduled_at")
                 QueueEntry.objects.filter(post=post, queue__social_account=pp.social_account).update(

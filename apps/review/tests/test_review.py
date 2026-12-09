@@ -587,9 +587,9 @@ class TestReviewActions:
         # A scheduled item still takes chat messages; a change returns it to review (EXE-282).
         assert 'id="review-composer"' in page
 
-    def test_a_set_time_under_ten_minutes_away_takes_the_next_open_slot(self, api, owner, workspace, linkedin):
+    def test_a_set_time_that_has_passed_takes_the_next_open_slot(self, api, owner, workspace, linkedin):
         post = _submit(api, linkedin)
-        PlatformPost.objects.filter(post=post).update(planned_at=timezone.now() + timedelta(minutes=5))
+        PlatformPost.objects.filter(post=post).update(planned_at=timezone.now() - timedelta(minutes=5))
         outcomes = services.approve_and_schedule(post, owner)
         pp = post.platform_posts.get()
         assert pp.status == "scheduled" and pp.scheduled_at > timezone.now() + timedelta(hours=1)
