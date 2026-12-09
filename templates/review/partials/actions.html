@@ -34,5 +34,6 @@
         {% for pp in platform_posts %}{% if pp.status == "published" %}Posted on {{ pp.social_account.get_platform_display }}{% elif pp.status == "draft" %}Draft on {{ pp.social_account.get_platform_display }}{% else %}{{ pp.get_status_display }} on {{ pp.social_account.get_platform_display }}{% endif %}{% if not forloop.last %}<br>{% endif %}{% endfor %}
         {% for line in scheduled_lines %}<br>{{ line }}{% endfor %}
     </p>
+    {% for r in result_lines %}<p class="text-xs text-stone-500 max-w-md text-right" data-results>Results: {{ r.text }}{% if r.read_at %} (as of {{ r.read_at|date:"j M, g:i a" }}){% endif %}.{% if r.reconnect %} Reconnect YouTube once to add watch time and retention.{% endif %}</p>{% endfor %}
     {% endif %}
 </div>

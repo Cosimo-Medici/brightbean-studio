@@ -456,6 +456,11 @@ class PlatformPost(models.Model):
         blank=True,
         help_text="Per-platform metadata (privacy, tags, thumbnail_asset_id, etc.)",
     )
+    results = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="Views and watch numbers the review app reads for a posted YouTube item (EXE-289).",
+    )
 
     # Editorial + publishing state
     status = models.CharField(

@@ -71,7 +71,7 @@ from apps.api.middleware import log_audit_entry
 from apps.api.routers.posts import _resolve_account
 from apps.composer.models import Idea, Post
 
-from . import chat, edits, essay_publishing, essays, ideas, jobs, services, show, tweets
+from . import chat, edits, essay_publishing, essays, ideas, jobs, results, services, show, tweets
 from .models import ReviewItem, RevisionRequest, WorkspaceChatRequest
 from .services import ItemContent, PlatformVersionInput, ReviewError
 
@@ -259,6 +259,7 @@ def item_payload(post: Post) -> dict:
                 "scheduled_at": _iso(pp.scheduled_at),
                 "published_at": _iso(pp.published_at),
                 "platform_post_id": pp.platform_post_id or None,
+                "results": pp.results,
                 "public_url": _public_url(pp.social_account.platform, pp.platform_post_id)
                 if pp.status == "published"
                 else None,
@@ -440,6 +441,16 @@ def rules(request, type: str | None = None, producer: str | None = None):  # noq
     found = services.active_rules(request.api_key.workspace, type, producer)
     log_audit_entry(request, action="review.rules.read", target_id=None, status_code=200)
     return {"rules": [rule_payload(r) for r in found]}
+
+
+@router.get("/results", response=dict, summary="List posted YouTube items with their results")
+def read_results(request):
+    """Title, platform, public address, published time, and the stored results of each posted item."""
+    enforce_http_rate_limits(request, is_write=False)
+    _require_any(request, "submit_content", "claim_revisions")
+    items = results.listing(request.api_key.workspace, _allowed_ids(request))
+    log_audit_entry(request, action="review.results.read", target_id=None, status_code=200)
+    return {"items": items}
 
 
 @router.get("/items/{post_id}/thread", response=dict, summary="Read an item's review thread")

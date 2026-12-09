@@ -15,6 +15,19 @@ logger = logging.getLogger(__name__)
 IDEA_EXPIRY_INTERVAL_SECONDS = 60 * 60  # hourly
 
 
+RESULTS_INTERVAL_SECONDS = 6 * 60 * 60  # every 6 hours
+
+
+@background(schedule=0)
+def read_youtube_results():
+    """Read and store the results of each posted YouTube item (EXE-289)."""
+    from . import results
+
+    stored = results.read_youtube_results()
+    if stored:
+        logger.info("Stored results for %d posted YouTube items", stored)
+
+
 @background(schedule=0)
 def run_idea_expiry_cycle():
     """Move the expired ideas to Discarded. ``ideas.expire_due`` stays callable directly from tests."""

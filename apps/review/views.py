@@ -12,6 +12,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.views.decorators.http import require_GET, require_POST
 
 from apps.composer.models import Post
@@ -19,7 +20,7 @@ from apps.members.decorators import membership_permissions, require_permission
 from apps.members.models import WorkspaceMembership
 from apps.workspaces.models import Workspace
 
-from . import chat, edits, essays, ideas, posting_days, services, show, tweets
+from . import chat, edits, essays, ideas, posting_days, results, services, show, tweets
 from .models import IdeaOutput, ReviewItem, RevisionRequest, ShowCard, Tweet, content_type_label
 from .services import ReviewError
 
@@ -122,6 +123,22 @@ def _scheduled_lines(post, pps) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+def _results_lines(pps) -> list[dict]:
+    """The stored results of the posted YouTube versions: a plain line and an "as of" time each."""
+    lines = []
+    for pp in pps:
+        text = results.line(pp.results) if pp.status == "published" else ""
+        if text:
+            lines.append(
+                {
+                    "text": text,
+                    "read_at": parse_datetime(results.read_label(pp.results)),
+                    "reconnect": bool(pp.results.get("reconnect_for_watch_numbers")),
+                }
+            )
+    return lines
+
+
 @login_required
 @require_permission("create_posts")
 @require_GET
@@ -145,6 +162,7 @@ def board(request, workspace_id):
                 "slot": services.slot_for(post),
                 "open_revisions": post.open_revision_count,
                 "title": post.title or post.caption_snippet or "Untitled",
+                "results": _results_lines(pps),
             }
         )
     context = {
@@ -190,6 +208,7 @@ def _item_context(request, workspace, post):
         "item": item,
         "content_type": services.infer_content_type(post),
         "platform_posts": pps,
+        "result_lines": _results_lines(pps),
         "documents": [pm for pm in media if pm.media_asset.media_type == "document"],
         "images": [pm for pm in media if pm.media_asset.media_type in ("image", "gif")],
         "videos": [pm for pm in media if pm.media_asset.media_type == "video"],

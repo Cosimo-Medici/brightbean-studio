@@ -14,7 +14,19 @@ class ReviewConfig(AppConfig):
     @staticmethod
     def _register_tasks(sender, **kwargs):
         from apps.common.background import register_recurring_task
-        from apps.review.tasks import IDEA_EXPIRY_INTERVAL_SECONDS, run_idea_expiry_cycle
+        from apps.review.tasks import (
+            IDEA_EXPIRY_INTERVAL_SECONDS,
+            RESULTS_INTERVAL_SECONDS,
+            read_youtube_results,
+            run_idea_expiry_cycle,
+        )
+
+        # Reads views, watch time, and retention for posted YouTube items (EXE-289).
+        register_recurring_task(
+            read_youtube_results,
+            repeat=RESULTS_INTERVAL_SECONDS,
+            verbose_name="read_youtube_results",
+        )
 
         # Moves each expired idea from Ideas to Discarded (EXE-282).
         register_recurring_task(

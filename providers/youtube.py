@@ -157,8 +157,9 @@ class YouTubeProvider(SocialProvider):
             "https://www.googleapis.com/auth/youtube.readonly",
             "https://www.googleapis.com/auth/youtube.force-ssl",
         ]
-        if self.include_analytics_scopes:
-            scopes.extend(self.analytics_only_scopes)
+        # The hub reads each posted episode's duration and retention (EXE-289),
+        # so YouTube always requests the analytics scope, whatever the flag says.
+        scopes.extend(self.analytics_only_scopes)
         return scopes
 
     @property
