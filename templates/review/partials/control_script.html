@@ -1,0 +1,329 @@
+<script nonce="{{ request.csp_nonce }}">
+    // Control center behaviour. Nothing here sends, posts, or schedules. The page poll swaps #control-body. A swap keeps the chosen prospect
+    // segment, the open side panel, the open goals, and every other open disclosure, and it never replaces a control you are using.
+    (function () {
+        var STALE_MIN = {{ stale_chip_limit }};
+        var inflight = 0;
+        var timers = new WeakMap();
+        var segment = 'needs';
+        var drawerFirm = null;
+        var openKeys = null;
+        var tableScroll = 0;
+        var tip = document.getElementById('cc-tooltip');
+        var drawer = document.getElementById('cc-drawer');
+        var SEGMENT_ATTR = {needs: 'data-needs', active: 'data-active', quiet: 'data-quiet', all: null};
+
+        function $(sel, root) { return (root || document).querySelector(sel); }
+        function $$(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+        function csrf() { var t = $('[name=csrfmiddlewaretoken]'); return t ? t.value : ''; }
+        function post(url, body) {
+            return fetch(url, {method: 'POST', body: body, credentials: 'same-origin', headers: {'X-CSRFToken': csrf()}})
+                .then(function (r) { return r.json().then(function (j) { return {ok: r.ok, body: j}; }); });
+        }
+
+        // ---- Updated N min ago, and the Stale chip
+        function words(minutes) {
+            if (minutes < 1) return 'under 1 min ago';
+            if (minutes < 60) return minutes + ' min ago';
+            if (minutes < 48 * 60) return Math.floor(minutes / 60) + ' h ago';
+            return Math.floor(minutes / 1440) + ' d ago';
+        }
+        function tick() {
+            $$('[data-control-as-of]').forEach(function (el) {
+                var then = Date.parse(el.getAttribute('data-control-as-of'));
+                if (isNaN(then)) return;
+                var minutes = Math.max(0, Math.floor((Date.now() - then) / 60000));
+                el.textContent = 'Updated ' + words(minutes);
+                var chip = $('[data-control-stale-chip]');
+                if (chip) chip.hidden = minutes <= STALE_MIN;
+            });
+        }
+
+        // ---- Tooltips that work on hover and on keyboard focus
+        function describe() { $$('[data-tip]').forEach(function (el) { el.setAttribute('aria-description', el.getAttribute('data-tip')); }); }
+        function showTip(el) {
+            var text = el.getAttribute('data-tip');
+            if (!text) return;
+            tip.textContent = text;
+            tip.hidden = false;
+            var r = el.getBoundingClientRect();
+            var w = tip.offsetWidth, h = tip.offsetHeight;
+            var left = Math.max(8, Math.min(window.innerWidth - w - 8, r.left + r.width / 2 - w / 2));
+            var top = r.bottom + 6 + h > window.innerHeight ? r.top - h - 6 : r.bottom + 6;
+            tip.style.left = left + 'px';
+            tip.style.top = top + 'px';
+        }
+        function hideTip() { tip.hidden = true; }
+        document.addEventListener('mouseover', function (e) { var el = e.target.closest && e.target.closest('[data-tip]'); if (el) showTip(el); });
+        document.addEventListener('mouseout', function (e) { if (e.target.closest && e.target.closest('[data-tip]')) hideTip(); });
+        document.addEventListener('focusin', function (e) { var el = e.target.closest && e.target.closest('[data-tip]'); if (el) showTip(el); });
+        document.addEventListener('focusout', function (e) { if (e.target.closest && e.target.closest('[data-tip]')) hideTip(); });
+        window.addEventListener('scroll', hideTip, true);
+
+        // ---- Prospect segments
+        function applySegment() {
+            var attr = SEGMENT_ATTR[segment];
+            var shown = 0;
+            $$('.cc-pt tbody tr').forEach(function (tr) {
+                var on = !attr || tr.getAttribute(attr) === '1';
+                tr.hidden = !on;
+                if (on) shown += 1;
+            });
+            $$('[data-seg]').forEach(function (b) {
+                var on = b.getAttribute('data-seg') === segment;
+                b.classList.toggle('is-active', on);
+                b.setAttribute('aria-pressed', on ? 'true' : 'false');
+            });
+            var empty = $('[data-seg-empty]');
+            if (empty) {
+                empty.hidden = shown > 0;
+                $('[data-seg-empty-text]').textContent = segment === 'needs' ? 'No prospects need action' : 'No prospects in this view';
+                $('[data-seg-show-all]').hidden = segment === 'all';
+            }
+            markSelected();
+        }
+        function markSelected() {
+            $$('.cc-pt tbody tr').forEach(function (tr) { tr.classList.toggle('is-selected', !!drawerFirm && tr.getAttribute('data-firm-id') === drawerFirm); });
+        }
+
+        // ---- Side panel with the stall editor
+        function rowOf(firmId) { return $$('.cc-pt tbody tr').filter(function (tr) { return tr.getAttribute('data-firm-id') === firmId; })[0]; }
+        function stallEditor() { return $('[data-stall-editor]', drawer); }
+        function field(ed, name) { return ed.querySelector('[name=' + name + ']'); }
+        function stallStatus(ed, text, cls) {
+            var s = $('[data-stall-status]', ed);
+            s.textContent = text;
+            s.className = 'cc-status' + (cls ? ' is-' + cls : '');
+        }
+        function syncStall(ed) {
+            var off = field(ed, 'reason').value === 'not_stalled';
+            field(ed, 'revisit_date').disabled = off;
+            field(ed, 'next_step').disabled = off;
+        }
+        function fillDrawer(tr) {
+            var ed = stallEditor();
+            $('[data-drawer-firm]', drawer).textContent = tr.getAttribute('data-firm');
+            $('[data-drawer-next]', drawer).textContent = tr.getAttribute('data-next');
+            $('[data-drawer-stage]', drawer).textContent = tr.getAttribute('data-stage');
+            var last = tr.getAttribute('data-last'), rel = tr.getAttribute('data-last-rel');
+            $('[data-drawer-last]', drawer).textContent = rel ? last + ' (' + rel + ')' : last;
+            $('[data-drawer-calls-month]', drawer).textContent = tr.getAttribute('data-calls-month') || '0';
+            $('[data-drawer-calls-total]', drawer).textContent = tr.getAttribute('data-calls-total') || '0';
+            ed.setAttribute('data-firm-id', tr.getAttribute('data-firm-id'));
+            ed.style.display = tr.getAttribute('data-has-stall') ? '' : 'none';
+            if (document.activeElement && ed.contains(document.activeElement)) return;
+            field(ed, 'reason').value = tr.getAttribute('data-reason') || 'not_stalled';
+            field(ed, 'revisit_date').value = tr.getAttribute('data-revisit') || '';
+            field(ed, 'next_step').value = tr.getAttribute('data-stall-next') || '';
+            stallStatus(ed, tr.getAttribute('data-note') || '', tr.getAttribute('data-state') || '');
+            syncStall(ed);
+        }
+        function openDrawer(tr) {
+            drawerFirm = tr.getAttribute('data-firm-id');
+            var wasOpen = !drawer.hidden;
+            fillDrawer(tr);
+            drawer.hidden = false;
+            document.body.classList.add('cc-drawer-open');
+            markSelected();
+            if (!wasOpen || !drawer.contains(document.activeElement)) $('[data-drawer-firm]', drawer).focus();
+        }
+        function closeDrawer(returnFocus) {
+            var firm = drawerFirm;
+            drawerFirm = null;
+            drawer.hidden = true;
+            document.body.classList.remove('cc-drawer-open');
+            markSelected();
+            if (returnFocus && firm) {
+                var tr = rowOf(firm);
+                var b = tr && $('[data-open-prospect]', tr);
+                if (b && !tr.hidden) b.focus();
+            }
+        }
+        function refreshDrawer() {
+            if (!drawerFirm) return;
+            var tr = rowOf(drawerFirm);
+            if (!tr) closeDrawer(false); else fillDrawer(tr);
+            markSelected();
+        }
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape' && drawerFirm && !drawer.hidden) { closeDrawer(true); }
+        });
+
+        // ---- Autosave: the stall editor and the goal target fields
+        function sendStall(ed) {
+            var body = new FormData();
+            body.append('firm_id', ed.getAttribute('data-firm-id'));
+            ['reason', 'revisit_date', 'next_step'].forEach(function (n) { body.append(n, field(ed, n).value); });
+            var stamp = String(Date.now()) + Math.random();
+            ed.setAttribute('data-stamp', stamp);
+            stallStatus(ed, 'Saving', 'pending');
+            inflight += 1;
+            post(drawer.getAttribute('data-stall-url'), body)
+                .then(function (res) {
+                    if (ed.getAttribute('data-stamp') !== stamp) return;
+                    if (res.ok && res.body.ok) stallStatus(ed, 'Saved. Your Mac applies it within five minutes.', 'saved');
+                    else stallStatus(ed, (res.body && res.body.error) || 'This change was not saved.', 'error');
+                })
+                .catch(function () { if (ed.getAttribute('data-stamp') === stamp) stallStatus(ed, 'This change was not saved. Check your connection.', 'error'); })
+                .then(function () { inflight -= 1; });
+        }
+        function goalStatus(g, text, cls) {
+            var s = $('[data-goal-status]', g);
+            if (!s) return;
+            s.textContent = text;
+            s.className = 'cc-status' + (cls ? ' is-' + cls : '');
+        }
+        function sendGoal(g, measureEl) {
+            var body = new FormData();
+            body.append('goal_key', g.getAttribute('data-goal-key'));
+            body.append('measure', measureEl.getAttribute('data-measure'));
+            $$('input', measureEl).forEach(function (i) { body.append(i.name, i.value); });
+            var stamp = String(Date.now()) + Math.random();
+            g.setAttribute('data-stamp', stamp);
+            goalStatus(g, 'Saving', 'pending');
+            inflight += 1;
+            post($('[data-goal-url]').getAttribute('data-goal-url'), body)
+                .then(function (res) {
+                    if (g.getAttribute('data-stamp') !== stamp) return;
+                    if (res.ok && res.body.ok) {
+                        goalStatus(g, res.body.status === 'unchanged' ? 'No change' : 'Saved', 'saved');
+                        setTimeout(function () { if (g.getAttribute('data-stamp') === stamp) goalStatus(g, '', ''); }, 4000);
+                    } else goalStatus(g, (res.body && res.body.error) || 'This change was not saved.', 'error');
+                })
+                .catch(function () { if (g.getAttribute('data-stamp') === stamp) goalStatus(g, 'This change was not saved. Check your connection.', 'error'); })
+                .then(function () { inflight -= 1; });
+        }
+        function closeTargetEdit(box) {
+            var wrap = box.closest('.cc-tgt');
+            var inputs = $$('input', box);
+            var view = $('[data-goal-target]', wrap);
+            var vals = inputs.map(function (i) { return i.value.trim(); }).filter(Boolean);
+            if (vals.length) {
+                var prefix = /^(below|under)\b/.test(view.textContent) ? view.textContent.split(' ')[0] + ' ' : '';
+                view.textContent = prefix + vals.join(' to ');
+            }
+            box.hidden = true;
+            view.hidden = false;
+            $('[data-edit-target]', wrap).hidden = false;
+        }
+        function pressTest(btn) {
+            var box = btn.closest('[data-test-actions]');
+            var note = $('[data-test-status-note]', box);
+            var body = new FormData();
+            body.append('test_key', box.getAttribute('data-test-key'));
+            body.append('action', btn.getAttribute('data-test-action'));
+            $$('button', box).forEach(function (b) { b.disabled = true; });
+            note.textContent = 'Saving';
+            note.className = 'cc-status is-pending';
+            inflight += 1;
+            post(btn.closest('[data-test-url]').getAttribute('data-test-url'), body)
+                .then(function (res) {
+                    if (res.ok && res.body.ok) { note.textContent = res.body.note; note.className = 'cc-status is-pending'; return; }
+                    note.textContent = (res.body && res.body.error) || 'This was not saved.';
+                    note.className = 'cc-status is-error';
+                    $$('button', box).forEach(function (b) { b.disabled = false; });
+                })
+                .catch(function () {
+                    note.textContent = 'This was not saved. Check your connection.';
+                    note.className = 'cc-status is-error';
+                    $$('button', box).forEach(function (b) { b.disabled = false; });
+                })
+                .then(function () { inflight -= 1; });
+        }
+
+        document.addEventListener('click', function (e) {
+            var t = e.target;
+            if (!t.closest) return;
+            var btn = t.closest('[data-test-action]');
+            if (btn && !btn.disabled) { pressTest(btn); return; }
+            var seg = t.closest('[data-seg]');
+            if (seg) { segment = seg.getAttribute('data-seg'); applySegment(); return; }
+            if (t.closest('[data-seg-show-all]')) { segment = 'all'; applySegment(); return; }
+            if (t.closest('[data-drawer-close]')) { closeDrawer(true); return; }
+            var pencil = t.closest('[data-edit-target]');
+            if (pencil) {
+                var wrap = pencil.closest('.cc-tgt');
+                var box = $('.cc-tgt-edit', wrap);
+                $('[data-goal-target]', wrap).hidden = true;
+                pencil.hidden = true;
+                box.hidden = false;
+                var first = $('input', box);
+                first.focus();
+                first.select();
+                return;
+            }
+            var tr = t.closest('.cc-pt tbody tr');
+            if (tr) openDrawer(tr);
+        });
+        document.addEventListener('keydown', function (e) {
+            var input = e.target.closest && e.target.closest('.cc-tgt-edit input');
+            if (!input) return;
+            if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
+            if (e.key === 'Escape') {
+                e.stopPropagation();
+                $$('input', input.closest('.cc-tgt-edit')).forEach(function (i) { i.value = i.getAttribute('data-orig'); });
+                input.blur();
+            }
+        }, true);
+        document.addEventListener('focusout', function (e) {
+            var box = e.target.closest && e.target.closest('.cc-tgt-edit');
+            if (!box) return;
+            setTimeout(function () { if (!box.contains(document.activeElement)) closeTargetEdit(box); }, 0);
+        });
+        document.addEventListener('change', function (e) {
+            var t = e.target;
+            var g = t.closest && t.closest('[data-goal-editor]');
+            if (g && t.closest('[data-measure]')) { sendGoal(g, t.closest('[data-measure]')); return; }
+            var ed = t.closest && t.closest('[data-stall-editor]');
+            if (!ed) return;
+            clearTimeout(timers.get(ed));
+            syncStall(ed);
+            sendStall(ed);
+        });
+        document.addEventListener('input', function (e) {
+            var ed = e.target.closest && e.target.closest('[data-stall-editor]');
+            if (!ed || e.target.name !== 'next_step') return;
+            clearTimeout(timers.get(ed));
+            stallStatus(ed, 'Typing', '');
+            timers.set(ed, setTimeout(function () { sendStall(ed); }, 800));
+        });
+
+        // ---- The live poll: keep what you opened
+        function detailKey(d, i) {
+            var li = d.closest('[data-goal]');
+            if (li) return 'goal:' + li.getAttribute('data-goal');
+            var al = d.closest('[data-severity]');
+            if (al) return 'alert:' + (al.querySelector('.cc-alert-head') || {textContent: i}).textContent;
+            return 'd' + i;
+        }
+        function busy() {
+            var a = document.activeElement;
+            return inflight > 0 || (a && a.closest && (a.closest('[data-stall-editor]') || a.closest('.cc-tgt-edit')));
+        }
+        document.body.addEventListener('htmx:beforeSwap', function (e) {
+            if (!e.detail.target || e.detail.target.id !== 'control-body') return;
+            if (busy()) { e.detail.shouldSwap = false; return; }
+            openKeys = [];
+            $$('#control-body details').forEach(function (d, i) { if (d.open) openKeys.push(detailKey(d, i)); });
+            var wrap = $('[data-pt-wrap]');
+            tableScroll = wrap ? wrap.scrollTop : 0;
+        });
+        document.body.addEventListener('htmx:afterSettle', function () {
+            if (openKeys) {
+                $$('#control-body details').forEach(function (d, i) { if (openKeys.indexOf(detailKey(d, i)) !== -1) d.open = true; });
+                openKeys = null;
+            }
+            var wrap = $('[data-pt-wrap]');
+            if (wrap) wrap.scrollTop = tableScroll;
+            applySegment();
+            refreshDrawer();
+            tick();
+            describe();
+        });
+
+        tick();
+        setInterval(tick, 30000);
+        describe();
+        applySegment();
+    })();
+</script>

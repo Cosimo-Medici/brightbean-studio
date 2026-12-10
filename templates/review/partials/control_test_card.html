@@ -1,0 +1,31 @@
+<section class="cc-card" data-control-section="tests" aria-labelledby="control-tests" data-test-url="{% url 'review:control_test' workspace_id=workspace.id %}">
+    <h2 id="control-tests">Test</h2>
+    {% if tests.proposed %}
+    <span class="cc-chip is-plain">Proposed</span>
+    {% include "review/partials/control_tests.html" with t=tests.proposed slot="proposed" %}
+    {% endif %}
+    {% if tests.running %}
+    <span class="cc-chip is-good">{% include "review/partials/control_icon.html" with name="clock" %}{% if tests.running.ended %}Ended{% else %}Running{% endif %}</span>
+    {% include "review/partials/control_tests.html" with t=tests.running slot="running" %}
+    {% endif %}
+    {% if not tests.proposed and not tests.running %}
+    <p class="cc-none" data-control-no-test>No test proposed</p>
+    {% if tests.next_review %}<p class="cc-muted cc-none-sub">Next review: {{ tests.next_review }}</p>{% endif %}
+    {% endif %}
+    {% if tests.finished %}
+    <details class="cc-more">
+        <summary>Finished tests ({{ tests.finished|length }})</summary>
+        <ul class="cc-finished" data-control-finished>
+            {% for f in tests.finished %}
+            <li data-test="{{ f.key }}"><strong>{{ f.title }}</strong> <span class="cc-muted">{{ f.outcome_text }}{% if f.stoppedEarly %}, stopped early{% endif %}{% if f.decided_text %} &middot; {{ f.decided_text }}{% endif %}</span>
+                <div class="cc-muted">{{ f.hypothesis }}{% if f.current.text %} Result {{ f.current.text }} against a baseline of {{ f.baseline.text }}.{% elif f.status == "dropped_before_start" %} The test did not start.{% endif %}</div></li>
+            {% endfor %}
+        </ul>
+    </details>
+    {% endif %}
+    {% if not tests.has_loop and tests.experiments %}
+    <ul class="cc-finished" data-control-tests>
+        {% for e in tests.experiments %}<li>{{ e.hypothesis }} <span class="cc-muted">{{ e.status }}</span></li>{% endfor %}
+    </ul>
+    {% endif %}
+</section>

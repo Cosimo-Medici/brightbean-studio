@@ -1,260 +1,210 @@
-{% comment %}
-The Control center body. It polls review:control_live with the state token. An unchanged page answers 204 and
-nothing is swapped. A new snapshot, a snapshot that turns stale, or a change in Content swaps this whole element.
-Every figure is a value or the words "Not known yet" with a reason in the tooltip.
+{% load l10n %}{% comment %}
+The Control center body. It polls review:control_live with the state token. An unchanged page answers 204 and nothing is swapped.
+A new snapshot, a snapshot that turns stale, or a change in Content swaps this whole element. Every figure is a value or the chip "No data"
+with its reason in the expanded detail. Nothing here sends, resumes, posts, or schedules.
 {% endcomment %}
 <div id="control-body"
      hx-get="{% url 'review:control_live' workspace_id=workspace.id %}?since={{ token }}"
      hx-trigger="every 20s"
      hx-swap="outerHTML"
      data-no-error-toast>
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+        <defs>
+            <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></symbol>
+            <symbol id="i-stop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/></symbol>
+            <symbol id="i-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M10 9v6M14 9v6"/></symbol>
+            <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/></symbol>
+            <symbol id="i-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M8 12h8"/></symbol>
+            <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 7v5l3 2"/></symbol>
+            <symbol id="i-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+            <symbol id="i-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
+            <symbol id="i-same" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/></symbol>
+            <symbol id="i-pencil" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.8 2.8 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5z"/></symbol>
+            <symbol id="i-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></symbol>
+        </defs>
+    </svg>
 
-    {% if not snapshot %}
-    <div class="control-warn mt-4" data-control-empty>The Mac has not posted a snapshot yet. The sections below that come from the Mac fill in when the first one arrives.</div>
-    {% else %}
-    <p class="control-updated mt-4{% if stale %} is-stale{% endif %}" data-control-as-of="{{ as_of_iso }}" data-control-updated>Updated {{ age_words }}</p>
-    {% if stale or stale_sections %}
-    <div class="control-banner" data-control-stale>
-        {% if stale %}<strong>The snapshot is more than {{ stale_limit }} minutes old.</strong> The Mac has not posted a newer one, so the figures below might be out of date.{% endif %}
-        {% if stale_sections %}
-        <div>{% if stale %}Sections that are old or not read:{% else %}Sections that are old or not read in the latest snapshot:{% endif %}</div>
-        <ul>
-            {% for s in stale_sections %}<li><strong>{{ s.name }}.</strong> {{ s.reason }}</li>{% endfor %}
-        </ul>
+    <div class="cc-head">
+        <h1>Control center</h1>
+        {% if snapshot %}
+        <div class="cc-updated">
+            <span data-control-as-of="{{ as_of_iso }}" data-control-updated>Updated {{ age_short }}</span>
+            <span class="cc-chip is-held" data-control-stale-chip{% if not chip_stale %} hidden{% endif %}>{% include "review/partials/control_icon.html" with name="alert" %}Stale</span>
+        </div>
         {% endif %}
     </div>
+
+    {% if not snapshot %}
+    <div class="cc-empty" data-control-empty>Waiting for the first snapshot from your Mac</div>
+    <div class="cc-rail cc-solo">{% include "review/partials/control_content_card.html" %}</div>
+    {% else %}
+    {% if stale or stale_sections %}
+    <details class="cc-stale" data-control-stale>
+        <summary>{% if stale %}Snapshot over {{ stale_limit }} min old{% else %}Sections out of date ({{ stale_sections|length }}){% endif %}</summary>
+        {% if stale %}<p>The Mac has not posted a newer snapshot, so these figures might be out of date.</p>{% endif %}
+        {% if stale_sections %}<ul>{% for s in stale_sections %}<li><strong>{{ s.name }}.</strong> {{ s.reason }}</li>{% endfor %}</ul>{% endif %}
+    </details>
     {% endif %}
 
-    <section class="control-section" data-control-section="attention" aria-labelledby="control-attention">
+    <section class="cc-section" data-control-section="attention" aria-labelledby="control-attention">
         <h2 id="control-attention">Needs attention</h2>
-        {% if attention.status == "attention" %}
-        <ul class="control-attn">
-            {% for item in attention.items %}<li class="{{ item.severity }}" data-severity="{{ item.severity }}">{{ item.text }}</li>{% endfor %}
+        {% if alerts.state == "attention" %}
+        <ul class="cc-alerts">
+            {% for row in alerts.rows %}
+            <li class="cc-alert is-{{ row.severity }}" data-severity="{{ row.severity }}">
+                <details>
+                    <summary>
+                        {% if row.severity == "stopped" %}{% include "review/partials/control_chip.html" with tone="stopped" word="Stopped" %}{% else %}{% include "review/partials/control_chip.html" with tone="held" word="Held" %}{% endif %}
+                        <span class="cc-alert-head">{{ row.headline }}</span>
+                        <span class="cc-alert-facts">{{ row.facts }}</span>
+                        <span class="cc-alert-toggle">Details {% include "review/partials/control_icon.html" with name="chevron" %}</span>
+                    </summary>
+                    <div class="cc-alert-body">{% for t in row.texts %}<p>{{ t }}</p>{% endfor %}</div>
+                </details>
+            </li>
+            {% endfor %}
         </ul>
-        <p class="control-note">{{ attention.rule }}</p>
-        {% elif attention.status == "clear" %}
-        <div class="control-ok">{{ attention.summary }}</div>
+        {% elif alerts.state == "clear" %}
+        <p class="cc-ok">{% include "review/partials/control_icon.html" with name="check" %}{{ alerts.summary }}</p>
         {% else %}
-        <div class="control-warn">{{ attention.summary|default:"The outreach engine states are not known yet." }}</div>
+        <p class="cc-quiet-line">{% include "review/partials/control_icon.html" with name="minus" %}{{ alerts.summary }}</p>
         {% endif %}
     </section>
 
-    <section class="control-section" data-control-section="goals" aria-labelledby="control-goals">
-        <h2 id="control-goals">Goals behind pace <small>{{ goals.behind|length }} of {{ goals.count }} goals, furthest behind first</small></h2>
-        <div data-goal-url="{% url 'review:control_goal_target' workspace_id=workspace.id %}">
-        {% if goals.behind %}
-        <div class="control-scroll">
-        <table class="control-table" data-control-goals>
-            <thead><tr><th class="num">#</th><th>Goal</th><th>Target</th><th>So far</th><th>On pace</th><th>Gap</th></tr></thead>
-            <tbody>
-            {% for g in goals.behind %}
-            <tr data-goal="{{ g.key }}">
-                <td class="num">{{ g.rank }}</td>
-                <td><strong>{{ g.title }}</strong><div class="control-muted" style="font-size:12px">{{ g.audience }}</div></td>
-                <td class="goal-target-cell">{% for m in g.measures %}<div class="control-line" data-goal-target>{% if g.measures|length > 1 %}<span class="control-muted">{{ m.label }}:</span> {% endif %}{{ m.target }}</div>{% endfor %}{% include "review/partials/control_goal_edit.html" %}</td>
-                <td>{% for m in g.measures %}<div class="control-line">{% if g.measures|length > 1 %}<span class="control-muted">{{ m.label }}:</span> {% endif %}{% if m.current == "Not known yet" %}<span class="control-unknown">Not known yet</span>{% else %}{{ m.current }}{% endif %}</div>{% endfor %}</td>
-                <td>{% for m in g.measures %}<div class="control-line">{% if g.measures|length > 1 %}<span class="control-muted">{{ m.label }}:</span> {% endif %}{% if m.onPace == "Not known yet" %}<span class="control-unknown">Not known yet</span>{% else %}{{ m.onPace }}{% endif %}</div>{% endfor %}</td>
-                <td>{% for m in g.measures %}<div class="control-line{% if m.state == 'behind' %} control-behind{% endif %}">{% if g.measures|length > 1 %}<span class="control-muted" style="font-weight:400">{{ m.label }}:</span> {% endif %}{{ m.gap }}</div>{% endfor %}</td>
-            </tr>
-            {% endfor %}
-            </tbody>
-        </table>
+    <section class="cc-tiles" aria-label="Headline numbers" data-control-tiles>
+        {% for t in tiles %}
+        <div class="cc-tile" data-tile="{{ t.key }}" tabindex="0" data-tip="{{ t.help }}">
+            <span class="cc-tile-label">{{ t.label }}</span>
+            <span class="cc-tile-value">{{ t.value }}</span>
+            <span class="cc-tile-compare">{% if t.compare.dir != "none" %}<svg class="cc-ico" aria-hidden="true"><use href="#i-{{ t.compare.dir }}"/></svg>{% endif %}{{ t.compare.text }}</span>
         </div>
-        {% else %}
-        <div class="control-ok">No goal with a known value is behind pace.</div>
-        {% endif %}
-        {% if goals.rest %}
-        <h3 class="text-sm font-semibold text-stone-800 mt-4 mb-2">Other goals ({{ goals.rest|length }})</h3>
-        <div class="control-scroll">
-        <table class="control-table" data-control-other-goals>
-            <thead><tr><th class="num">#</th><th>Goal</th><th>Status</th><th>Target</th><th>So far</th></tr></thead>
-            <tbody>
-            {% for g in goals.rest %}
-            <tr data-goal="{{ g.key }}">
-                <td class="num">{{ g.rank }}</td>
-                <td>{{ g.title }}</td>
-                <td>{% if g.state == "unknown" %}<span class="control-unknown">Not known yet</span>{% else %}{{ g.stateLabel }}{% endif %}</td>
-                <td class="goal-target-cell">{% for m in g.measures %}<div class="control-line" data-goal-target>{% if g.measures|length > 1 %}<span class="control-muted">{{ m.label }}:</span> {% endif %}{{ m.target }}</div>{% endfor %}{% include "review/partials/control_goal_edit.html" %}</td>
-                <td>{% for m in g.measures %}<div class="control-line">{% if g.measures|length > 1 %}<span class="control-muted">{{ m.label }}:</span> {% endif %}{% if m.current == "Not known yet" %}<span class="control-unknown" title="{{ m.reason }}">Not known yet</span>{% else %}{{ m.current }}{% endif %}</div>{% endfor %}</td>
-            </tr>
-            {% endfor %}
-            </tbody>
-        </table>
-        </div>
-        {% endif %}
-        {% if section_state.goals.stale %}<p class="control-note">{{ section_state.goals.reason }}</p>{% endif %}
-        <p class="control-note">Change target saves as you edit. Your Mac keeps the earlier target and applies the new one the next time it posts a snapshot, usually within five minutes. Your change counts as your confirmation.</p>
-        </div>
+        {% endfor %}
     </section>
 
-    <section class="control-section" data-control-section="funnel" aria-labelledby="control-funnel">
-        <h2 id="control-funnel">Sales funnel <small>{{ funnel.this_label }}, against {{ funnel.last_label }}</small></h2>
-        <div class="control-scroll">
-        <table class="control-table" data-control-funnel>
-            <thead>
-                <tr>
-                    <th rowspan="2">Buyer type</th>
-                    {% for c in funnel.columns %}<th class="group" colspan="2" title="{{ c.help }}">{{ c.label }}</th>{% endfor %}
-                </tr>
-                <tr>
-                    {% for c in funnel.columns %}<th class="num edge">This month</th><th class="num">Last month</th>{% endfor %}
-                </tr>
-            </thead>
-            <tbody>
-            {% for r in funnel.rows %}
-            <tr data-buyer-type="{{ r.label }}">
-                <td>{{ r.label }}{% if r.note %}<div class="control-muted" style="font-size:11px">{{ r.note }}</div>{% endif %}</td>
-                {% for c in r.cells %}
-                <td class="num edge">{% if c.this.known %}{{ c.this.text }}{% else %}<span class="control-unknown" title="{{ c.this.reason }}">Not known yet</span>{% endif %}</td>
-                <td class="num control-muted">{% if c.last.known %}{{ c.last.text }}{% else %}<span class="control-unknown" title="{{ c.last.reason }}">Not known yet</span>{% endif %}</td>
-                {% endfor %}
-            </tr>
-            {% endfor %}
-            <tr class="total" data-buyer-type="all">
-                <td>{{ funnel.total.label }}</td>
-                {% for c in funnel.total.cells %}
-                <td class="num edge">{% if c.this.known %}{{ c.this.text }}{% else %}<span class="control-unknown" title="{{ c.this.reason }}">Not known yet</span>{% endif %}</td>
-                <td class="num control-muted">{% if c.last.known %}{{ c.last.text }}{% else %}<span class="control-unknown" title="{{ c.last.reason }}">Not known yet</span>{% endif %}</td>
-                {% endfor %}
-            </tr>
-            </tbody>
-        </table>
+    <div class="cc-cols">
+        <div class="cc-main">
+            <section class="cc-card" data-control-section="goals" aria-labelledby="control-goals" data-goal-url="{% url 'review:control_goal_target' workspace_id=workspace.id %}">
+                <h2 id="control-goals">Goals</h2>
+                {% if goals.behind %}
+                <ul class="cc-goals" data-control-goals>
+                    {% for g in goals.behind %}{% include "review/partials/control_goal.html" %}{% endfor %}
+                </ul>
+                {% else %}
+                <p class="cc-ok">{% include "review/partials/control_icon.html" with name="check" %}No goal is behind pace</p>
+                {% endif %}
+                {% if goals.rest %}
+                <details class="cc-other" data-other-goals>
+                    <summary>{{ goals.rest|length }} other goals {% include "review/partials/control_icon.html" with name="chevron" %}</summary>
+                    <ul class="cc-goals" data-control-other-goals>
+                        {% for g in goals.rest %}{% include "review/partials/control_goal.html" %}{% endfor %}
+                    </ul>
+                </details>
+                {% endif %}
+            </section>
         </div>
-        <p class="control-note">Meetings, calls, and firms count pipeline firms only. Hover a column title for its definition. Hover "Not known yet" for the reason.</p>
-        {% if section_state.funnel.stale %}<p class="control-note">{{ section_state.funnel.reason }}</p>{% endif %}
-    </section>
 
-    <section class="control-section" data-control-section="stalls" aria-labelledby="control-stalls">
-        <h2 id="control-stalls">Why prospects stall{% if prospects.summary %} <small>{{ prospects.summary.stalled }} of {{ prospects.summary.total }} prospect{{ prospects.summary.total|pluralize }} marked as stalled</small>{% endif %}</h2>
-        {% if prospects.count is None or not prospects.summary %}
-        <div class="control-warn">Not known yet. {{ section_state.prospects.reason|default:"The snapshot has no stall figures." }}</div>
-        {% elif not prospects.summary.stalled %}
-        <div class="control-empty" data-stall-none>No prospect is marked as stalled. Pick a reason in the Why it stalled column below to mark one.</div>
-        {% else %}
-        <div style="display:flex; flex-wrap:wrap; gap:24px; align-items:flex-start">
-            <table class="control-table" data-stall-by-reason style="width:auto; min-width:300px">
-                <thead><tr><th>Reason</th><th class="num">Prospects</th></tr></thead>
-                <tbody>
-                {% for r in prospects.summary.by_reason %}<tr data-reason="{{ r.reason }}"><td>{{ r.label }}</td><td class="num">{{ r.count }}</td></tr>{% endfor %}
-                </tbody>
-            </table>
-            <table class="control-table" data-stall-by-type style="width:auto; min-width:260px">
-                <thead><tr><th>Buyer type</th><th class="num">Stalled prospects</th></tr></thead>
-                <tbody>
-                {% for r in prospects.summary.by_buyer_type %}<tr><td>{{ r.buyerType }}</td><td class="num">{{ r.count }}</td></tr>{% endfor %}
-                </tbody>
-            </table>
-        </div>
-        {% endif %}
-        {% if prospects.summary %}
-        <h3 class="text-sm font-semibold text-stone-800 mt-4 mb-2">Due to revisit <small class="control-muted" style="font-weight:400">within {{ prospects.summary.window }} days, or past the date</small></h3>
-        {% if prospects.summary.due %}
-        <div class="control-scroll">
-        <table class="control-table" data-stall-due>
-            <thead><tr><th>Firm</th><th>Reason</th><th>Revisit on</th><th>Next step</th></tr></thead>
-            <tbody>
-            {% for d in prospects.summary.due %}
-            <tr><td><strong>{{ d.firm }}</strong></td><td>{{ d.reason }}</td><td style="white-space:nowrap">{{ d.date }}{% if d.overdue %}<span class="control-flag">Past</span>{% endif %}</td><td{% if d.next_step == "None recorded" %} class="control-muted"{% endif %}>{{ d.next_step }}</td></tr>
-            {% endfor %}
-            </tbody>
-        </table>
-        </div>
-        {% else %}
-        <div class="control-empty" data-stall-no-due>No stalled prospect has a revisit date in the next {{ prospects.summary.window }} days.</div>
-        {% endif %}
-        {% endif %}
-    </section>
+        <aside class="cc-rail">
+            <section class="cc-card" data-control-section="funnel" aria-labelledby="control-funnel">
+                <h2 id="control-funnel">Funnel, this month</h2>
+                <ol class="cc-stages" data-control-funnel>
+                    {% for st in funnel_card.stages %}
+                    <li class="cc-stage" data-stage="{{ st.key }}">
+                        <div class="cc-stage-line">
+                            <span class="cc-stage-label" tabindex="0" data-tip="{{ st.help }}">{{ st.label }}</span>
+                            {% if st.zero %}<span class="cc-chip is-behind" aria-label="Zero, after a stage above zero"><svg class="cc-ico" aria-hidden="true"><use href="#i-alert"/></svg>0</span>{% else %}<span class="cc-stage-count">{{ st.this }}</span>{% endif %}
+                            <span class="cc-stage-share">{% if st.share is not None %}{{ st.share }}% of previous{% else %}<span class="cc-muted">&nbsp;</span>{% endif %}</span>
+                            <span class="cc-stage-last" data-tip="{{ funnel.last_label }}" tabindex="0">{{ st.last }} last month</span>
+                        </div>
+                        <span class="cc-stage-track"><span class="cc-stage-bar" style="width:{{ st.width|unlocalize }}%"></span></span>
+                    </li>
+                    {% endfor %}
+                </ol>
+                <details class="cc-more">
+                    <summary>By buyer type</summary>
+                    <div class="cc-scroll">
+                    <table class="cc-mini" data-control-funnel-types>
+                        <thead><tr><th scope="col">Type</th>{% for c in funnel.columns %}<th scope="col" class="num" data-tip="{{ c.help }}">{{ c.short }}</th>{% endfor %}</tr></thead>
+                        <tbody>
+                        {% for r in funnel.rows %}
+                        <tr data-buyer-type="{{ r.label }}">
+                            <th scope="row">{{ r.label }}{% if r.note %} <span class="cc-chip is-quiet" data-tip="{{ r.note }}" tabindex="0">No targets</span>{% endif %}</th>
+                            {% for c in r.cells %}<td class="num" data-tip="Last month: {{ c.last.text }}">{% if c.this.known %}{{ c.this.text }}{% else %}<span class="cc-muted" data-tip="{{ c.this.reason }}">No data</span>{% endif %}</td>{% endfor %}
+                        </tr>
+                        {% endfor %}
+                        </tbody>
+                    </table>
+                    </div>
+                </details>
+            </section>
 
-    <section class="control-section" data-control-section="prospects" aria-labelledby="control-prospects" data-stall-url="{% url 'review:control_stall' workspace_id=workspace.id %}">
-        <h2 id="control-prospects">Prospects{% if prospects.count is not None %} <small>{{ prospects.count }} firm{{ prospects.count|pluralize }}</small>{% endif %}</h2>
-        {% if prospects.count is None %}
-        <div class="control-warn">Not known yet. {{ section_state.prospects.reason }}</div>
-        {% elif prospects.rows %}
-        {% if prospects.recent %}
-        {% include "review/partials/control_prospect_table.html" with rows=prospects.recent marker="data-control-prospects" %}
-        {% else %}
-        <div class="control-empty">No prospect had a call or a contact in the last {{ prospects.recent_days }} days.</div>
-        {% endif %}
-        {% if prospects.idle %}
-        <details class="control-idle" data-idle-group>
-            <summary>No contact in {{ prospects.recent_days }} days <span class="control-muted">({{ prospects.idle|length }})</span></summary>
-            {% include "review/partials/control_prospect_table.html" with rows=prospects.idle marker="data-control-idle-prospects" %}
+            {% include "review/partials/control_test_card.html" %}
+            {% include "review/partials/control_content_card.html" %}
+        </aside>
+    </div>
+
+    <section class="cc-prospects" data-control-section="prospects" aria-labelledby="control-prospects">
+        <div class="cc-pt-head">
+            <h2 id="control-prospects">Prospects</h2>
+            {% if prospects.count is not None and prospects.rows %}
+            <div class="cc-seg" role="group" aria-label="Show prospects" data-segments>
+                <button type="button" class="cc-seg-btn is-active" data-seg="needs" aria-pressed="true">Needs action ({{ prospects.counts.needs }})</button>
+                <button type="button" class="cc-seg-btn" data-seg="active" aria-pressed="false">Active ({{ prospects.counts.active }})</button>
+                <button type="button" class="cc-seg-btn" data-seg="all" aria-pressed="false">All ({{ prospects.counts.all }})</button>
+                <button type="button" class="cc-seg-btn" data-seg="quiet" aria-pressed="false">Quiet {{ prospects.recent_days }}+ days ({{ prospects.counts.quiet }})</button>
+            </div>
+            {% endif %}
+        </div>
+        {% if prospects.summary and prospects.summary.stalled or prospects.summary.due %}
+        <details class="cc-more" data-control-stalls>
+            <summary>Stall reasons ({{ prospects.summary.stalled }} of {{ prospects.summary.total }} stalled)</summary>
+            <div class="cc-stalls">
+                <ul class="cc-reasons" data-stall-by-reason>
+                    {% for r in prospects.summary.by_reason %}<li data-reason="{{ r.reason }}"><span class="cc-chip is-held">{{ r.label }}</span> {{ r.count }}</li>{% endfor %}
+                </ul>
+                <ul class="cc-reasons" data-stall-by-type>
+                    {% for r in prospects.summary.by_buyer_type %}<li><span class="cc-chip is-plain">{{ r.buyerType }}</span> {{ r.count }}</li>{% endfor %}
+                </ul>
+                {% if prospects.summary.due %}
+                <ul class="cc-reasons" data-stall-due>
+                    {% for d in prospects.summary.due %}<li><strong>{{ d.firm }}</strong> <span class="cc-muted">{{ d.reason }} &middot; revisit {{ d.date }}</span>{% if d.overdue %} <span class="cc-chip is-behind">{% include "review/partials/control_icon.html" with name="alert" %}Past</span>{% endif %} <span class="cc-muted">{{ d.next_step }}</span></li>{% endfor %}
+                </ul>
+                {% endif %}
+            </div>
         </details>
         {% endif %}
-        <p class="control-note">Firms tagged Prospect in your customer records that do not pay Cosimo. Advisers, friendly contacts, and introducers do not appear. Changes in the Why it stalled column save as you make them. Your Mac applies each change the next time it posts a snapshot, usually within five minutes.</p>
+        {% if prospects.count is None %}
+        <p class="cc-quiet-line">{% include "review/partials/control_icon.html" with name="minus" %}No data. {{ section_state.prospects.reason }}</p>
+        {% elif prospects.rows %}
+        <div class="cc-pt-wrap" data-pt-wrap>
+            {% include "review/partials/control_prospect_table.html" with rows=prospects.rows %}
+            <div class="cc-pt-empty" data-seg-empty{% if prospects.counts.needs %} hidden{% endif %}>
+                <span data-seg-empty-text>No prospects need action</span>
+                <button type="button" class="cc-btn" data-seg-show-all>Show all</button>
+            </div>
+        </div>
         {% else %}
-        <div class="control-empty">No firm is tagged Prospect yet.</div>
+        <p class="cc-quiet-line">{% include "review/partials/control_icon.html" with name="minus" %}No firm is tagged Prospect</p>
         {% endif %}
     </section>
+
+    {% if tests.decision_rows %}
+    <details class="cc-decisions" data-control-decisions>
+        <summary>Recent decisions ({{ tests.decision_rows|length }}) {% include "review/partials/control_icon.html" with name="chevron" %}</summary>
+        <ul>
+            {% for d in tests.decision_rows %}
+            <li>
+                <span class="cc-dec-date">{% if d.evaluate_on %}Review {{ d.evaluate_on }}{% if d.due %} <span class="cc-chip is-held">Due</span>{% endif %}{% endif %}</span>
+                <span class="cc-dec-text">{{ d.short }}</span>
+                {% if d.more %}
+                <details class="cc-more cc-dec-more">
+                    <summary>More</summary>
+                    <div><p>{{ d.what }}</p>{% if d.why %}<p><strong>Why.</strong> {{ d.why }}</p>{% endif %}{% if d.goal %}<p><strong>Goal.</strong> {{ d.goal }}</p>{% endif %}</div>
+                </details>
+                {% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+    </details>
     {% endif %}
-
-    <section class="control-section" data-control-section="content" aria-labelledby="control-content">
-        <h2 id="control-content">Content <small>Read live from this hub</small></h2>
-        <div class="control-tiles">
-            <div class="control-tile"><b data-content-ideas>{{ content.ideas_waiting }}</b><span>Ideas waiting</span></div>
-        </div>
-        <table class="control-table" data-control-content style="max-width:520px">
-            <thead><tr><th>Format</th><th class="num">Scheduled</th><th class="num">Published in the last 30 days</th></tr></thead>
-            <tbody>
-            {% for r in content.rows %}
-            <tr data-format="{{ r.label }}"><td>{{ r.label }}</td><td class="num">{{ r.scheduled }}</td><td class="num">{{ r.published }}</td></tr>
-            {% endfor %}
-            </tbody>
-        </table>
-    </section>
-
-    {% if snapshot %}
-    <section class="control-section" data-control-section="tests" aria-labelledby="control-tests" data-test-url="{% url 'review:control_test' workspace_id=workspace.id %}">
-        <h2 id="control-tests">Tests in progress</h2>
-        {% if tests.proposed %}
-        <h3 class="text-sm font-semibold text-stone-800 mt-2 mb-2">Proposed test</h3>
-        {% include "review/partials/control_tests.html" with t=tests.proposed slot="proposed" %}
-        {% endif %}
-        {% if tests.running %}
-        <h3 class="text-sm font-semibold text-stone-800 mt-4 mb-2">Running test</h3>
-        {% include "review/partials/control_tests.html" with t=tests.running slot="running" %}
-        {% endif %}
-        {% if not tests.proposed and not tests.running %}
-        <div class="control-empty" data-control-no-test>No test is running. The manager proposes one at a time. You approve a test before it starts.</div>
-        {% endif %}
-        {% if tests.finished %}
-        <h3 class="text-sm font-semibold text-stone-800 mt-4 mb-2">Finished tests ({{ tests.finished|length }})</h3>
-        <div class="control-scroll">
-        <table class="control-table" data-control-finished>
-            <thead><tr><th>Test</th><th>Outcome</th><th>Deciding number</th><th>Result</th><th>Decided</th></tr></thead>
-            <tbody>
-            {% for f in tests.finished %}
-            <tr data-test="{{ f.key }}"><td><strong>{{ f.title }}</strong><div class="control-muted" style="font-size:12px">{{ f.hypothesis }}</div></td><td>{{ f.outcome_text }}{% if f.stoppedEarly %} <span class="control-muted">(stopped early)</span>{% endif %}</td><td>{{ f.decidingNumber }}</td><td>{% if f.current.text %}{{ f.current.text }} against a baseline of {{ f.baseline.text }}{% else %}<span class="control-muted">None. The test did not start.</span>{% endif %}</td><td style="white-space:nowrap">{{ f.decided_text }}</td></tr>
-            {% endfor %}
-            </tbody>
-        </table>
-        </div>
-        {% endif %}
-        {% if not tests.has_loop and tests.experiments %}
-        <div class="control-scroll">
-        <table class="control-table" data-control-tests>
-            <thead><tr><th>Test</th><th>Goal</th><th>Status</th><th>Window</th><th>Next decision</th></tr></thead>
-            <tbody>
-            {% for e in tests.experiments %}
-            <tr><td>{{ e.hypothesis }}<div class="control-muted" style="font-size:12px">{{ e.audience }}</div></td><td>{{ e.goal|default:"" }}</td><td>{{ e.status }}</td><td>{{ e.windowStart|default:"" }} to {{ e.windowEnd|default:"" }}</td><td>{{ e.nextDecisionDate|default:"" }}</td></tr>
-            {% endfor %}
-            </tbody>
-        </table>
-        </div>
-        {% endif %}
-        {% if tests.decisions %}
-        <h3 class="text-sm font-semibold text-stone-800 mt-4 mb-2">Recent decisions ({{ tests.decisions|length }})</h3>
-        <div class="control-scroll">
-        <table class="control-table" data-control-decisions>
-            <thead><tr><th>What the manager decided</th><th>Why</th><th>Goal</th><th>Evaluate on</th></tr></thead>
-            <tbody>
-            {% for d in tests.decisions %}
-            <tr><td>{{ d.what }}</td><td class="control-muted">{{ d.why }}</td><td>{{ d.goal }}</td><td style="white-space:nowrap">{{ d.evaluate_on }}{% if d.due %}<span class="control-flag">Due</span>{% endif %}</td></tr>
-            {% endfor %}
-            </tbody>
-        </table>
-        </div>
-        {% endif %}
-    </section>
     {% endif %}
 </div>

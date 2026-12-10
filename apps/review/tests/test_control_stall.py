@@ -66,8 +66,9 @@ def requests_only_key(workspace, owner, linkedin):
 
 
 def _editor(html, firm_id="F-p1"):
-    m = re.search(rf'<div class="stall-editor" data-stall-editor data-firm-id="{firm_id}">.*?</div>', html, re.S)
-    assert m, f"no editor for {firm_id}"
+    """The prospect row's opening tag. It carries the stall values the side panel shows."""
+    m = re.search(rf'<tr data-firm-id="{firm_id}"[^>]*>', html, re.S)
+    assert m, f"no row for {firm_id}"
     return m.group(0)
 
 
@@ -235,40 +236,36 @@ class TestRequestsApi:
 
 @pytest.mark.django_db
 class TestPageShowsTheEditor:
-    def test_every_prospect_row_has_an_editor_and_no_button(self, owner_client, mac_key, workspace):
+    def test_the_side_panel_holds_the_editor_and_a_row_has_no_form_field(self, owner_client, mac_key, workspace):
         _post(mac_key, _snapshot())
         html = owner_client.get(_page(workspace)).content.decode()
-        assert "Why it stalled" in html and "data-stall-editor" in html
-        e = _editor(html)
-        assert '<option value="timing">Timing: asked to wait</option>' in e
-        assert '<option value="not_stalled" selected>Not stalled</option>' in e
-        for label in (
-            "Budget",
-            "Security review",
-            "Busy with an internal event",
-            "Pain is not urgent",
-            "No reply",
-        ):
-            assert f">{label}</option>" in e
-        assert "<button" not in html.split('data-control-section="prospects"')[1].split("</section>")[0]
+        panel = html.split('id="cc-drawer"')[1].split("</aside>")[0]
+        assert "Why it stalled" in panel and "data-stall-editor" in panel
+        assert '<option value="timing">Timing: asked to wait</option>' in panel
+        for label in ("Budget", "Security review", "Busy with an internal event", "Pain is not urgent", "No reply"):
+            assert f">{label}</option>" in panel
+        assert 'name="revisit_date"' in panel and 'name="next_step"' in panel
         body = owner_client.get(_live(workspace)).content.decode()
-        assert not re.search(r">\s*Save\s*<", html) and "Refresh" not in body and "<button" not in body
+        assert not re.search(r">\s*Save\s*<", html) and "Refresh" not in body
+        table = html.split("data-control-prospects")[1].split("</table>")[0]
+        assert "<input" not in table and "<select" not in table
+        row = _editor(html)
+        assert 'data-reason="not_stalled"' in row and 'data-has-stall="1"' in row
 
     def test_the_requested_value_shows_at_once_marked_as_saving(self, owner_client, mac_key, workspace):
         _post(mac_key, _snapshot())
         _save(owner_client, workspace)
         e = _editor(owner_client.get(_page(workspace)).content.decode())
-        assert '<option value="timing" selected>' in e
-        assert 'value="2027-01-15"' in e and 'value="Ask again"' in e
-        assert "Saving to your Mac" in e and "is-pending" in e
+        assert 'data-reason="timing"' in e
+        assert 'data-revisit="2027-01-15"' in e and 'data-stall-next="Ask again"' in e
+        assert 'data-note="Saving to your Mac"' in e and 'data-state="pending"' in e
 
     def test_an_applied_request_reads_saved_with_its_value(self, owner_client, mac_key, workspace):
         _post(mac_key, _snapshot())
         rid = _save(owner_client, workspace).json()["id"]
         _result(mac_key, rid)
         e = _editor(owner_client.get(_page(workspace)).content.decode())
-        assert "Saved" in e and "is-saved" in e and '<option value="timing" selected>' in e
-        assert "Saving to your Mac" not in e
+        assert 'data-note="Saved"' in e and 'data-state="saved"' in e and 'data-reason="timing"' in e
 
     def test_a_newer_snapshot_carries_the_value_and_the_row_still_reads_saved(self, owner_client, mac_key, workspace):
         _post(mac_key, _snapshot())
@@ -285,22 +282,22 @@ class TestPageShowsTheEditor:
         snap["prospects"]["rows"][0]["stall"] = stall
         _post(mac_key, snap)
         e = _editor(owner_client.get(_page(workspace)).content.decode())
-        assert '<option value="timing" selected>' in e and "Saved" in e
+        assert 'data-reason="timing"' in e and 'data-note="Saved"' in e
 
     def test_a_rejected_request_shows_the_macs_value_and_why(self, owner_client, mac_key, workspace):
         _post(mac_key, _snapshot())
         rid = _save(owner_client, workspace).json()["id"]
         _result(mac_key, rid, "rejected", "That firm is not a prospect.")
         e = _editor(owner_client.get(_page(workspace)).content.decode())
-        assert '<option value="not_stalled" selected>' in e
-        assert "Your Mac did not save this change. That firm is not a prospect." in e and "is-rejected" in e
+        assert 'data-reason="not_stalled"' in e
+        assert "Your Mac did not save this change. That firm is not a prospect." in e and 'data-state="rejected"' in e
 
     def test_a_request_the_mac_has_not_picked_up_says_so(self, owner_client, mac_key, workspace):
         _post(mac_key, _snapshot())
         rid = _save(owner_client, workspace).json()["id"]
         ControlRequest.objects.filter(id=rid).update(created_at=timezone.now() - dt.timedelta(minutes=45))
         e = _editor(owner_client.get(_page(workspace)).content.decode())
-        assert "Waiting for your Mac. It has not picked this up for 45 minutes." in e
+        assert "Waiting for your Mac. It has not picked this up for 45 minutes." in e and 'data-state="pending"' in e
 
     def test_the_summary_counts_stalls_by_reason_and_buyer_type_and_lists_revisits(
         self, owner_client, mac_key, workspace
@@ -334,15 +331,12 @@ class TestPageShowsTheEditor:
         }
         _post(mac_key, snap)
         html = owner_client.get(_page(workspace)).content.decode()
-        assert (
-            html.index("Why prospects stall")
-            < html.index("Fixture Bank One")
-            < html.index('data-control-section="prospects"')
-        )
-        assert "1 of 2 prospects marked as stalled" in html
-        assert "data-stall-by-reason" in html and '<td>Budget</td><td class="num">1</td>' in html
-        assert '<td>Banks</td><td class="num">1</td>' in html
-        assert "Due to revisit" in html and "Dec 1" in html and "Past" in html and "Send pricing" in html
+        assert "Stall reasons (1 of 2 stalled)" in html
+        assert "data-stall-by-reason" in html and '<span class="cc-chip is-held">Budget</span> 1' in html
+        assert '<span class="cc-chip is-plain">Banks</span> 1' in html
+        assert "data-stall-due" in html and "Fixture Bank One" in html and "Dec 1" in html
+        assert "Past" in html and "Send pricing" in html
+        assert html.index("data-control-stalls") < html.index("data-control-prospects")
 
     def test_an_empty_summary_says_so(self, owner_client, mac_key, workspace):
         snap = _snapshot()
@@ -356,21 +350,17 @@ class TestPageShowsTheEditor:
         }
         _post(mac_key, snap)
         html = owner_client.get(_page(workspace)).content.decode()
-        assert (
-            "No prospect is marked as stalled" in html
-            and "No stalled prospect has a revisit date in the next 14 days." in html
-        )
+        assert "data-control-stalls" not in html, "no stalls and nothing due, so no stall detail"
 
-    def test_prospects_without_recent_contact_sit_in_a_collapsed_group(self, owner_client, mac_key, workspace):
+    def test_prospects_without_recent_contact_are_in_the_quiet_segment(self, owner_client, mac_key, workspace):
         _post(mac_key, _snapshot())
         html = owner_client.get(_page(workspace)).content.decode()
-        assert "<details" in html and "<details open" not in html
-        assert "No contact in 60 days" in html and "(1)" in html
-        group = html.split("data-idle-group")[1]
-        assert "Fixture Fund Two" in group and "Fixture Bank One" not in group
-        assert html.index("Fixture Bank One", html.index('data-control-section="prospects"')) < html.index(
-            "data-idle-group"
-        )
+        assert "Quiet 60+ days (1)" in html and "Active (1)" in html and "All (2)" in html
+        rows = {m.group(1): m.group(0) for m in re.finditer(r'<tr data-firm-id="([^"]+)"[^>]*>', html)}
+        quiet = [r for r in rows.values() if 'data-quiet="1"' in r]
+        assert len(quiet) == 1 and 'data-firm="Fixture Fund Two"' in quiet[0]
+        active = [r for r in rows.values() if 'data-active="1"' in r]
+        assert len(active) == 1 and 'data-firm="Fixture Bank One"' in active[0]
 
     def test_the_page_names_no_acronym_or_firm_id_in_its_words(self, owner_client, mac_key, workspace):
         _post(mac_key, _snapshot())

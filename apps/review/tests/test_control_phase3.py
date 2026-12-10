@@ -294,18 +294,19 @@ class TestGoalTarget:
 
 @pytest.mark.django_db
 class TestGoalTargetPage:
-    def test_each_goal_row_has_a_change_target_control_and_no_save_button(self, owner_client, workspace, mac_key):
+    def test_each_goal_has_a_pencil_that_opens_the_target_field_and_no_save_button(
+        self, owner_client, workspace, mac_key
+    ):
         _post(mac_key, _goal_snapshot())
         html = _html(owner_client, workspace)
-        m = re.search(
-            r'<div class="goal-editor" data-goal-editor data-goal-key="g-behind">.*?</div>\s*</div>', html, re.S
-        )
+        m = re.search(r'<div class="cc-goal-detail" data-goal-editor data-goal-key="g-behind">.*?</details>', html, re.S)
         assert m, "no editor on the behind goal"
         editor = m.group(0)
         assert 'name="min" value="25"' in editor and 'name="max" value="50"' in editor
-        assert "calls" in editor and "Change target" in html
-        assert "<button" not in editor and "Save" not in editor
-        assert 'data-goal-url="' in html
+        assert "calls" in editor and "data-edit-target" in editor and 'aria-label="Change target for' in editor
+        assert "<tgt" not in editor and not re.search(r">\s*Save\s*<", editor)
+        assert 'class="cc-tgt-edit" hidden' in editor, "the field stays hidden until the pencil is pressed"
+        assert 'data-goal-url="' in html and 'role="status"' in editor
 
     def test_a_goal_that_is_not_behind_has_the_control_too(self, owner_client, workspace, mac_key):
         snap = _goal_snapshot()
@@ -365,7 +366,7 @@ class TestGoalTargetPage:
 
 
 def _row(html, mark):
-    m = re.search(rf'<article class="test-card" data-test="{mark}".*?</article>', html, re.S)
+    m = re.search(rf'<div class="cc-test" data-test="{mark}".*?</details>\s*</div>', html, re.S)
     assert m, f"no test card for {mark}"
     return m.group(0)
 
@@ -467,8 +468,8 @@ class TestTestsPage:
     def test_with_no_test_the_page_says_so_and_has_no_button(self, owner_client, workspace, mac_key):
         _post(mac_key, _with())
         html = _html(owner_client, workspace)
-        assert "No test is running. The manager proposes one at a time." in html
-        assert "<button" not in owner_client.get(_live(workspace)).content.decode()
+        assert "No test proposed" in html and "data-control-no-test" in html
+        assert 'data-test-action="' not in owner_client.get(_live(workspace)).content.decode()
 
     def test_the_proposed_test_shows_its_record_and_approve_and_drop_with_a_line_each(
         self, owner_client, workspace, mac_key
@@ -484,20 +485,16 @@ class TestTestsPage:
             "Reply rate",
             "1.2%",
             "at least 2%",
-            "14 days, starting the day you approve it",
+            "14 days from approval",
             "Reports the reply rate each Monday",
             "Hold 25 calls a month",
         ):
             assert text in card, text
         assert 'data-test-action="approve"' in card and 'data-test-action="drop"' in card
         assert 'data-test-action="keep"' not in card
-        assert (
-            "Starts the test today and runs it for 14 days. It changes your Mac&#x27;s records only and sends nothing."
-            in card
-            or ("Starts the test today and runs it for 14 days." in card and "sends nothing" in card)
-        )
+        assert "Starts the test today and runs it for 14 days." in card and "sends nothing" in card
         assert "Ends this proposal and no test runs. It sends nothing." in card
-        assert "Proposed test" in html and "Running test" not in html
+        assert "Proposed" in html and "Running" not in html.split('data-control-section="tests"')[1].split("</section>")[0]
 
     def test_a_press_hides_the_buttons_and_reads_saving_to_your_mac(self, owner_client, workspace, mac_key):
         _post(mac_key, _with(proposed=_test()))
@@ -517,7 +514,8 @@ class TestTestsPage:
         running["asOf"] = (timezone.now() + dt.timedelta(minutes=1)).isoformat()
         _post(mac_key, running)
         html = _html(owner_client, workspace)
-        assert 'data-test-status="running"' in html and "Proposed test" not in html
+        tests = html.split('data-control-section="tests"')[1].split("</section>")[0]
+        assert 'data-test-status="running"' in html and "Proposed" not in tests
 
     def test_a_rejected_press_shows_the_reason_and_keeps_the_buttons(self, owner_client, workspace, mac_key):
         _post(mac_key, _with(proposed=_test()))
@@ -533,10 +531,10 @@ class TestTestsPage:
         html = _html(owner_client, workspace)
         card = _row(html, "test-1")
         assert "10 days left" in card
-        assert "Dec 9 to Dec 23" in card
-        assert "1.6% against a baseline of 1.2%" in card
+        assert "Dec 9 to Dec 23" in card and 'role="progressbar"' in card and "cc-b-target" in card
+        assert "1.6%" in card and "1.2%" in card and "data-test-baseline>1.2%" in card
         assert "<button" not in card and "Recommendation" not in card
-        assert "Running test" in html
+        assert "Running" in html
 
     def test_at_the_end_date_the_result_shows_the_recommendation_with_keep_and_drop(
         self, owner_client, workspace, mac_key
@@ -587,20 +585,20 @@ class TestTestsPage:
         ]
         _post(mac_key, _with(finished=finished))
         html = _html(owner_client, workspace)
-        table = re.search(r"<table[^>]*data-control-finished.*?</table>", html, re.S).group(0)
+        table = re.search(r"<ul[^>]*data-control-finished.*?</ul>", html, re.S).group(0)
         assert "Finished tests (3)" in html
         for text in (
             "Kept test",
             "Kept",
             "Dropped test",
-            "(stopped early)",
+            "stopped early",
             "Early drop",
             "Dropped before it started",
             "Dec 2",
-            "None. The test did not start.",
+            "The test did not start.",
         ):
             assert text in table, text
-        assert "No test is running." in html
+        assert "No test proposed" in html
         assert "<button" not in table
 
     def test_a_test_with_an_unknown_number_says_so_and_the_page_never_shows_zero(
@@ -609,14 +607,12 @@ class TestTestsPage:
         unknown = {"value": None, "text": None, "reason": "The source returned no value."}
         _post(mac_key, _with(running=_running(current=unknown, recommendation=None)))
         card = _row(_html(owner_client, workspace), "test-1")
-        assert "Not known yet" in card and "The source returned no value." in card
+        assert "No data" in card and "The source returned no value." in card
 
     def test_the_page_words_follow_the_house_rules(self, owner_client, workspace, mac_key):
         _post(mac_key, _with(proposed=_test(), running=_running(key="test-2"), goals=None))
         html = _html(owner_client, workspace)
-        section = re.search(
-            r'<section class="control-section" data-control-section="tests".*?</section>', html, re.S
-        ).group(0)
+        section = re.search(r'<section class="cc-card" data-control-section="tests".*?</section>', html, re.S).group(0)
         text = re.sub(r"<[^>]+>", " ", section)
         for banned in ("Save", "Refresh", "KPI", "JSON", "API"):
             assert banned not in text, banned

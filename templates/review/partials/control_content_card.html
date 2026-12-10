@@ -1,0 +1,13 @@
+<section class="cc-card" data-control-section="content" aria-labelledby="control-content">
+    <h2 id="control-content">Content</h2>
+    <div class="cc-figs" data-control-content>
+        <a class="cc-fig" href="{% url 'composer:create_landing' workspace_id=workspace.id %}" data-tip="Ideas waiting on the Ideas board"><span class="cc-fig-num" data-content-ideas>{{ content_card.ideas }}</span><span class="cc-fig-label">Ideas waiting</span></a>
+        <a class="cc-fig" href="{% url 'calendar:calendar' workspace_id=workspace.id %}" data-tip="Scheduled: {{ content_card.scheduled_detail }}"><span class="cc-fig-num">{{ content_card.scheduled }}</span><span class="cc-fig-label">Scheduled</span></a>
+        <a class="cc-fig" href="{% url 'review:board' workspace_id=workspace.id %}" data-tip="Published in 30 days: {{ content_card.published_detail }}"><span class="cc-fig-num">{{ content_card.published }}</span><span class="cc-fig-label">Published in 30 days</span></a>
+    </div>
+    <table class="cc-sr" data-control-content-rows>
+        <caption>Content by format</caption>
+        <thead><tr><th>Format</th><th>Scheduled</th><th>Published in 30 days</th></tr></thead>
+        <tbody>{% for r in content.rows %}<tr data-format="{{ r.label }}"><td>{{ r.label }}</td><td>{{ r.scheduled }}</td><td>{{ r.published }}</td></tr>{% endfor %}</tbody>
+    </table>
+</section>

@@ -1,39 +1,49 @@
 {% comment %}
-Tests in progress. The proposed test has Approve and Drop. The running test shows the days left and the deciding number so far against
-its baseline. At the end date it shows the result, the manager's recommendation, and Keep and Drop. Each button is a decision that your
-Mac records, and each has a one-line statement of what it does. A button never sends, posts, or schedules anything.
+One test inside the Test card. A proposed test has Approve and Drop. A running test shows the deciding number against its baseline and the days
+left. At the end date it has Keep and Drop. Each button records a decision on your Mac and sends nothing. Parameters: t (a test), slot.
 {% endcomment %}
+{% load l10n %}
 {% if t.key %}
-<article class="test-card" data-test="{{ t.key }}" data-test-status="{{ t.status }}">
-    <h3>{{ t.title }}{% if slot == "proposed" %}<span class="control-flag">Proposed</span>{% elif t.ended %}<span class="control-flag">Ended</span>{% else %}<span class="control-flag is-running">Running</span>{% endif %}</h3>
-    <p class="test-hypothesis">{{ t.hypothesis }}</p>
-    <dl class="test-facts">
-        <dt>Evidence</dt><dd data-test-evidence>{{ t.evidence }}</dd>
-        <dt>What changes</dt><dd>{{ t.change }}</dd>
-        {% if t.goal %}<dt>Goal</dt><dd>{{ t.goal }}</dd>{% endif %}
-        <dt>The number that decides it</dt><dd>{{ t.decidingNumber }}</dd>
-        <dt>Baseline</dt><dd data-test-baseline>{% if t.baseline %}{{ t.baseline.text }}{% else %}Not known yet{% endif %}</dd>
-        <dt>A win is</dt><dd data-test-win>{% if t.win %}{{ t.win.text }}{% else %}Not known yet{% endif %}</dd>
+<div class="cc-test" data-test="{{ t.key }}" data-test-status="{{ t.status }}">
+    <p class="cc-test-title">{{ t.hypothesis }}</p>
+    <dl class="cc-facts">
+        <div><dt>Deciding number</dt><dd>{{ t.decidingNumber }}</dd></div>
+        <div><dt>Baseline</dt><dd data-test-baseline>{% if t.baseline %}{{ t.baseline.text }}{% else %}No data{% endif %}</dd></div>
         {% if slot == "proposed" %}
-        <dt>Length</dt><dd>{{ t.days }} days, starting the day you approve it</dd>
+        <div><dt>Length</dt><dd>{{ t.days }} days from approval</dd></div>
         {% else %}
-        <dt>Dates</dt><dd data-test-dates>{{ t.start_text }} to {{ t.end_text }}{% if t.days_left_text %}<span class="control-flag" data-test-days-left>{{ t.days_left_text }}</span>{% endif %}</dd>
-        <dt>So far</dt><dd data-test-current>{% if t.current.text %}{{ t.current.text }} against a baseline of {{ t.baseline.text }}{% else %}<span class="control-unknown" title="{{ t.current.reason }}">Not known yet</span>{% endif %}</dd>
+        <div><dt>So far</dt><dd data-test-current>{% if t.current.text %}{{ t.current.text }}{% else %}<span class="cc-chip is-quiet" data-tip="{{ t.current.reason }}"><svg class="cc-ico" aria-hidden="true"><use href="#i-minus"/></svg>No data</span>{% endif %}</dd></div>
+        <div><dt>Ends</dt><dd data-test-dates>{{ t.end_text }}{% if t.days_left_text %} <span class="cc-muted" data-test-days-left>{{ t.days_left_text }}</span>{% endif %}</dd></div>
         {% endif %}
-        <dt>What the manager does</dt><dd>{{ t.managerDoes }}</dd>
-        {% if t.ended and t.recommendation_text %}<dt>Recommendation</dt><dd data-test-recommendation>{{ t.recommendation_text }}</dd>{% endif %}
     </dl>
-    <div class="test-actions" data-test-actions data-test-key="{{ t.key }}">
-        {% if t.buttons.approve %}
-        <div class="test-action"><button type="button" class="test-button is-primary" data-test-action="approve">Approve</button><span>Starts the test today and runs it for {{ t.days }} days. It changes your Mac's records only and sends nothing.</span></div>
-        {% endif %}
-        {% if t.buttons.keep %}
-        <div class="test-action"><button type="button" class="test-button is-primary" data-test-action="keep">Keep</button><span>Records that the change stays in place. It sends nothing.</span></div>
-        {% endif %}
-        {% if t.buttons.drop %}
-        <div class="test-action"><button type="button" class="test-button" data-test-action="drop">Drop</button><span>{% if slot == "proposed" %}Ends this proposal and no test runs. It sends nothing.{% else %}Records that the change is removed and the earlier approach returns. It sends nothing.{% endif %}</span></div>
-        {% endif %}
-        <span class="stall-status{% if t.buttons.state %} is-{{ t.buttons.state }}{% endif %}" data-test-status-note role="status">{{ t.buttons.note }}</span>
+    {% if slot == "running" and t.graph.bullet %}
+    <span class="cc-bullet is-sm" role="img" aria-label="Deciding number {{ t.current.text }}, baseline {{ t.baseline.text }}{% if t.win %}, a win is {{ t.win.text }}{% endif %}">
+        <span class="cc-b-bar" style="width:{{ t.graph.actual_pct|unlocalize }}%"></span>
+        {% if t.graph.baseline_pct is not None %}<span class="cc-b-pace" style="left:calc({{ t.graph.baseline_pct|unlocalize }}% - 1px)"></span>{% endif %}
+        {% if t.graph.target_pct is not None %}<span class="cc-b-target" style="left:calc({{ t.graph.target_pct|unlocalize }}% - 2px)"></span>{% endif %}
+    </span>
+    {% endif %}
+    {% if slot == "running" and t.graph.progress is not None %}
+    <span class="cc-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ t.graph.progress }}" aria-label="Share of the test period that has passed"><span style="width:{{ t.graph.progress }}%"></span></span>
+    {% endif %}
+    {% if t.ended and t.recommendation_text %}<p class="cc-test-rec" data-test-recommendation>{{ t.recommendation_text }}</p>{% endif %}
+    <div class="cc-test-actions" data-test-actions data-test-key="{{ t.key }}">
+        {% if t.buttons.approve %}<button type="button" class="cc-btn is-primary" data-test-action="approve" data-tip="Starts the test today and runs it for {{ t.days }} days. It changes your Mac's records only and sends nothing.">Approve</button>{% endif %}
+        {% if t.buttons.keep %}<button type="button" class="cc-btn is-primary" data-test-action="keep" data-tip="Records that the change stays in place. It sends nothing.">Keep</button>{% endif %}
+        {% if t.buttons.drop %}<button type="button" class="cc-btn" data-test-action="drop" data-tip="{% if slot == 'proposed' %}Ends this proposal and no test runs. It sends nothing.{% else %}Records that the change is removed and the earlier approach returns. It sends nothing.{% endif %}">Drop</button>{% endif %}
+        <span class="cc-status{% if t.buttons.state %} is-{{ t.buttons.state }}{% endif %}" data-test-status-note role="status">{{ t.buttons.note }}</span>
     </div>
-</article>
+    <details class="cc-more">
+        <summary>Details</summary>
+        <dl class="cc-detail-list">
+            <dt>Test</dt><dd>{{ t.title }}</dd>
+            <dt>Evidence</dt><dd data-test-evidence>{{ t.evidence }}</dd>
+            <dt>What changes</dt><dd>{{ t.change }}</dd>
+            {% if t.goal %}<dt>Goal</dt><dd>{{ t.goal }}</dd>{% endif %}
+            <dt>A win is</dt><dd data-test-win>{% if t.win %}{{ t.win.text }}{% else %}No data{% endif %}</dd>
+            {% if slot != "proposed" %}<dt>Dates</dt><dd>{{ t.start_text }} to {{ t.end_text }}</dd>{% endif %}
+            <dt>The manager does</dt><dd>{{ t.managerDoes }}</dd>
+        </dl>
+    </details>
+</div>
 {% endif %}

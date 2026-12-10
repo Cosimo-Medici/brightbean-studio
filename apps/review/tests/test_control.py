@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 
 import pytest
 from django.test import Client
@@ -345,7 +346,7 @@ class TestPage:
         r = owner_client.get(_page(workspace))
         assert r.status_code == 200
         html = r.content.decode()
-        assert "The Mac has not posted a snapshot yet" in html
+        assert "Waiting for the first snapshot from your Mac" in html
         assert 'data-control-section="content"' in html
         assert "<button" not in owner_client.get(_live(workspace)).content.decode()
 
@@ -357,18 +358,17 @@ class TestPage:
             "Needs attention",
             "Email sending is stopped since December 8.",
             "112 emails are scheduled",
-            "Goals behind pace",
+            "Goals",
             "Hold 25 calls a month",
             "Behind pace by 6 calls.",
-            "8 calls",
-            "25 calls each month",
-            "Sales funnel",
-            "December 2026 so far",
-            "November 2026",
+            "Funnel, this month",
+            "By buyer type",
             "Banks",
             "Funds",
-            "All buyer types",
             "Prospects",
+            "Needs action (",
+            "Active (",
+            "Quiet 60+ days (",
             "Fixture Bank One",
             "Send the one-pager",
             "Dec 14",
@@ -376,28 +376,36 @@ class TestPage:
             "None recorded",
             "Content",
             "Ideas waiting",
-            "Tests in progress",
-            "No test is running. The manager proposes one at a time.",
+            "Scheduled",
+            "Published in 30 days",
+            "Test",
+            "No test proposed",
+            "Recent decisions (",
             "Wait for the engine to clear.",
         ):
             assert text in html, text
-        # An unknown figure reads "Not known yet" with its reason, and never as zero.
-        assert "Not known yet" in html and "Fixture reason for calls." in html
+        # An unknown figure is a grey No data chip with its reason, and never zero.
+        assert "No data" in html and "Fixture reason for calls." in html
         assert "Sign contracts" in html
         # Goals that are not behind pace are listed apart from the behind list.
-        assert html.index("Goals behind pace") < html.index("Other goals") < html.index("Keep bounces low")
+        assert html.index("data-control-goals") < html.index("data-other-goals") < html.index("Keep bounces low")
+        assert "other goals" in html
+        # The page keeps its order: alerts, tiles, goals, prospects, decisions.
+        order = [html.index(m) for m in ('data-control-section="attention"', "data-control-tiles", 'data-control-section="goals"', 'data-control-section="prospects"', "data-control-decisions")]
+        assert order == sorted(order)
         # No refresh button, and every inline script carries the nonce.
-        assert (
-            "<button" not in owner_client.get(_live(workspace)).content.decode()
-        )  # no Refresh button, and no control of any kind
+        # No Refresh button, and no control that sends, resumes, posts, or schedules.
+        live = owner_client.get(_live(workspace)).content.decode()
+        labels = [re.sub(r"<[^>]+>|\s+", " ", b).strip() for b in re.findall(r"<button\b[^>]*>(.*?)</button>", live, re.S)]
+        assert labels and not any(re.search(r"refresh|send|resume|post\b|schedule|clear", t, re.I) for t in labels), labels
         assert html.count("<script") == html.count("<script nonce=") + html.count("<script src=")
 
     def test_a_current_snapshot_has_no_stale_banner(self, owner_client, control_key, workspace):
         _post(control_key, _snapshot(timezone.now() - dt.timedelta(minutes=5)))
         html = owner_client.get(_page(workspace)).content.decode()
-        assert "Updated 5 minutes ago" in html
-        assert "data-control-stale" not in html
-        assert "control-updated mt-4 is-stale" not in html
+        assert "Updated 5 min ago" in html
+        assert "data-control-stale>" not in html
+        assert re.search(r"data-control-stale-chip hidden", html), "no Stale chip while the snapshot is under 10 minutes old"
 
     def test_an_old_snapshot_turns_amber_and_names_the_stale_section(self, owner_client, control_key, workspace):
         old = timezone.now() - dt.timedelta(minutes=25)
@@ -416,10 +424,10 @@ class TestPage:
         }
         _post(control_key, body)
         html = owner_client.get(_page(workspace)).content.decode()
-        assert "Updated 25 minutes ago" in html
-        assert "control-updated mt-4 is-stale" in html
-        assert "data-control-stale" in html
-        assert "more than 20 minutes old" in html
+        assert "Updated 25 min ago" in html
+        assert "data-control-stale-chip hidden" not in html and ">Stale<" in html.replace("</svg>", ">").replace("\n", "")
+        assert "data-control-stale>" in html
+        assert "Snapshot over 20 min old" in html
         assert "<strong>Goals.</strong> The last collection is 7 hours old." in html
         assert "<strong>Prospects.</strong> The customer records were not read." in html
 
@@ -433,7 +441,7 @@ class TestPage:
         }
         _post(control_key, body)
         html = owner_client.get(_page(workspace)).content.decode()
-        assert "data-control-stale" in html and "more than 20 minutes old" not in html
+        assert "data-control-stale>" in html and "Snapshot over 20 min old" not in html
         assert "<strong>Sales funnel.</strong> No meeting figure is stored yet." in html
 
     def test_the_prospect_list_is_not_known_when_the_mac_could_not_read_it(self, owner_client, control_key, workspace):
@@ -447,7 +455,7 @@ class TestPage:
         }
         _post(control_key, body)
         html = owner_client.get(_page(workspace)).content.decode()
-        assert "Not known yet. The customer records were not read." in html
+        assert "No data. The customer records were not read." in html
         assert "No firm is tagged Prospect yet." not in html
 
     def test_content_is_read_from_the_hubs_own_tables(self, owner_client, workspace):
@@ -530,3 +538,149 @@ class TestLive:
             workspace=workspace, source_id="t1", text="a", status=Tweet.Status.SCHEDULED, scheduled_at=timezone.now()
         )
         assert control.state_token(workspace) != before
+
+
+# ---------------------------------------------------------------------------
+# The redesigned page: scan in seconds, then act
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+class TestRedesign:
+    def _html(self, owner_client, control_key, workspace, mutate=None):
+        body = _snapshot()
+        if mutate:
+            mutate(body)
+        _post(control_key, body)
+        return owner_client.get(_page(workspace)).content.decode()
+
+    def test_alerts_that_share_a_cause_merge_into_one_row_that_keeps_every_sentence(
+        self, owner_client, control_key, workspace
+    ):
+        def add(body):
+            body["needsAttention"]["items"].append(
+                {"id": "stop_not_cleared", "severity": "stopped", "text": "The stop is still set."}
+            )
+            body["needsAttention"]["items"].append(
+                {"id": "first_touch_hold", "severity": "held", "text": "First messages are on hold. The reason recorded: copy rewrite."}
+            )
+            body["needsAttention"]["facts"] = {"scheduledPastDue": 112, "heldEmails": 44}
+
+        html = self._html(owner_client, control_key, workspace, add)
+        assert html.count('data-severity="stopped"') == 1 and html.count('data-severity="held"') == 1
+        assert "Email sending stopped" in html and "112 emails past due" in html
+        assert "44 emails held" in html and "copy rewrite" in html
+        for sentence in ("Email sending is stopped since December 8.", "The stop is still set.", "112 emails are scheduled"):
+            assert sentence in html
+        assert html.index('data-severity="stopped"') < html.index('data-severity="held"')
+
+    def test_no_alert_shows_one_quiet_green_line(self, owner_client, control_key, workspace):
+        def clear(body):
+            body["needsAttention"] = {"status": "clear", "summary": "No engine condition needs attention.", "items": []}
+
+        html = self._html(owner_client, control_key, workspace, clear)
+        assert "Nothing needs attention" in html and 'data-severity="' not in html
+
+    def test_at_most_three_alert_rows(self, owner_client, control_key, workspace):
+        def many(body):
+            body["needsAttention"]["items"] += [
+                {"id": f"other_{n}", "severity": "held", "text": f"Condition {n} is held."} for n in range(5)
+            ]
+
+        html = self._html(owner_client, control_key, workspace, many)
+        assert html.count("data-severity=") == 3
+        assert "more conditions" in html and "Condition 4 is held." in html
+
+    def test_five_tiles_with_a_number_and_a_comparison(self, owner_client, control_key, workspace):
+        html = self._html(owner_client, control_key, workspace)
+        tiles = re.findall(r'data-tile="([^"]+)"', html)
+        assert tiles == ["goals", "emailsSent", "replies", "callsHeld", "prospects"]
+        ctx = control.page_context(workspace)
+        assert ctx["tiles"][0]["value"] == "1 of 3"
+        assert ctx["tiles"][1]["compare"]["dir"] in ("up", "down", "same")
+        assert "#i-" in html
+
+    def test_a_goal_row_shows_the_short_label_and_falls_back_to_the_full_title(
+        self, owner_client, control_key, workspace
+    ):
+        def label(body):
+            body["goals"]["items"][0]["shortLabel"] = "Calls held"
+
+        html = self._html(owner_client, control_key, workspace, label)
+        assert 'class="cc-goal-name">Calls held<' in html
+        assert 'class="cc-goal-name">Sign contracts<' in html, "no short label, so the title shows"
+
+    def test_goal_rows_carry_a_bullet_graph_a_status_chip_and_the_worst_measure(
+        self, owner_client, control_key, workspace
+    ):
+        html = self._html(owner_client, control_key, workspace)
+        assert "cc-b-bar" in html and "cc-b-target" in html and "cc-b-pace" in html
+        assert "Behind</span>" in html and "No data</span>" in html and "On pace</span>" in html
+        goals = control.page_context(workspace)["goals"]
+        behind = goals["behind"][0]
+        assert behind["worst"]["actual_text"] == "2" and behind["worst"]["target_text"] == "25"
+        assert [g["key"] for g in goals["rest"]] == ["g-unknown", "g-ok"]
+
+    def test_the_funnel_marks_a_zero_after_a_stage_above_zero(self, owner_client, control_key, workspace):
+        _post(control_key, _snapshot())
+        card = control.page_context(workspace)["funnel_card"]
+        assert [s["key"] for s in card["stages"]] == ["emailsSent", "replies", "meetingsBooked", "callsHeld", "firms"]
+        replies = card["stages"][1]
+        assert replies["this"] == "0" and replies["zero"] is True and replies["share"] == 0
+        assert card["stages"][0]["width"] == 100
+
+    def test_prospect_segments_carry_counts_and_the_default_filter(self, owner_client, control_key, workspace):
+        html = self._html(owner_client, control_key, workspace)
+        counts = control.page_context(workspace)["prospects"]["counts"]
+        assert counts["all"] == 2 and counts["active"] + counts["quiet"] == 2
+        assert f"All ({counts['all']})" in html and f"Needs action ({counts['needs']})" in html
+        assert 'aria-pressed="true"' in html and "No prospects need action" in html and "Show all" in html
+        assert 'role="complementary"' in html or "cc-drawer" in html
+
+    def test_a_prospect_row_has_no_form_field_and_opens_the_side_panel(self, owner_client, control_key, workspace):
+        html = self._html(owner_client, control_key, workspace)
+        table = html.split("data-control-prospects")[1].split("</table>")[0]
+        assert "<input" not in table and "<select" not in table and "<textarea" not in table
+        assert "data-open-prospect" in table
+        assert 'id="cc-drawer"' in html and 'data-stall-editor data-firm-id=""' in html
+        assert "data-drawer-close" in html
+
+    def test_a_stalled_prospect_needs_action_and_shows_its_reason_chip(self, owner_client, control_key, workspace):
+        def stall(body):
+            body["prospects"]["rows"][0]["stall"] = {
+                "reason": "budget",
+                "reasonLabel": "Budget",
+                "revisitDate": "2099-01-01",
+                "nextStep": "x",
+                "updatedAt": "x",
+            }
+
+        self._html(owner_client, control_key, workspace, stall)
+        rows = control.page_context(workspace)["prospects"]["rows"]
+        assert rows[0]["firm"] == "Fixture Bank One" and rows[0]["stalled"] and rows[0]["needs_action"]
+        assert rows[0]["stall_label"] == "Budget"
+
+    def test_recent_decisions_are_collapsed_with_a_short_line_and_a_more_control(
+        self, owner_client, control_key, workspace
+    ):
+        html = self._html(owner_client, control_key, workspace)
+        block = html.split("data-control-decisions")[1]
+        assert "<details" in html and "<details open" not in html
+        assert "Recent decisions (" in block and "More" in block
+        for d in control.page_context(workspace)["tests"]["decision_rows"]:
+            assert len(d["short"].split()) <= 13
+
+    def test_the_content_card_links_to_the_hub_pages(self, owner_client, workspace):
+        html = owner_client.get(_page(workspace)).content.decode()
+        assert "Ideas waiting" in html and "Scheduled" in html and "Published in 30 days" in html
+        assert reverse("composer:create_landing", kwargs={"workspace_id": workspace.id}) in html
+        assert reverse("review:board", kwargs={"workspace_id": workspace.id}) in html
+
+    def test_the_default_page_has_no_paragraph_of_prose(self, owner_client, control_key, workspace):
+        html = self._html(owner_client, control_key, workspace)
+        text = re.sub(r"<script.*?</script>|<style.*?</style>", " ", html, flags=re.S)
+        banned = r"\b(just|simply|currently|should|would|could|please|soon|via|leverage|utilize)\b"
+        body = text.split('id="control-body"')[1]
+        visible = re.sub(r"<details.*?</details>", " ", body, flags=re.S)
+        assert not re.search(banned, re.sub(r"<[^>]+>", " ", visible), re.I)
+        assert not re.search(r"<p[ >][^<]{140,}", visible), "a long paragraph is visible by default"

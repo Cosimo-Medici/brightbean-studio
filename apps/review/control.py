@@ -40,6 +40,7 @@ from .services import ReviewError
 SCHEMA_VERSION = 1
 MAX_BYTES = 1024 * 1024
 STALE_AFTER = dt.timedelta(minutes=20)
+STALE_CHIP_AFTER = dt.timedelta(minutes=10)
 NOT_KNOWN = "Not known yet"
 SECTION_NAMES = {
     "needsAttention": "Needs attention",
@@ -458,6 +459,18 @@ def age_words(age: dt.timedelta) -> str:
     return f"{hours // 24} days ago"
 
 
+def age_short(age: dt.timedelta) -> str:
+    """'3 min ago', '2 h ago', or '4 d ago'. The page script keeps the same wording current."""
+    minutes = int(age.total_seconds() // 60)
+    if minutes < 1:
+        return "under 1 min ago"
+    if minutes < 60:
+        return f"{minutes} min ago"
+    if minutes < 48 * 60:
+        return f"{minutes // 60} h ago"
+    return f"{minutes // (24 * 60)} d ago"
+
+
 def _day(text, today: dt.date) -> str:
     """'2026-12-08' as 'Dec 8', with the year when it is not this year. Anything else returns as it came."""
     try:
@@ -485,6 +498,15 @@ FUNNEL_COLUMNS = (
 )
 
 
+FUNNEL_SHORT = {
+    "emailsSent": "Emails",
+    "replies": "Replies",
+    "meetingsBooked": "Meetings",
+    "callsHeld": "Calls",
+    "firms": "Firms",
+}
+
+
 def _funnel(payload) -> dict:
     f = payload.get("funnel") or {}
     periods = f.get("periods") or {}
@@ -506,7 +528,8 @@ def _funnel(payload) -> dict:
         "this_label": (periods.get("thisMonth") or {}).get("label", "This month"),
         "last_label": (periods.get("lastMonth") or {}).get("label", "Last month"),
         "columns": [
-            {"key": k, "label": label, "help": (f.get("definitions") or {}).get(k, "")} for k, label in FUNNEL_COLUMNS
+            {"key": k, "label": label, "short": FUNNEL_SHORT[k], "help": (f.get("definitions") or {}).get(k, "")}
+            for k, label in FUNNEL_COLUMNS
         ],
         "rows": [line(r.get("label", ""), r, r.get("note")) for r in f.get("rows") or []],
         "total": line(
@@ -588,9 +611,107 @@ def _goals(payload, workspace=None, snap=None, now: dt.datetime | None = None) -
                 "changed_on": _day(i["targetChangedOn"], today) if i.get("targetChangedOn") else "",
             }
         )
+    for i in items:
+        _goal_view(i)
     behind = [i for i in items if i.get("state") == "behind"]
     rest = [i for i in items if i.get("state") != "behind"]
-    return {"count": len(items), "behind": behind, "rest": rest}
+    on_pace = sum(1 for i in items if i.get("state") in ("on_pace", "ahead", "met"))
+    return {
+        "count": len(items),
+        "behind": behind,
+        "rest": rest,
+        "on_pace": on_pace,
+        "unknown": sum(1 for i in items if i.get("state") == "unknown"),
+    }
+
+
+STATE_CHIPS = {
+    "behind": ("Behind", "behind"),
+    "on_pace": ("On pace", "good"),
+    "ahead": ("On pace", "good"),
+    "met": ("Met", "good"),
+    "unknown": ("No data", "quiet"),
+    "not_due": ("Not due", "quiet"),
+}
+_NUMBER = re.compile(r"\$?\d[\d,]*(?:\.\d+)?%?")
+_TARGET = re.compile(r"^(?P<q>below|under|above|over)?\s*(?P<a>\$?\d[\d,]*(?:\.\d+)?%?)(?:\s+to\s+(?P<b>\$?\d[\d,]*(?:\.\d+)?%?))?")
+
+
+def _first_number(text) -> float | None:
+    m = _NUMBER.search(str(text or ""))
+    return float(m.group(0).replace("$", "").replace(",", "").replace("%", "")) if m else None
+
+
+def _short_target(text) -> str:
+    """'25 to 50 calls each month' as '25 to 50'. '1.8% or more' as '1.8%'. 'below 0.1%' stays."""
+    m = _TARGET.match(str(text or "").strip())
+    if not m:
+        return str(text or "")
+    out = m.group("a") + (f" to {m.group('b')}" if m.group("b") else "")
+    return f"{m.group('q')} {out}" if m.group("q") else out
+
+
+def _short_actual(text) -> str:
+    m = _NUMBER.search(str(text or ""))
+    return m.group(0) if m else "No data"
+
+
+def _pct(v: float, scale: float) -> float:
+    return round(max(0.0, min(100.0, v / scale * 100)), 1) if scale > 0 else 0.0
+
+
+def _bullet(m: dict) -> dict:
+    """What a bullet graph needs for one measure: the bar, the target tick, and the pace marker, each as a percent of the track."""
+    state = m.get("state") or "unknown"
+    word, tone = STATE_CHIPS.get(state, ("No data", "quiet"))
+    known = state != "unknown" and str(m.get("current")) != NOT_KNOWN
+    actual = _first_number(m.get("current")) if known else None
+    pace = _first_number(m.get("onPace")) if known and state != "not_due" else None
+    at_most = str(m.get("target") or "").lower().startswith(("below", "under"))
+    tmin, tmax = m.get("targetMin"), m.get("targetMax")
+    target = tmax if at_most else tmin
+    if not isinstance(target, int | float) or isinstance(target, bool):
+        target = _first_number(m.get("target"))
+    scale = max([v for v in (target, actual, pace) if v is not None] or [0])
+    ratio = None
+    if state == "behind" and isinstance(m.get("behindBy"), int | float):
+        ratio = m["behindBy"] / pace if pace else float(m["behindBy"])
+    return {
+        **m,
+        "chip": word,
+        "tone": tone,
+        "known": known,
+        "actual_text": _short_actual(m.get("current")) if known else "No data",
+        "target_text": _short_target(m.get("target")),
+        "show_bar": known and scale > 0,
+        "actual_pct": _pct(actual, scale) if actual is not None else 0,
+        "target_pct": _pct(target, scale) if target is not None else 100,
+        "pace_pct": _pct(pace, scale) if pace is not None else None,
+        "pace_text": f"{pace:.1f}".rstrip("0").rstrip(".") if pace is not None else "",
+        "ratio": ratio,
+    }
+
+
+def _goal_view(g: dict) -> None:
+    """Adds the row's short label, chip, and worst measure to a goal."""
+    measures = [_bullet(m) for m in g["measures"]]
+    behind = [m for m in measures if m["ratio"] is not None]
+    if behind:
+        worst = max(behind, key=lambda m: m["ratio"])
+    else:
+        order = {"unknown": 0, "not_due": 1}
+        worst = min(measures, key=lambda m: order.get(m.get("state"), 2)) if measures else {}
+    word, tone = STATE_CHIPS.get(g.get("state"), ("No data", "quiet"))
+    g.update(
+        {
+            "measures": measures,
+            "worst": worst,
+            "short": g.get("shortLabel") or g.get("title") or "",
+            "chip": word,
+            "tone": tone,
+            "multi": len(measures) > 1,
+        }
+    )
 
 
 def _stall_values(stall) -> dict:
@@ -628,8 +749,56 @@ def _stall_state(row_stall, req: ControlRequest | None, snap, now: dt.datetime) 
     return {**values, "state": state, "note": note}
 
 
+def _iso_date(text) -> dt.date | None:
+    try:
+        return dt.date.fromisoformat(str(text)[:10])
+    except ValueError:
+        return None
+
+
+def _relative_day(d: dt.date | None, today: dt.date) -> str:
+    """'3 d ago', 'today', 'in 5 d', or '2 mo ago'. An empty string when there is no date."""
+    if d is None:
+        return ""
+    days = (today - d).days
+    if days == 0:
+        return "today"
+    if days < 0:
+        return f"in {-days} d"
+    if days < 90:
+        return f"{days} d ago"
+    return f"{days // 30} mo ago"
+
+
+REVISIT_WINDOW_DAYS = 14
+
+
 def _prospect_row(r, today: dt.date, requests, snap, now) -> dict:
     firm_id = str(r.get("firmId") or "")
+    row = _prospect_base(r, today, requests, snap, now, firm_id)
+    stall = row["stall"] or {}
+    last, due = _iso_date(r.get("lastContact")), _iso_date(r.get("dueDate"))
+    revisit = _iso_date(stall.get("revisit_date"))
+    stalled = bool(stall) and stall.get("reason") not in ("", "not_stalled")
+    due_past = bool(due and due < today)
+    revisit_soon = bool(stalled and revisit and revisit <= today + dt.timedelta(days=REVISIT_WINDOW_DAYS))
+    row.update(
+        {
+            "last_iso": last.isoformat() if last else "",
+            "last_rel": _relative_day(last, today),
+            "due_iso": due.isoformat() if due else "",
+            "due_past": due_past,
+            "stalled": stalled,
+            "stall_label": STALL_LABELS.get(stall.get("reason"), "") if stalled else "",
+            "needs_action": stalled or revisit_soon or due_past,
+            "active": row["recent"],
+            "quiet": not row["recent"],
+        }
+    )
+    return row
+
+
+def _prospect_base(r, today: dt.date, requests, snap, now, firm_id: str) -> dict:
     return {
         "firm_id": firm_id,
         "firm": r.get("firm", ""),
@@ -675,8 +844,15 @@ def _prospects(payload, today: dt.date, workspace=None, snap=None, now: dt.datet
     now = now or timezone.now()
     requests = latest_requests(workspace) if workspace is not None else {}
     rows = [_prospect_row(r, today, requests, snap, now) for r in p.get("rows") or []]
+    rows.sort(key=lambda r: not r["needs_action"])
     return {
         "rows": rows,
+        "counts": {
+            "needs": sum(1 for r in rows if r["needs_action"]),
+            "active": sum(1 for r in rows if r["active"]),
+            "all": len(rows),
+            "quiet": sum(1 for r in rows if r["quiet"]),
+        },
         "recent": [r for r in rows if r["recent"]],
         "idle": [r for r in rows if not r["recent"]],
         "recent_days": p.get("recentDays", 60),
@@ -764,6 +940,212 @@ def _tests(payload, today: dt.date, workspace=None, snap=None, now: dt.datetime 
     }
 
 
+# ---------------------------------------------------------------------------
+# Page view models: alerts, tiles, funnel card, test card, content, decisions
+# ---------------------------------------------------------------------------
+
+ALERT_CAUSES = {"sending_stopped": "sending", "stop_not_cleared": "sending", "scheduled_not_sent": "sending"}
+ALERT_HEADLINES = {
+    "sending": "Email sending stopped",
+    "first_touch_hold": "First emails held",
+}
+MAX_ALERT_ROWS = 3
+
+
+def _clock(value) -> str:
+    """'8 Dec, 3:03 p.m.' in New York time, from an ISO time. An empty string when the time is missing."""
+    when = parse_datetime(str(value or ""))
+    if when is None:
+        return ""
+    local = when.astimezone(POSTING_ZONE)
+    hour = local.hour % 12 or 12
+    return f"{local.day} {local:%b}, {hour}:{local.minute:02d} {'a.m.' if local.hour < 12 else 'p.m.'}"
+
+
+def _headline(text: str, limit: int = 8) -> str:
+    words = str(text).replace("_", " ").split()
+    return " ".join(words[:limit]).rstrip(".,;:")
+
+
+def _alerts(attention: dict) -> dict:
+    """At most three rows. Items that share one cause merge into one row, and each row keeps every original sentence."""
+    status = attention.get("status")
+    if status == "clear":
+        return {"state": "clear", "rows": [], "summary": "Nothing needs attention"}
+    if status != "attention":
+        return {"state": "unknown", "rows": [], "summary": "Alert state not known"}
+    facts = attention.get("facts") or {}
+    groups: dict[str, list[dict]] = {}
+    for item in attention.get("items") or []:
+        if isinstance(item, dict):
+            groups.setdefault(ALERT_CAUSES.get(item.get("id"), str(item.get("id") or "other")), []).append(item)
+    rows = []
+    for cause, items in groups.items():
+        severity = "stopped" if any(i.get("severity") == "stopped" for i in items) else "held"
+        lead = [i for i in items if i.get("id") == "sending_stopped"] or items
+        since = sorted(str(i.get("since")) for i in lead if i.get("since"))
+        pieces = [f"since {_clock(since[0])}"] if since and _clock(since[0]) else []
+        if cause == "sending":
+            if facts.get("scheduledPastDue"):
+                pieces.append(f"{facts['scheduledPastDue']:,} emails past due")
+        elif cause == "first_touch_hold":
+            if facts.get("heldEmails"):
+                pieces.append(f"{facts['heldEmails']:,} emails held")
+            reason = re.search(r"reason recorded: ([^.]+)\.", " ".join(str(i.get("text") or "") for i in items))
+            if reason:
+                pieces.append(reason.group(1))
+        rows.append(
+            {
+                "cause": cause,
+                "severity": severity,
+                "headline": ALERT_HEADLINES.get(cause) or _headline(cause if len(items) > 1 else cause.replace("_", " ").capitalize()),
+                "facts": " \u00b7 ".join(pieces),
+                "texts": [str(i.get("text") or "") for i in items] + ([attention["rule"]] if attention.get("rule") else []),
+                "count": len(items),
+            }
+        )
+    rows.sort(key=lambda r: r["severity"] != "stopped")
+    if len(rows) > MAX_ALERT_ROWS:
+        rest = rows[MAX_ALERT_ROWS - 1 :]
+        rows = rows[: MAX_ALERT_ROWS - 1] + [
+            {
+                "cause": "more",
+                "severity": "stopped" if any(r["severity"] == "stopped" for r in rest) else "held",
+                "headline": f"{len(rest)} more conditions",
+                "facts": " \u00b7 ".join(r["headline"] for r in rest),
+                "texts": [t for r in rest for t in r["texts"]],
+                "count": len(rest),
+            }
+        ]
+    return {"state": "attention", "rows": rows, "summary": ""}
+
+
+def _compare(this: str, last: str, last_label: str) -> dict:
+    a, b = _first_number(this), _first_number(last)
+    if a is None or b is None:
+        return {"dir": "none", "text": "No comparison"}
+    return {"dir": "up" if a > b else "down" if a < b else "same", "text": f"{last} {last_label}"}
+
+
+def _tiles(goals: dict, funnel: dict, prospects: dict) -> list[dict]:
+    total = funnel["total"]["cells"]
+    last_label = "last month"
+    on_pace = {
+        "key": "goals",
+        "label": "Goals on pace",
+        "value": f"{goals['on_pace']} of {goals['count']}",
+        "compare": {"dir": "none", "text": f"{len(goals['behind'])} behind pace"},
+        "help": "Goals on pace or met. Goals with no data or not yet due do not count.",
+    }
+    out = [on_pace]
+    for idx, label in ((0, "Emails sent this month"), (1, "Replies from a person"), (3, "Calls held")):
+        cell = total[idx]
+        out.append(
+            {
+                "key": FUNNEL_COLUMNS[idx][0],
+                "label": label,
+                "value": cell["this"]["text"] if cell["this"]["known"] else "No data",
+                "compare": _compare(cell["this"]["text"], cell["last"]["text"], last_label)
+                if cell["this"]["known"] and cell["last"]["known"]
+                else {"dir": "none", "text": "No comparison"},
+                "help": funnel["columns"][idx]["help"],
+            }
+        )
+    counts = prospects.get("counts") or {"needs": 0, "all": 0}
+    out.append(
+        {
+            "key": "prospects",
+            "label": "Prospects needing action",
+            "value": str(counts["needs"]),
+            "compare": {"dir": "none", "text": f"of {counts['all']} prospects"},
+            "help": "Prospects marked as stalled, with a revisit date in the next 14 days or past, or with a past due date.",
+        }
+    )
+    return out
+
+
+def _funnel_card(funnel: dict) -> dict:
+    """Five stages with a count, the share of the stage before, and last month's count."""
+    stages, previous, top = [], None, None
+    for (key, label), cell in zip(FUNNEL_COLUMNS, funnel["total"]["cells"], strict=True):
+        this = _first_number(cell["this"]["text"]) if cell["this"]["known"] else None
+        last = _first_number(cell["last"]["text"]) if cell["last"]["known"] else None
+        if top is None and this is not None:
+            top = this
+        share = None
+        if this is not None and previous:
+            share = round(this / previous * 100)
+        stages.append(
+            {
+                "key": key,
+                "label": label,
+                "this": cell["this"]["text"] if cell["this"]["known"] else "No data",
+                "reason": cell["this"]["reason"],
+                "known": cell["this"]["known"],
+                "last": cell["last"]["text"] if cell["last"]["known"] else "No data",
+                "share": share,
+                "width": max(1.5, round(this / top * 100, 1)) if this and top else 0,
+                "zero": this == 0 and bool(previous),
+                "help": funnel["columns"][len(stages)]["help"],
+            }
+        )
+        previous = this
+    return {"stages": stages}
+
+
+def _content_card(content_data: dict) -> dict:
+    rows = content_data["rows"]
+    return {
+        "ideas": content_data["ideas_waiting"],
+        "scheduled": sum(r["scheduled"] for r in rows),
+        "published": sum(r["published"] for r in rows),
+        "scheduled_detail": ", ".join(f"{r['label']} {r['scheduled']}" for r in rows),
+        "published_detail": ", ".join(f"{r['label']} {r['published']}" for r in rows),
+    }
+
+
+def _test_number(block) -> float | None:
+    if not isinstance(block, dict):
+        return None
+    v = block.get("value")
+    if isinstance(v, int | float) and not isinstance(v, bool):
+        return float(v)
+    return _first_number(block.get("text"))
+
+
+def _test_card_slot(t: dict, today: dt.date) -> dict:
+    """The one-line view of a test: the bullet numbers and the days-left progress."""
+    current, baseline, win = (_test_number(t.get(k)) for k in ("current", "baseline", "win"))
+    target = win if win is not None else baseline
+    scale = max([v for v in (current, baseline, target) if v is not None] or [0])
+    start, end = _iso_date(t.get("windowStart")), _iso_date(t.get("windowEnd"))
+    progress = None
+    if start and end and end > start:
+        progress = round(max(0, min(1, (today - start).days / (end - start).days)) * 100)
+    return {
+        "bullet": scale > 0 and current is not None,
+        "actual_pct": _pct(current, scale) if current is not None else 0,
+        "baseline_pct": _pct(baseline, scale) if baseline is not None else None,
+        "target_pct": _pct(target, scale) if target is not None else None,
+        "progress": progress,
+    }
+
+
+def _next_review(decisions: list[dict], today: dt.date) -> str:
+    dates = [d for d in (_iso_date(x.get("evaluateOn")) for x in decisions) if d and d >= today]
+    return f"{min(dates).day} {min(dates):%b}" if dates else ""
+
+
+def _decision_rows(decisions: list[dict]) -> list[dict]:
+    out = []
+    for d in decisions:
+        words = d["what"].split()
+        first = re.split(r"(?<=[.!?])\s", d["what"].strip(), maxsplit=1)[0]
+        short = first if len(first.split()) <= 12 else " ".join(words[:12]) + " ..."
+        out.append({**d, "short": short, "more": len(first.split()) > 12 or first != d["what"].strip() or bool(d["why"])})
+    return out
+
+
 def _freshness(payload) -> list[dict]:
     """The sections that are stale or not read, each with its plain reason."""
     out = []
@@ -795,8 +1177,11 @@ def page_context(workspace, now: dt.datetime | None = None) -> dict:
         "workspace": workspace,
         "snapshot": snap,
         "content": content(workspace, now),
+        "content_card": None,
+        "stale_chip_limit": int(STALE_CHIP_AFTER.total_seconds() // 60),
         "stale_limit": int(STALE_AFTER.total_seconds() // 60),
     }
+    ctx["content_card"] = _content_card(ctx["content"])
     if snap is None:
         ctx["token"] = _token(None, False, ctx["content"], _requests_signature(workspace, now))
         return ctx
@@ -810,6 +1195,7 @@ def page_context(workspace, now: dt.datetime | None = None) -> dict:
             "as_of": snap.as_of,
             "as_of_iso": snap.as_of.isoformat(),
             "age_words": age_words(age),
+            "age_short": age_short(age),
             "stale": stale,
             "stale_sections": _freshness(payload),
             "attention": payload.get("needsAttention") or {},
@@ -818,9 +1204,18 @@ def page_context(workspace, now: dt.datetime | None = None) -> dict:
             "prospects": _prospects(payload, today, workspace, snap, now),
             "stall_reasons": STALL_REASONS,
             "tests": _tests(payload, today, workspace, snap, now),
+            "chip_stale": age > STALE_CHIP_AFTER,
             "section_state": {k: (payload.get("freshness") or {}).get(k) or {} for k in SECTION_NAMES},
         }
     )
+    ctx["alerts"] = _alerts(ctx["attention"])
+    ctx["tiles"] = _tiles(ctx["goals"], ctx["funnel"], ctx["prospects"])
+    ctx["funnel_card"] = _funnel_card(ctx["funnel"])
+    for slot in ("proposed", "running"):
+        if ctx["tests"][slot]:
+            ctx["tests"][slot]["graph"] = _test_card_slot(ctx["tests"][slot], today)
+    ctx["tests"]["next_review"] = _next_review(payload.get("tests", {}).get("decisions") or [], today)
+    ctx["tests"]["decision_rows"] = _decision_rows(ctx["tests"]["decisions"])
     ctx["token"] = _token(snap, stale, ctx["content"], _requests_signature(workspace, now))
     return ctx
 

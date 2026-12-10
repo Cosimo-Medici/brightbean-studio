@@ -1,35 +1,23 @@
 {% comment %}
-One prospects table. `rows` is a list of prospect rows from control._prospect_row. Each row holds the stall editor:
-a reason list, a revisit date, and a next step. The editor saves as the owner changes it. It has no Save button.
+All prospect rows in one table. The segmented control above it filters the rows in the browser. A row opens the side panel, which holds the
+stall editor. A row has no form field. Each row carries what the panel needs as data attributes.
 {% endcomment %}
-<div class="control-scroll">
-<table class="control-table" {{ marker }}>
-    <thead><tr><th>Firm</th><th>Buyer type</th><th>Stage</th><th>Last contact</th><th>Next step</th><th>Due</th><th class="num">Calls this month</th><th class="num">Calls in total</th><th>Why it stalled</th></tr></thead>
+<table class="cc-pt" data-control-prospects>
+    <thead><tr><th scope="col">Firm</th><th scope="col">Buyer type</th><th scope="col">Stage</th><th scope="col">Last contact</th><th scope="col">Next step</th><th scope="col">Due</th><th scope="col" class="num">Calls</th><th scope="col">Stalled</th></tr></thead>
     <tbody>
     {% for p in rows %}
-    <tr data-firm-id="{{ p.firm_id }}">
-        <td><strong>{{ p.firm }}</strong></td>
-        <td>{{ p.buyer_type }}</td>
-        <td>{% if p.stage == "No stage recorded" %}<span class="control-muted">{{ p.stage }}</span>{% else %}{{ p.stage }}{% endif %}</td>
-        <td class="{% if p.last_contact == 'None recorded' %}control-muted{% endif %}" style="white-space:nowrap">{{ p.last_contact }}</td>
-        <td class="{% if p.next_step == 'None recorded' %}control-muted{% endif %}" style="max-width:320px">{{ p.next_step }}</td>
-        <td style="white-space:nowrap">{{ p.due }}</td>
-        <td class="num">{{ p.calls_month }}</td>
-        <td class="num">{{ p.calls_total }}</td>
-        <td class="stall-cell">
-            {% if p.stall %}
-            <div class="stall-editor" data-stall-editor data-firm-id="{{ p.firm_id }}">
-                <select name="reason" aria-label="Why {{ p.firm }} stalled">
-                    {% for key, label in stall_reasons %}<option value="{{ key }}"{% if key == p.stall.reason %} selected{% endif %}>{{ label }}</option>{% endfor %}
-                </select>
-                <input type="date" name="revisit_date" value="{{ p.stall.revisit_date }}" aria-label="Revisit date for {{ p.firm }}"{% if p.stall.reason == "not_stalled" %} disabled{% endif %}>
-                <input type="text" name="next_step" value="{{ p.stall.next_step }}" maxlength="300" placeholder="Next step" aria-label="Stall next step for {{ p.firm }}"{% if p.stall.reason == "not_stalled" %} disabled{% endif %}>
-                <span class="stall-status{% if p.stall.state %} is-{{ p.stall.state }}{% endif %}" data-stall-status role="status">{{ p.stall.note }}</span>
-            </div>
-            {% endif %}
-        </td>
+    <tr data-firm-id="{{ p.firm_id }}" data-needs="{{ p.needs_action|yesno:'1,0' }}" data-active="{{ p.active|yesno:'1,0' }}" data-quiet="{{ p.quiet|yesno:'1,0' }}"{% if not p.needs_action %} hidden{% endif %}
+        data-firm="{{ p.firm }}" data-next="{{ p.next_step }}" data-stage="{{ p.stage }}" data-last="{{ p.last_contact }}" data-last-rel="{{ p.last_rel }}" data-calls-month="{{ p.calls_month|default_if_none:'' }}" data-calls-total="{{ p.calls_total|default_if_none:'' }}"
+        {% if p.stall %}data-has-stall="1" data-reason="{{ p.stall.reason }}" data-revisit="{{ p.stall.revisit_date }}" data-stall-next="{{ p.stall.next_step }}" data-state="{{ p.stall.state }}" data-note="{{ p.stall.note }}"{% endif %}>
+        <td class="pt-firm-cell"><button type="button" class="pt-firm" data-open-prospect aria-haspopup="true" aria-controls="cc-drawer">{{ p.firm }}</button></td>
+        <td><span class="cc-chip is-plain">{{ p.buyer_type }}</span></td>
+        <td class="pt-trunc{% if p.stage == 'No stage recorded' %} cc-muted{% endif %}">{{ p.stage }}</td>
+        <td class="pt-nowrap{% if not p.last_rel %} cc-muted{% endif %}"{% if p.last_rel %} data-tip="{{ p.last_contact }}"{% endif %}>{{ p.last_rel|default:"None" }}</td>
+        <td class="pt-next{% if p.next_step == 'None recorded' %} cc-muted{% endif %}" data-tip="{{ p.next_step }}">{{ p.next_step }}</td>
+        <td class="pt-nowrap">{% if p.due_past %}<span class="cc-late"><svg class="cc-ico" aria-hidden="true"><use href="#i-alert"/></svg><span class="cc-sr">Past due </span>{{ p.due }}</span>{% elif p.due %}{{ p.due }}{% else %}<span class="cc-muted">None</span>{% endif %}</td>
+        <td class="num">{{ p.calls_month|default_if_none:"0" }}</td>
+        <td class="pt-nowrap">{% if p.stalled %}<span class="cc-chip is-held" data-tip="{{ p.stall_label }}"><svg class="cc-ico" aria-hidden="true"><use href="#i-pause"/></svg>{{ p.stall_label|truncatechars:22 }}</span>{% endif %}</td>
     </tr>
     {% endfor %}
     </tbody>
 </table>
-</div>

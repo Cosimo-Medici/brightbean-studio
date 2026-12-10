@@ -1,0 +1,14 @@
+{% load l10n %}{% comment %}
+A bullet graph for one measure. The light track runs from zero to the larger of the target, the actual value, and the pace.
+The dark bar is the actual value. The tall tick is the target. The lighter marker is the pace expected by today.
+Parameters: m (a measure from control._bullet), size ("sm" for the small version).
+{% endcomment %}
+{% if m.show_bar %}
+<span class="cc-bullet{% if size == 'sm' %} is-sm{% endif %}" role="img" aria-label="{{ m.actual_text }} of {{ m.target_text }}{% if m.pace_text %}. Expected by today: {{ m.pace_text }}{% endif %}">
+    <span class="cc-b-bar" style="width:{{ m.actual_pct|unlocalize }}%"></span>
+    {% if m.pace_pct is not None %}<span class="cc-b-pace" style="left:calc({{ m.pace_pct|unlocalize }}% - 1px)"></span>{% endif %}
+    <span class="cc-b-target" style="left:calc({{ m.target_pct|unlocalize }}% - 2px)"></span>
+</span>
+{% else %}
+<span class="cc-bullet is-empty{% if size == 'sm' %} is-sm{% endif %}" aria-hidden="true"></span>
+{% endif %}

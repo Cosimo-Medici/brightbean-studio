@@ -1,0 +1,2 @@
+{% comment %}A status chip: an icon and a word, never colour alone. Parameters: tone (behind, good, warn, quiet, stopped, held), word.{% endcomment %}
+<span class="cc-chip is-{{ tone }}"><svg class="cc-ico" aria-hidden="true"><use href="#i-{% if tone == 'behind' or tone == 'warn' %}alert{% elif tone == 'stopped' %}stop{% elif tone == 'held' %}pause{% elif tone == 'good' %}check{% elif word == 'Not due' %}clock{% else %}minus{% endif %}"/></svg>{{ word }}</span>
