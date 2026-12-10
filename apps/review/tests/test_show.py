@@ -93,14 +93,9 @@ def _solo(n=1, **extra):
     }
 
 
-def _submit(api, cards, picked=True):
-    """Submit cards. By default each card also holds a picked title, so a move to Booked or Recorded isn't refused."""
+def _submit(api, cards):
     r = _post_json(api, CARDS, {"cards": cards})
     assert r.status_code == 200, r.content
-    if picked:
-        ShowCard.objects.filter(id__in=[c["id"] for c in r.json()["cards"]]).update(
-            title_plan={"titles": [{"title": "A picked title"}]}, picked_title="A picked title"
-        )
     return r.json()
 
 
@@ -536,7 +531,7 @@ class TestThePage:
         r = owner_client.get(url)
         assert r.status_code == 200
         html = r.content.decode()
-        headings = [h for h in re.findall(r"<h3>([^<]+)</h3>", html) if h != "Title for the video"]
+        headings = [h for h in re.findall(r"<h3>([^<]+)</h3>", html)]
         assert headings == [
             "Status",
             "Links",
@@ -579,7 +574,7 @@ class TestThePage:
         _update(api, solo["id"], draft="Cold open: the mark.")
         url = reverse("review:show_card", kwargs={"workspace_id": workspace.id, "card_id": solo["id"]})
         html = owner_client.get(url).content.decode()
-        assert [h for h in re.findall(r"<h3>([^<]+)</h3>", html) if h != "Title for the video"] == ["Script", "Details"]
+        assert [h for h in re.findall(r"<h3>([^<]+)</h3>", html)] == ["Script", "Details"]
         assert "Open with the mark.\nThen show the filing." in html
 
     def test_the_board_partial_shows_a_job_and_a_note_on_the_card(self, api, owner_client, workspace, guest):
@@ -608,6 +603,24 @@ class TestThePage:
 
 
 PLAN = {
+    "topics": [
+        {
+            "label": "Selling to private equity",
+            "why_viewers_click": "Owners want to know what a buyer pays for.",
+            "evidence_title": "I sold my company for $40 million",
+            "evidence_url": "https://www.youtube.com/watch?v=abc123",
+            "evidence_ratio": "4.0",
+            "opening_question": "What did the buyer test first?",
+        },
+        {
+            "label": "Reading a term sheet",
+            "why_viewers_click": "Few owners have read one.",
+            "evidence_title": "",
+            "evidence_url": "",
+            "evidence_ratio": "",
+            "opening_question": "Which clause surprised you?",
+        },
+    ],
     "evidence": {
         "status": "found",
         "videos": [
@@ -636,27 +649,18 @@ PLAN = {
 class TestTheTitleStep:
     @pytest.fixture
     def bare_guest(self, api):
-        return _submit(api, [_guest()], picked=False)["cards"][0]
+        return _submit(api, [_guest()])["cards"][0]
 
     @pytest.fixture
     def bare_solo(self, api):
-        return _submit(api, [_solo()], picked=False)["cards"][0]
+        return _submit(api, [_solo()])["cards"][0]
 
-    def test_a_guest_card_without_a_picked_title_cannot_move_to_booked(self, api, bare_guest):
-        _update(api, bare_guest["id"], title_plan=PLAN)
-        r = _update(api, bare_guest["id"], stage="booked")
-        assert r.status_code == 409
-        assert "Pick a title for Person 1 before you move it to Booked" in r.json()["detail"]
-        card = ShowCard.objects.get(id=bare_guest["id"])
-        assert card.stage == "ideas"
-        assert _jobs(card.id) == []
+    def test_no_move_is_blocked_for_a_missing_title(self, api, bare_guest, bare_solo):
+        assert _update(api, bare_guest["id"], stage="booked").json()["card"]["stage"] == "booked"
+        assert _update(api, bare_guest["id"], stage="recorded").json()["card"]["stage"] == "recorded"
+        assert _update(api, bare_solo["id"], stage="recorded").json()["card"]["stage"] == "recorded"
 
-    def test_the_reason_differs_when_no_options_exist(self, api, bare_guest):
-        r = _update(api, bare_guest["id"], stage="booked")
-        assert r.status_code == 409
-        assert "has no title options yet" in r.json()["detail"]
-
-    def test_a_pick_lets_the_guest_card_move_and_queues_the_questions(self, api, owner_client, workspace, bare_guest):
+    def test_a_pick_is_optional_and_reaches_the_job(self, api, owner_client, workspace, bare_guest):
         _update(api, bare_guest["id"], title_plan=PLAN)
         url = reverse("review:show_pick_title", kwargs={"workspace_id": workspace.id, "card_id": bare_guest["id"]})
         r = owner_client.post(url, {"title": "The deal that never closed"})
@@ -692,18 +696,6 @@ class TestTheTitleStep:
         _update(api, bare_guest["id"], title_plan={**PLAN, "titles": [{"title": "A different title"}]})
         assert ShowCard.objects.get(id=bare_guest["id"]).picked_title == ""
 
-    def test_a_solo_card_can_reach_out_without_a_title_but_not_record(self, api, bare_solo):
-        assert _update(api, bare_solo["id"], stage="reach_out").json()["card"]["stage"] == "reach_out"
-        r = _update(api, bare_solo["id"], stage="recorded")
-        assert r.status_code == 409
-        assert "so it can't move to Recorded" in r.json()["detail"]
-
-    def test_a_drag_without_a_pick_answers_with_the_reason(self, api, owner_client, workspace, bare_guest):
-        r = _drag(owner_client, workspace, bare_guest["id"], "booked")
-        assert r.status_code == 409
-        assert r.json()["ok"] is False and "title options" in r.json()["error"]
-        assert ShowCard.objects.get(id=bare_guest["id"]).stage == "ideas"
-
     def test_the_open_card_shows_the_evidence_and_the_options(self, api, owner_client, workspace, bare_guest):
         _update(api, bare_guest["id"], title_plan=PLAN)
         url = reverse("review:show_card", kwargs={"workspace_id": workspace.id, "card_id": bare_guest["id"]})
@@ -711,7 +703,7 @@ class TestTheTitleStep:
         assert "Why buyers cut your price in diligence" in html
         assert "8,000 subscribers" in html and "4.0 times the channel" in html
         assert "https://www.youtube.com/watch?v=abc123" in html
-        assert "Pick one before you move this card to Booked" in html
+        assert "Picking one is optional" in html
 
     def test_a_card_with_no_qualifying_video_says_so(self, api, owner_client, workspace, bare_guest):
         _update(
@@ -721,3 +713,11 @@ class TestTheTitleStep:
         )
         url = reverse("review:show_card", kwargs={"workspace_id": workspace.id, "card_id": bare_guest["id"]})
         assert "No demand evidence found" in owner_client.get(url).content.decode()
+
+    def test_the_open_card_shows_the_topics_to_aim_for(self, api, owner_client, workspace, bare_guest):
+        _update(api, bare_guest["id"], title_plan=PLAN)
+        url = reverse("review:show_card", kwargs={"workspace_id": workspace.id, "card_id": bare_guest["id"]})
+        html = owner_client.get(url).content.decode()
+        assert "Topics to aim for" in html and "Selling to private equity" in html
+        assert "4.0 times its channel" in html
+        assert "No demand evidence found" in html and "Which clause surprised you?" in html

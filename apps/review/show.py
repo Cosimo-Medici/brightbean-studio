@@ -15,9 +15,9 @@ These moves queue work for the Mac:
 
 A solo card queues nothing at In conversation, Booked, or Published.
 
-A guest card can't move to **Booked**, and no card can move to **Recorded**,
-until the owner has picked a title from the card's title options (``title_plan``).
-The Mac finds topic evidence and drafts the options. Only the owner picks.
+No move is blocked for a missing title. The Mac stores a topic plan on the card
+before recording and title options after recording (``title_plan``). The owner can
+pick one title, and the pick blocks nothing. Only the owner picks.
 
 A card has one open job of a kind at a time: a second move queues nothing while
 a job of that kind is queued or claimed. A move to **Discarded** or back to
@@ -101,26 +101,6 @@ def title_options(card: ShowCard) -> list[str]:
     plan = card.title_plan if isinstance(card.title_plan, dict) else {}
     rows = plan.get("titles") if isinstance(plan.get("titles"), list) else []
     return [str(r.get("title")).strip() for r in rows if isinstance(r, dict) and str(r.get("title") or "").strip()]
-
-
-def needs_title(card: ShowCard, stage: str) -> bool:
-    """A guest card moving to Booked, or any card moving to Recorded, needs a picked title first."""
-    if stage == STAGE.RECORDED:
-        return True
-    return stage == STAGE.BOOKED and card.kind == ShowCard.Kind.GUEST
-
-
-def title_refusal(card: ShowCard, stage: str) -> str:
-    """Why the card can't move yet, in plain words. Empty when it can."""
-    if not needs_title(card, stage) or card.picked_title:
-        return ""
-    where = STAGE(stage).label
-    if title_options(card):
-        return f"Pick a title for {card.title} before you move it to {where}. Open the card and choose one of the title options."
-    return (
-        f"{card.title} has no title options yet, so it can't move to {where}. "
-        "The Mac finds topic evidence and drafts five titles. Run the title step for this card, then pick one."
-    )
 
 
 def pick_title(card: ShowCard, title: str) -> ShowCard:
@@ -260,9 +240,6 @@ def move(card: ShowCard, stage, user=None) -> ShowCard:
     with transaction.atomic():
         card = ShowCard.objects.select_for_update().get(id=card.id)
         if card.stage != stage:
-            refusal = title_refusal(card, stage)
-            if refusal:
-                raise ReviewError(refusal, status=409)
             top = (
                 ShowCard.objects.filter(workspace=card.workspace, stage=stage)
                 .exclude(id=card.id)
@@ -568,14 +545,30 @@ def title_view(card: ShowCard) -> dict:
             )
     thumbs = [_text(r.get("text")) for r in _rows(plan.get("thumbnail_texts")) if _text(r.get("text"))]
     checked = bool(evidence)
+    topics = []
+    for row in _rows(plan.get("topics")):
+        label = _text(row.get("label"))
+        if label:
+            ratio = _text(row.get("evidence_ratio"))
+            topics.append(
+                {
+                    "label": label,
+                    "why": _text(row.get("why_viewers_click")),
+                    "question": _text(row.get("opening_question")),
+                    "evidence_title": _text(row.get("evidence_title")),
+                    "evidence_url": row.get("evidence_url") if _is_web_url(row.get("evidence_url")) else "",
+                    "ratio": ratio,
+                    "has_evidence": bool(ratio),
+                }
+            )
     return {
+        "topics": topics,
         "checked": checked,
         "no_evidence": checked and not videos,
         "videos": videos,
         "titles": titles,
         "thumbnail_texts": thumbs,
         "picked": card.picked_title,
-        "needs_pick": bool(titles) and not card.picked_title,
     }
 
 

@@ -36,12 +36,33 @@
         {% endif %}
 
         {% with tv=view.title_view %}
-        {% if tv.checked or tv.titles %}
+        {% if tv.checked or tv.titles or tv.topics %}
+        {% if tv.topics %}
+        <div class="show-section show-topics">
+            <h3>Topics to aim for</h3>
+            <p class="text-xs text-stone-500 mb-2">A plan for the conversation. It is guidance only. If the conversation goes another way, the titles come from what you said.</p>
+            <ol>
+                {% for t in tv.topics %}
+                <li class="mb-2">
+                    <span class="font-semibold">{{ t.label }}</span>
+                    <span class="block text-xs text-stone-600">{{ t.why }}</span>
+                    {% if t.has_evidence %}
+                    <span class="block text-xs text-stone-500">Evidence: {% if t.evidence_url %}<a href="{{ t.evidence_url }}" target="_blank" rel="noopener noreferrer">{{ t.evidence_title }}</a>{% else %}{{ t.evidence_title }}{% endif %}, {{ t.ratio }} times its channel's median.</span>
+                    {% else %}
+                    <span class="block text-xs text-stone-500">No demand evidence found</span>
+                    {% endif %}
+                    {% if t.question %}<span class="block text-xs text-stone-600">Opening question: {{ t.question }}</span>{% endif %}
+                </li>
+                {% endfor %}
+            </ol>
+        </div>
+        {% endif %}
+        {% if tv.titles or not tv.topics %}
         <div class="show-section show-titles">
-            <h3>Title for the video</h3>
+            <h3>Titles from the recording</h3>
             {% if tv.titles %}
             <p class="text-xs text-stone-500 mb-2">
-                {% if tv.picked %}Picked. Press the picked title again to clear it.{% else %}Pick one before you move this card to {% if view.card.kind == "guest" %}Booked{% else %}Recorded{% endif %}. The first 30 seconds of the video must deliver the title's promise.{% endif %}
+                {% if tv.picked %}Picked. Press the picked title again to clear it.{% else %}Picking one is optional. It blocks nothing.{% endif %}
             </p>
             <ul>
                 {% for t in tv.titles %}
@@ -63,9 +84,10 @@
             {% elif tv.no_evidence %}
             <p>No demand evidence found. The Mac found no video on this topic with views at 3 times its channel's median or more.</p>
             {% else %}
-            <p>The Mac has found topic evidence and has not drafted titles yet.</p>
+            <p>The Mac drafts titles after the episode is recorded, from what the conversation covered.</p>
             {% endif %}
         </div>
+        {% endif %}
         {% if tv.videos %}
         <div class="show-section show-evidence">
             <h3>Topic evidence</h3>
