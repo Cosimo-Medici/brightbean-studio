@@ -40,6 +40,8 @@ urlpatterns = [
     path("control/", views.control_page, name="control"),
     path("control/live/", views.control_live, name="control_live"),
     path("control/stall/", views.control_stall, name="control_stall"),
+    path("control/goal-target/", views.control_goal_target, name="control_goal_target"),
+    path("control/test/", views.control_test, name="control_test"),
     path("chat/live/", views.chat_live, name="chat_live"),
     path("chat/send/", views.chat_send, name="chat_send"),
 ]

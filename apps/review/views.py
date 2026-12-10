@@ -863,7 +863,7 @@ def show_move(request, workspace_id, card_id):
 
 
 # ---------------------------------------------------------------------------
-# Control center: the Mac's snapshot of marketing and sales, and the hub's own content counts. Read only.
+# Control center: the Mac's snapshot of marketing and sales, and the hub's own content counts. The owner changes stalls, goal targets, and tests here.
 # ---------------------------------------------------------------------------
 
 
@@ -893,6 +893,34 @@ def control_stall(request, workspace_id):
             "note": "Saving to your Mac" if req.status == "pending" else "Saved",
         }
     )
+
+
+@login_required
+@require_permission("create_posts")
+@require_POST
+def control_goal_target(request, workspace_id):
+    """The Change target control on a goal row saves here. The change waits as a request until the Mac applies it."""
+    workspace = _workspace(request, workspace_id)
+    try:
+        req = control.create_goal_target_request(workspace, request.user, request.POST)
+    except ReviewError as exc:
+        return JsonResponse({"ok": False, "error": str(exc)}, status=exc.status)
+    if req is None:
+        return JsonResponse({"ok": True, "id": None, "status": "unchanged", "note": "No change"})
+    return JsonResponse({"ok": True, "id": str(req.id), "status": req.status, "note": "Saving to your Mac"})
+
+
+@login_required
+@require_permission("create_posts")
+@require_POST
+def control_test(request, workspace_id):
+    """Approve, Drop, and Keep on a test save here. The press waits as a request until the Mac applies it."""
+    workspace = _workspace(request, workspace_id)
+    try:
+        req = control.create_test_request(workspace, request.user, request.POST)
+    except ReviewError as exc:
+        return JsonResponse({"ok": False, "error": str(exc)}, status=exc.status)
+    return JsonResponse({"ok": True, "id": str(req.id), "status": req.status, "note": "Saving to your Mac"})
 
 
 @login_required

@@ -50,6 +50,28 @@
     .stall-status.is-saved { color: #166534; }
     .stall-status.is-pending { color: #92400E; }
     .stall-status.is-rejected, .stall-status.is-error { color: #991B1B; }
+    .goal-target-cell { min-width: 220px; }
+    .goal-edit { margin-top: 6px; }
+    .goal-edit > summary { cursor: pointer; font-size: 12px; font-weight: 600; color: #44403C; }
+    .goal-editor { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding: 8px; border: 1px solid #E7E5E4; border-radius: 8px; background: #FAFAF9; }
+    .goal-measure { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 12px; color: #57534E; }
+    .goal-measure-label { font-weight: 600; color: #292524; min-width: 90px; }
+    .goal-measure label { display: inline-flex; align-items: center; gap: 4px; }
+    .goal-measure input { width: 84px; font-size: 13px; padding: 3px 6px; border: 1px solid #D6D3D1; border-radius: 6px; background: #fff; color: #292524; text-align: right; }
+    .test-card { background: #fff; border: 1px solid #E7E5E4; border-radius: 10px; padding: 14px 16px; margin-bottom: 10px; }
+    .test-card h3 { font-size: 15px; font-weight: 700; color: #1C1917; margin: 0 0 4px; }
+    .test-hypothesis { font-size: 14px; color: #292524; margin: 0 0 8px; }
+    .test-facts { display: grid; grid-template-columns: 190px 1fr; gap: 4px 14px; font-size: 13px; margin: 0; }
+    .test-facts dt { color: #78716C; }
+    .test-facts dd { margin: 0; color: #292524; }
+    .control-flag.is-running { background: #DCFCE7; color: #166534; border-color: #86EFAC; }
+    .test-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid #F5F5F4; }
+    .test-action { display: flex; align-items: center; gap: 12px; font-size: 13px; color: #57534E; }
+    .test-button { font-size: 13px; font-weight: 600; padding: 6px 16px; border-radius: 8px; border: 1px solid #D6D3D1; background: #fff; color: #292524; cursor: pointer; min-width: 92px; }
+    .test-button:hover { background: #F5F5F4; }
+    .test-button.is-primary { background: #1C1917; border-color: #1C1917; color: #fff; }
+    .test-button.is-primary:hover { background: #292524; }
+    .test-button:disabled { opacity: .5; cursor: default; }
 </style>
 {% endblock %}
 
@@ -59,7 +81,7 @@
         <h1 class="text-2xl font-semibold text-stone-900 pb-4" style="letter-spacing: -0.01em;">Control center</h1>
     </div>
     <div class="px-6 pt-4 pb-12 control-wrap">
-        <p class="text-sm text-stone-600">Marketing and sales on one page. Your Mac posts a snapshot every five minutes. This page reports, and it sends, posts, and schedules nothing. The one thing you change here is why a prospect stalled.</p>
+        <p class="text-sm text-stone-600">Marketing and sales on one page. Your Mac posts a snapshot every five minutes. This page sends, posts, and schedules nothing. You change three things here: why a prospect stalled, a goal's target, and the state of a test. Each change waits for your Mac to apply it.</p>
         {% include "review/partials/control_body.html" %}
     </div>
 </div>
@@ -88,13 +110,16 @@
     })();
 </script>
 <script nonce="{{ request.csp_nonce }}">
-    // Autosaves the stall editor on each prospect row. There is no Save button: a change saves when you pick a reason or a
-    // date, and a moment after you stop typing. The page poll never replaces the editor while you are in it.
+    // Autosaves the stall editor on each prospect row and the Change target control on each goal row. There is no Save button: a
+    // change saves when you pick a value or leave a field, and a moment after you stop typing in the stall text. Approve, Drop, and
+    // Keep on a test are decisions, so they are buttons. The page poll never replaces a control while you are in it.
     (function () {
         var timers = new WeakMap();
         var inflight = 0;
         var idleOpen = null;
+        var goalsOpen = null;
         function editorOf(el) { return el && el.closest ? el.closest('[data-stall-editor]') : null; }
+        function goalEditorOf(el) { return el && el.closest ? el.closest('[data-goal-editor]') : null; }
         function status(ed, text, cls) {
             var s = ed.querySelector('[data-stall-status]');
             s.textContent = text;
@@ -102,6 +127,10 @@
         }
         function field(ed, name) { return ed.querySelector('[name=' + name + ']'); }
         function csrf() { var t = document.querySelector('[name=csrfmiddlewaretoken]'); return t ? t.value : ''; }
+        function post(url, body) {
+            return fetch(url, {method: 'POST', body: body, credentials: 'same-origin', headers: {'X-CSRFToken': csrf()}})
+                .then(function (r) { return r.json().then(function (j) { return {ok: r.ok, body: j}; }); });
+        }
         function send(ed) {
             var body = new FormData();
             body.append('firm_id', ed.getAttribute('data-firm-id'));
@@ -111,8 +140,7 @@
             status(ed, 'Saving to your Mac', 'pending');
             inflight += 1;
             var url = ed.closest('[data-stall-url]').getAttribute('data-stall-url');
-            fetch(url, {method: 'POST', body: body, credentials: 'same-origin', headers: {'X-CSRFToken': csrf()}})
-                .then(function (r) { return r.json().then(function (j) { return {ok: r.ok, body: j}; }); })
+            post(url, body)
                 .then(function (res) {
                     if (ed.getAttribute('data-stamp') !== stamp) return;
                     if (res.ok && res.body.ok) status(ed, res.body.note, 'pending');
@@ -126,7 +154,60 @@
             field(ed, 'revisit_date').disabled = off;
             field(ed, 'next_step').disabled = off;
         }
+        function goalStatus(ed, text, cls) {
+            var s = ed.querySelector('[data-goal-status]');
+            s.textContent = text;
+            s.className = 'stall-status' + (cls ? ' is-' + cls : '');
+        }
+        function sendGoal(ed, measureEl) {
+            var body = new FormData();
+            body.append('goal_key', ed.getAttribute('data-goal-key'));
+            body.append('measure', measureEl.getAttribute('data-measure'));
+            measureEl.querySelectorAll('input').forEach(function (i) { body.append(i.name, i.value); });
+            var stamp = String(Date.now()) + Math.random();
+            ed.setAttribute('data-stamp', stamp);
+            goalStatus(ed, 'Saving to your Mac', 'pending');
+            inflight += 1;
+            post(ed.closest('[data-goal-url]').getAttribute('data-goal-url'), body)
+                .then(function (res) {
+                    if (ed.getAttribute('data-stamp') !== stamp) return;
+                    if (res.ok && res.body.ok) goalStatus(ed, res.body.note, res.body.status === 'unchanged' ? '' : 'pending');
+                    else goalStatus(ed, (res.body && res.body.error) || 'This change was not saved.', 'error');
+                })
+                .catch(function () { if (ed.getAttribute('data-stamp') === stamp) goalStatus(ed, 'This change was not saved. Check your connection.', 'error'); })
+                .then(function () { inflight -= 1; });
+        }
+        function pressTest(btn) {
+            var box = btn.closest('[data-test-actions]');
+            var note = box.querySelector('[data-test-status-note]');
+            var body = new FormData();
+            body.append('test_key', box.getAttribute('data-test-key'));
+            body.append('action', btn.getAttribute('data-test-action'));
+            box.querySelectorAll('button').forEach(function (b) { b.disabled = true; });
+            note.textContent = 'Saving to your Mac';
+            note.className = 'stall-status is-pending';
+            inflight += 1;
+            post(btn.closest('[data-test-url]').getAttribute('data-test-url'), body)
+                .then(function (res) {
+                    if (res.ok && res.body.ok) { note.textContent = res.body.note; note.className = 'stall-status is-pending'; return; }
+                    note.textContent = (res.body && res.body.error) || 'This was not saved.';
+                    note.className = 'stall-status is-error';
+                    box.querySelectorAll('button').forEach(function (b) { b.disabled = false; });
+                })
+                .catch(function () {
+                    note.textContent = 'This was not saved. Check your connection.';
+                    note.className = 'stall-status is-error';
+                    box.querySelectorAll('button').forEach(function (b) { b.disabled = false; });
+                })
+                .then(function () { inflight -= 1; });
+        }
+        document.addEventListener('click', function (e) {
+            var btn = e.target.closest ? e.target.closest('[data-test-action]') : null;
+            if (btn && !btn.disabled) pressTest(btn);
+        });
         document.addEventListener('change', function (e) {
+            var g = goalEditorOf(e.target);
+            if (g) { sendGoal(g, e.target.closest('[data-measure]')); return; }
             var ed = editorOf(e.target);
             if (!ed) return;
             clearTimeout(timers.get(ed));
@@ -142,15 +223,24 @@
         });
         document.body.addEventListener('htmx:beforeSwap', function (e) {
             if (!e.detail.target || e.detail.target.id !== 'control-body') return;
-            if (inflight > 0 || editorOf(document.activeElement)) { e.detail.shouldSwap = false; return; }
+            if (inflight > 0 || editorOf(document.activeElement) || goalEditorOf(document.activeElement)) { e.detail.shouldSwap = false; return; }
             var d = document.querySelector('[data-idle-group]');
             idleOpen = d ? d.open : null;
+            goalsOpen = Array.prototype.map.call(document.querySelectorAll('[data-goal-edit][open]'), function (el) { return el.getAttribute('data-goal-edit'); });
         });
         document.body.addEventListener('htmx:afterSettle', function (e) {
-            if (idleOpen === null) return;
-            var d = document.querySelector('[data-idle-group]');
-            if (d) d.open = idleOpen;
-            idleOpen = null;
+            if (idleOpen !== null) {
+                var d = document.querySelector('[data-idle-group]');
+                if (d) d.open = idleOpen;
+                idleOpen = null;
+            }
+            if (goalsOpen) {
+                goalsOpen.forEach(function (key) {
+                    var el = document.querySelector('[data-goal-edit="' + key + '"]');
+                    if (el) el.open = true;
+                });
+                goalsOpen = null;
+            }
         });
     })();
 </script>

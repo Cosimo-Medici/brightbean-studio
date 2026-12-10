@@ -56,7 +56,7 @@ answer them. Scopes:
 * ``publish_control_snapshot`` — ``POST /control/snapshot`` stores the control center snapshot the Mac builds every
   five minutes (``schemaVersion`` 1, at most 1 MB). It is the only route this scope opens, so a key with only this scope
   can post a snapshot and nothing else (EXE-298).
-* ``apply_control_requests`` — ``GET /control/requests`` lists the stall changes the owner made on the control center
+* ``apply_control_requests`` — ``GET /control/requests`` lists the changes the owner made (stall, goal target, and test) on the control center
   page and the Mac has not applied. ``POST /control/requests/{id}/result`` stores the Mac's answer, ``applied`` or
   ``rejected`` with a plain reason. These two routes are all this scope opens. A key with only the two control scopes
   can do nothing else.
@@ -1771,7 +1771,7 @@ class ControlResultIn(Schema):
 
 @router.get("/control/requests", response=dict, summary="List the control center changes the Mac has not applied")
 def control_requests_pending(request):
-    """Pending stall changes, oldest first. The Mac applies each and answers with ``/control/requests/{id}/result``."""
+    """Pending changes (kinds ``stall``, ``goal_target``, ``test_approve``, ``test_drop``, ``test_keep``), oldest first. The Mac applies each and answers with ``/control/requests/{id}/result``."""
     enforce_http_rate_limits(request, is_write=False)
     _require_any(request, "apply_control_requests")
     return {"requests": [control.request_payload(r) for r in control.pending_requests(request.api_key.workspace)]}

@@ -1,0 +1,25 @@
+{% comment %}
+The Change target control on one goal row. `g` is a goal from control._goals. Each measure with a target the Mac lets the owner change
+has a number field for each of its fields (a minimum, a maximum, or both). The control saves as the owner changes a field. It has no
+Save button. The earlier target and the day of the last change show above the fields.
+{% endcomment %}
+{% for m in g.measures %}{% if m.earlier_text %}<div class="control-note" data-goal-earlier data-measure="{{ m.id }}">Earlier target{% if g.measures|length > 1 %} for {{ m.label|lower }}{% endif %}: {{ m.earlier_text }}. Changed {{ m.earlier_day }}.</div>{% endif %}{% endfor %}
+{% if g.editable %}
+<details class="goal-edit" data-goal-edit="{{ g.key }}"{% if g.edit.state == "pending" or g.edit.state == "rejected" %} open{% endif %}>
+    <summary>Change target</summary>
+    <div class="goal-editor" data-goal-editor data-goal-key="{{ g.key }}">
+        {% for m in g.measures %}{% if m.fields %}
+        <div class="goal-measure" data-measure="{{ m.id }}">
+            {% if g.measures|length > 1 %}<span class="goal-measure-label">{{ m.label }}</span>{% endif %}
+            {% for f in m.fields %}
+            <label>{{ f.label }}
+                <input type="text" inputmode="decimal" name="{{ f.name }}" value="{{ f.value }}" autocomplete="off" aria-label="{{ f.label }} for {{ g.title }}{% if g.measures|length > 1 %}, {{ m.label }}{% endif %}">
+            </label>
+            {% endfor %}
+            <span class="control-muted">{{ m.unit_label }}</span>
+        </div>
+        {% endif %}{% endfor %}
+        <span class="stall-status{% if g.edit.state %} is-{{ g.edit.state }}{% endif %}" data-goal-status role="status">{{ g.edit.note }}</span>
+    </div>
+</details>
+{% endif %}

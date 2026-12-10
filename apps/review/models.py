@@ -1138,8 +1138,13 @@ class ControlRequest(models.Model):
 
     The hub never edits the Mac's records. It stores the change here, shows the requested value at once marked "Saving
     to your Mac", and waits. The Mac pulls pending requests with ``GET /api/v1/review/control/requests``, applies each
-    one, and reports ``applied`` or ``rejected`` (with a plain reason). ``kind`` is ``stall`` today: ``payload`` holds
-    ``reason`` (a key from ``control.STALL_REASONS``), ``revisit_date``, and ``next_step``.
+    one, and reports ``applied`` or ``rejected`` (with a plain reason). ``firm_id`` holds the subject of the request. ``kind``
+    is one of:
+
+    * ``stall``: the subject is a firm. ``payload`` holds ``reason`` (a key from ``control.STALL_REASONS``),
+      ``revisit_date``, and ``next_step``.
+    * ``goal_target`` (phase 3): the subject is a goal key. ``payload`` is ``{"changes": [{"measure": id, "min"?, "max"?}]}``.
+    * ``test_approve``, ``test_drop``, ``test_keep`` (phase 3): the subject is a test key. ``payload`` is empty.
     """
 
     class Status(models.TextChoices):

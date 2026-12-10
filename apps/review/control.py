@@ -4,6 +4,10 @@ The Mac posts one snapshot every five minutes to ``POST /api/v1/review/control/s
 for each workspace and shows the newest on the Control center page. The page reads the Content section live from the
 hub's own tables, so only the other sections depend on the snapshot.
 
+Phase 3 adds goal target changes and the test loop. Each is a ``ControlRequest`` of its own kind (``goal_target``,
+``test_approve``, ``test_drop``, ``test_keep``). The Mac applies it to its own records, so approving a test or changing a
+goal changes records on the Mac only. Nothing here sends, posts, or schedules anything.
+
 Phase 2 adds the stall record. The owner sets why a prospect stalled in an inline editor. The hub stores each change as
 a ``ControlRequest``, shows the requested value at once, and waits for the Mac. The Mac pulls pending requests,
 applies each to its own records, and reports the result. The hub never edits the Mac's records.
@@ -18,6 +22,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import re
 import uuid
 
 from django.db import transaction
@@ -56,6 +61,15 @@ STALL_LABELS = dict(STALL_REASONS)
 MAX_NEXT_STEP = 300
 MAX_PENDING = 200
 REQUEST_LIST_LIMIT = 100
+GOAL_LIMIT = 1_000_000
+DOLLAR_LIMIT = 100_000_000
+TEST_ACTIONS = {"approve": "test_approve", "drop": "test_drop", "keep": "test_keep"}
+TEST_KINDS = tuple(TEST_ACTIONS.values())
+TEST_STATUS_WORDS = {
+    "kept": "Kept",
+    "dropped": "Dropped",
+    "dropped_before_start": "Dropped before it started",
+}
 REQUIRED_SECTIONS = ("needsAttention", "goals", "funnel", "prospects", "tests", "freshness")
 
 
@@ -190,10 +204,10 @@ def record_result(workspace, request_id, status, reason="", *, now: dt.datetime 
     return req
 
 
-def latest_requests(workspace) -> dict[str, ControlRequest]:
-    """The newest stall request for each firm."""
+def latest_requests(workspace, kinds: tuple[str, ...] = ("stall",)) -> dict[str, ControlRequest]:
+    """The newest request of the given kinds for each subject (a firm, a goal, or a test)."""
     rows = (
-        ControlRequest.objects.filter(workspace=workspace, kind="stall")
+        ControlRequest.objects.filter(workspace=workspace, kind__in=kinds)
         .order_by("firm_id", "-created_at", "-id")
         .distinct("firm_id")
     )
@@ -203,10 +217,185 @@ def latest_requests(workspace) -> dict[str, ControlRequest]:
 def _requests_signature(workspace, now: dt.datetime | None = None) -> list:
     """Changes when a request is stored or answered, and when a pending one turns old."""
     now = now or timezone.now()
-    return sorted(
-        (r.firm_id, str(r.id), r.status, r.status == "pending" and now - r.created_at > STALE_AFTER)
-        for r in latest_requests(workspace).values()
+    rows = (
+        ControlRequest.objects.filter(workspace=workspace)
+        .order_by("kind", "firm_id", "-created_at", "-id")
+        .distinct("kind", "firm_id")
     )
+    return sorted(
+        (r.kind, r.firm_id, str(r.id), r.status, r.status == "pending" and now - r.created_at > STALE_AFTER)
+        for r in rows
+    )
+
+
+# ---------------------------------------------------------------------------
+# Goal targets: the owner changes a target, and the Mac keeps the earlier one in history
+# ---------------------------------------------------------------------------
+
+
+def _pending_or_unseen(workspace, snap, kinds) -> list[ControlRequest]:
+    """Requests the newest snapshot does not carry yet: every pending one, and each applied after the snapshot was built."""
+    q = Q(status=ControlRequest.Status.PENDING)
+    if snap is not None:
+        q |= Q(status=ControlRequest.Status.APPLIED, applied_at__gt=snap.as_of)
+    return list(ControlRequest.objects.filter(q, workspace=workspace, kind__in=kinds).order_by("created_at", "id"))
+
+
+def goal_measure(snap, goal_key: str, measure_id: str) -> dict | None:
+    items = ((snap.payload if snap else {}).get("goals") or {}).get("items") or []
+    goal = next((g for g in items if isinstance(g, dict) and g.get("key") == goal_key), None)
+    if goal is None:
+        return None
+    return next((m for m in goal.get("measures") or [] if isinstance(m, dict) and m.get("id") == measure_id), None)
+
+
+def effective_target(workspace, snap, goal_key: str, measure_id: str, unseen=None) -> dict:
+    """The target the owner sees: the snapshot's value, then each request the snapshot does not carry yet."""
+    m = goal_measure(snap, goal_key, measure_id) or {}
+    out = {"min": m.get("targetMin"), "max": m.get("targetMax")}
+    for r in _pending_or_unseen(workspace, snap, ("goal_target",)) if unseen is None else unseen:
+        if r.firm_id != goal_key:
+            continue
+        for c in (r.payload or {}).get("changes") or []:
+            if c.get("measure") == measure_id:
+                for f in ("min", "max"):
+                    if f in c:
+                        out[f] = c[f]
+    return out
+
+
+def parse_target_value(raw, label: str) -> int | float:
+    """A number from what the owner typed. Raises ``ReviewError`` with a plain reason."""
+    if isinstance(raw, bool) or raw is None:
+        raise ReviewError(f"{label} needs a number.")
+    text = str(raw).strip().replace(",", "")
+    if not text:
+        raise ReviewError(f"{label} needs a number.")
+    if not re.fullmatch(r"-?\d+(\.\d+)?", text):
+        raise ReviewError(f'{label} must be a plain number such as 40 or 1,450. "{str(raw).strip()[:20]}" is not one.')
+    n = float(text)
+    if n < 0:
+        raise ReviewError(f"{label} cannot be negative.")
+    return int(n) if n.is_integer() else n
+
+
+def create_goal_target_request(workspace, user, data) -> ControlRequest | None:
+    """Validate one target change and store it as a pending request. ``data`` is the posted form.
+
+    The form holds ``goal_key``, ``measure``, and ``min`` and/or ``max``. The goal and measure must be in the newest
+    snapshot, and only the fields the snapshot marks as editable can change. Returns ``None`` when the values equal the
+    target the owner already sees, so a repeated autosave stores nothing.
+    """
+    snap = latest(workspace)
+    goal_key = str(data.get("goal_key", "")).strip()[:200]
+    measure_id = str(data.get("measure", "")).strip()[:120]
+    m = goal_measure(snap, goal_key, measure_id)
+    if m is None or not m.get("editable") or len(goal_key) > 80:
+        raise ReviewError("That target is not on this page.", 404)
+    label = str(m.get("label") or "This target")
+    unit = str(m.get("unit") or "")
+    at_most = m.get("editable") == ["max"]
+    current = effective_target(workspace, snap, goal_key, measure_id)
+    values: dict = {}
+    for field in m["editable"]:
+        if field not in data:
+            continue
+        word = f'The {"minimum" if field == "min" else "maximum"} for "{label}"'
+        n = parse_target_value(data.get(field), word)
+        if unit == "percent" and n > 100:
+            raise ReviewError(f"{word} is a percent, so it cannot pass 100.")
+        if n > (DOLLAR_LIMIT if unit.startswith("dollar") else GOAL_LIMIT):
+            raise ReviewError(f"{word} is larger than any real target. Check the number.")
+        if unit != "percent" and not unit.startswith("dollar") and not isinstance(n, int):
+            raise ReviewError(f"{word} counts {unit}, so it must be a whole number.")
+        if n == 0 and not at_most:
+            raise ReviewError(
+                f"{word} cannot be zero, because a goal with a zero target is always met. Enter a number above zero."
+            )
+        values[field] = n
+    if not values:
+        raise ReviewError("No new value was given.")
+    lo = values.get("min", current.get("min"))
+    hi = values.get("max", current.get("max"))
+    if not at_most and lo is not None and hi is not None and lo > hi:
+        raise ReviewError(f'The minimum for "{label}" ({lo}) cannot be above its maximum ({hi}).')
+    changed = {f: v for f, v in values.items() if current.get(f) != v}
+    if not changed:
+        return None
+    payload = {"changes": [{"measure": measure_id, **changed}]}
+    with transaction.atomic():
+        pending = ControlRequest.objects.filter(
+            workspace=workspace, kind="goal_target", status=ControlRequest.Status.PENDING
+        ).order_by("-created_at")
+        newest = pending.filter(firm_id=goal_key).first()
+        if newest is not None and newest.payload == payload:
+            return newest
+        if pending.count() >= MAX_PENDING:
+            raise ReviewError("Your Mac has 200 changes waiting. Wait for it to catch up.", 429)
+        return ControlRequest.objects.create(
+            workspace=workspace, kind="goal_target", firm_id=goal_key, payload=payload, created_by=user
+        )
+
+
+# ---------------------------------------------------------------------------
+# Tests: Approve, Drop, and Keep are decisions, so each is a request the Mac applies
+# ---------------------------------------------------------------------------
+
+
+def _snapshot_test(snap, key: str) -> tuple[str | None, dict | None]:
+    t = ((snap.payload if snap else {}).get("tests")) or {}
+    for slot in ("proposed", "running"):
+        v = t.get(slot)
+        if isinstance(v, dict) and v.get("key") == key:
+            return slot, v
+    for v in t.get("finished") or []:
+        if isinstance(v, dict) and v.get("key") == key:
+            return "finished", v
+    return None, None
+
+
+def create_test_request(workspace, user, data) -> ControlRequest:
+    """Validate one Approve, Drop, or Keep press and store it as a pending request. ``data`` is the posted form.
+
+    Approve needs the proposed test. Drop needs the proposed test, or the running test once it has reached its end date.
+    Keep needs the running test once it has reached its end date. A press that equals the request already waiting for
+    that test returns that request. Any other press for a test with a request waiting is refused.
+    """
+    snap = latest(workspace)
+    key = str(data.get("test_key", "")).strip()[:200]
+    action = str(data.get("action", "")).strip()
+    if action not in TEST_ACTIONS:
+        raise ReviewError("Pick Approve, Drop, or Keep.")
+    slot, test = _snapshot_test(snap, key)
+    if test is None or len(key) > 80:
+        raise ReviewError("That test is not on this page.", 404)
+    ended = bool(test.get("ended"))
+    allowed = {
+        "approve": slot == "proposed",
+        "drop": slot == "proposed" or (slot == "running" and ended),
+        "keep": slot == "running" and ended,
+    }[action]
+    if not allowed:
+        raise ReviewError(
+            {
+                "approve": "Only a proposed test can be approved.",
+                "drop": "A test can be dropped when it is proposed, or when it reaches its end date.",
+                "keep": "A test can be kept when it reaches its end date.",
+            }[action]
+        )
+    kind = TEST_ACTIONS[action]
+    with transaction.atomic():
+        pending = ControlRequest.objects.filter(
+            workspace=workspace, kind__in=TEST_KINDS, status=ControlRequest.Status.PENDING
+        ).order_by("-created_at")
+        waiting = pending.filter(firm_id=key).first()
+        if waiting is not None:
+            if waiting.kind == kind:
+                return waiting
+            raise ReviewError("A change to this test is already waiting for your Mac.", 409)
+        if pending.count() >= MAX_PENDING:
+            raise ReviewError("Your Mac has 200 changes waiting. Wait for it to catch up.", 429)
+        return ControlRequest.objects.create(workspace=workspace, kind=kind, firm_id=key, payload={}, created_by=user)
 
 
 # ---------------------------------------------------------------------------
@@ -330,9 +519,75 @@ def _funnel(payload) -> dict:
     }
 
 
-def _goals(payload) -> dict:
+def _num(v) -> str:
+    """A target for an input box: 25, 0.1, or an empty string."""
+    if isinstance(v, bool) or not isinstance(v, int | float):
+        return ""
+    return str(int(v)) if float(v).is_integer() else str(v)
+
+
+def _request_state(req: ControlRequest | None, snap, now: dt.datetime) -> dict:
+    """The words beside a goal or test control. A pending request reads Saving to your Mac. A rejected one says why."""
+    if req is None:
+        return {"state": "", "note": ""}
+    if req.status == ControlRequest.Status.PENDING:
+        note = "Saving to your Mac"
+        if now - req.created_at > STALE_AFTER:
+            note = f"Waiting for your Mac. It has not picked this up for {age_words(now - req.created_at).removesuffix(' ago')}."
+        return {"state": "pending", "note": note}
+    if req.status == ControlRequest.Status.APPLIED:
+        return {"state": "saved", "note": "Saved"}
+    return {"state": "rejected", "note": f"Your Mac did not save this change. {req.error}".strip()}
+
+
+def _goal_measure_view(m: dict, goal_key: str, workspace, snap, today: dt.date, unseen) -> dict:
+    """One measure with its change control: the fields the Mac allows, each holding the target the owner sees."""
+    fields = [f for f in (m.get("editable") or []) if f in ("min", "max")]
+    eff = effective_target(workspace, snap, goal_key, str(m.get("id") or ""), unseen) if fields and m.get("id") else {}
+    earlier = m.get("earlier") if isinstance(m.get("earlier"), dict) else None
+    return {
+        **m,
+        "fields": [
+            {
+                "name": f,
+                "label": "Maximum" if f == "max" else ("Minimum" if "max" in fields else "Target"),
+                "value": _num(eff.get(f)),
+            }
+            for f in fields
+        ],
+        "unit_label": str(m.get("unit") or ""),
+        "earlier_text": earlier.get("text") if earlier else "",
+        "earlier_day": _day(earlier["changedOn"], today) if earlier and earlier.get("changedOn") else "",
+    }
+
+
+def _goals(payload, workspace=None, snap=None, now: dt.datetime | None = None) -> dict:
     g = payload.get("goals") or {}
-    items = g.get("items") or []
+    now = now or timezone.now()
+    today = now.astimezone(POSTING_ZONE).date()
+    requests = latest_requests(workspace, ("goal_target",)) if workspace is not None else {}
+    unseen = _pending_or_unseen(workspace, snap, ("goal_target",)) if workspace is not None else []
+    items = []
+    for i in g.get("items") or []:
+        if not isinstance(i, dict):
+            continue
+        key = str(i.get("key") or "")
+        measures = [
+            _goal_measure_view(m, key, workspace, snap, today, unseen)
+            for m in i.get("measures") or []
+            if isinstance(m, dict)
+        ]
+        edit = _request_state(requests.get(key), snap, now) if key in requests else {"state": "", "note": ""}
+        items.append(
+            {
+                **i,
+                "measures": measures,
+                "editable": any(m["fields"] for m in measures),
+                "edit": edit,
+                "earlier_target": i.get("earlierTarget") or "",
+                "changed_on": _day(i["targetChangedOn"], today) if i.get("targetChangedOn") else "",
+            }
+        )
     behind = [i for i in items if i.get("state") == "behind"]
     rest = [i for i in items if i.get("state") != "behind"]
     return {"count": len(items), "behind": behind, "rest": rest}
@@ -430,8 +685,55 @@ def _prospects(payload, today: dt.date, workspace=None, snap=None, now: dt.datet
     }
 
 
-def _tests(payload, today: dt.date) -> dict:
+def _test_view(t: dict, today: dt.date) -> dict:
+    """One test as the page shows it. The snapshot supplies plain text. The page adds the dates and the outcome words."""
+    status = t.get("status")
+    outcome = t.get("outcome")
+    outcome_key = "dropped_before_start" if status == "dropped_before_start" else outcome
+    return {
+        **t,
+        "start_text": _day(t["windowStart"], today) if t.get("windowStart") else "",
+        "end_text": _day(t["windowEnd"], today) if t.get("windowEnd") else "",
+        "decided_text": _day(t["decidedOn"], today) if t.get("decidedOn") else "",
+        "outcome_text": TEST_STATUS_WORDS.get(outcome_key, ""),
+        "days_left_text": (
+            "Ends today" if t.get("daysLeft") == 0 else f"{t['daysLeft']} day{'s' if t['daysLeft'] != 1 else ''} left"
+        )
+        if t.get("daysLeft") is not None
+        else "",
+        "recommendation_action": (t.get("recommendation") or {}).get("action"),
+        "recommendation_text": (t.get("recommendation") or {}).get("text") or "",
+    }
+
+
+def _test_buttons(t: dict, slot: str, req: ControlRequest | None, snap, now: dt.datetime) -> dict:
+    """Which buttons a test shows. A request that waits, or that the newest snapshot does not carry yet, hides them."""
+    state = _request_state(req, snap, now)
+    unseen = (
+        req is not None
+        and req.status == ControlRequest.Status.APPLIED
+        and snap is not None
+        and req.applied_at is not None
+        and snap.as_of < req.applied_at
+    )
+    if unseen:
+        state = {
+            "state": "saved",
+            "note": "Saved. This page shows the new state when your Mac posts its next snapshot.",
+        }
+    busy = (req is not None and req.status == ControlRequest.Status.PENDING) or unseen
+    ended = bool(t.get("ended"))
+    return {
+        **state,
+        "approve": slot == "proposed" and not busy,
+        "drop": (slot == "proposed" or (slot == "running" and ended)) and not busy,
+        "keep": slot == "running" and ended and not busy,
+    }
+
+
+def _tests(payload, today: dt.date, workspace=None, snap=None, now: dt.datetime | None = None) -> dict:
     t = payload.get("tests") or {}
+    now = now or timezone.now()
     decisions = []
     for d in t.get("decisions") or []:
         decisions.append(
@@ -443,7 +745,23 @@ def _tests(payload, today: dt.date) -> dict:
                 "due": bool(d.get("due")),
             }
         )
-    return {"experiments": t.get("experiments") or [], "decisions": decisions}
+    requests = latest_requests(workspace, TEST_KINDS) if workspace is not None else {}
+
+    def slot(name):
+        v = t.get(name)
+        if not isinstance(v, dict) or not v.get("key"):
+            return None
+        return {**_test_view(v, today), "buttons": _test_buttons(v, name, requests.get(v["key"]), snap, now)}
+
+    finished = [_test_view(v, today) for v in t.get("finished") or [] if isinstance(v, dict)]
+    return {
+        "experiments": t.get("experiments") or [],
+        "decisions": decisions,
+        "proposed": slot("proposed"),
+        "running": slot("running"),
+        "finished": finished,
+        "has_loop": any(k in t for k in ("proposed", "running", "finished")),
+    }
 
 
 def _freshness(payload) -> list[dict]:
@@ -495,11 +813,11 @@ def page_context(workspace, now: dt.datetime | None = None) -> dict:
             "stale": stale,
             "stale_sections": _freshness(payload),
             "attention": payload.get("needsAttention") or {},
-            "goals": _goals(payload),
+            "goals": _goals(payload, workspace, snap, now),
             "funnel": _funnel(payload),
             "prospects": _prospects(payload, today, workspace, snap, now),
             "stall_reasons": STALL_REASONS,
-            "tests": _tests(payload, today),
+            "tests": _tests(payload, today, workspace, snap, now),
             "section_state": {k: (payload.get("freshness") or {}).get(k) or {} for k in SECTION_NAMES},
         }
     )

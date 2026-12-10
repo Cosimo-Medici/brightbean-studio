@@ -41,6 +41,7 @@ Every figure is a value or the words "Not known yet" with a reason in the toolti
 
     <section class="control-section" data-control-section="goals" aria-labelledby="control-goals">
         <h2 id="control-goals">Goals behind pace <small>{{ goals.behind|length }} of {{ goals.count }} goals, furthest behind first</small></h2>
+        <div data-goal-url="{% url 'review:control_goal_target' workspace_id=workspace.id %}">
         {% if goals.behind %}
         <div class="control-scroll">
         <table class="control-table" data-control-goals>
@@ -50,7 +51,7 @@ Every figure is a value or the words "Not known yet" with a reason in the toolti
             <tr data-goal="{{ g.key }}">
                 <td class="num">{{ g.rank }}</td>
                 <td><strong>{{ g.title }}</strong><div class="control-muted" style="font-size:12px">{{ g.audience }}</div></td>
-                <td>{% for m in g.measures %}<div class="control-line">{% if g.measures|length > 1 %}<span class="control-muted">{{ m.label }}:</span> {% endif %}{{ m.target }}</div>{% endfor %}</td>
+                <td class="goal-target-cell">{% for m in g.measures %}<div class="control-line" data-goal-target>{% if g.measures|length > 1 %}<span class="control-muted">{{ m.label }}:</span> {% endif %}{{ m.target }}</div>{% endfor %}{% include "review/partials/control_goal_edit.html" %}</td>
                 <td>{% for m in g.measures %}<div class="control-line">{% if g.measures|length > 1 %}<span class="control-muted">{{ m.label }}:</span> {% endif %}{% if m.current == "Not known yet" %}<span class="control-unknown">Not known yet</span>{% else %}{{ m.current }}{% endif %}</div>{% endfor %}</td>
                 <td>{% for m in g.measures %}<div class="control-line">{% if g.measures|length > 1 %}<span class="control-muted">{{ m.label }}:</span> {% endif %}{% if m.onPace == "Not known yet" %}<span class="control-unknown">Not known yet</span>{% else %}{{ m.onPace }}{% endif %}</div>{% endfor %}</td>
                 <td>{% for m in g.measures %}<div class="control-line{% if m.state == 'behind' %} control-behind{% endif %}">{% if g.measures|length > 1 %}<span class="control-muted" style="font-weight:400">{{ m.label }}:</span> {% endif %}{{ m.gap }}</div>{% endfor %}</td>
@@ -66,13 +67,14 @@ Every figure is a value or the words "Not known yet" with a reason in the toolti
         <h3 class="text-sm font-semibold text-stone-800 mt-4 mb-2">Other goals ({{ goals.rest|length }})</h3>
         <div class="control-scroll">
         <table class="control-table" data-control-other-goals>
-            <thead><tr><th class="num">#</th><th>Goal</th><th>Status</th><th>So far</th></tr></thead>
+            <thead><tr><th class="num">#</th><th>Goal</th><th>Status</th><th>Target</th><th>So far</th></tr></thead>
             <tbody>
             {% for g in goals.rest %}
             <tr data-goal="{{ g.key }}">
                 <td class="num">{{ g.rank }}</td>
                 <td>{{ g.title }}</td>
                 <td>{% if g.state == "unknown" %}<span class="control-unknown">Not known yet</span>{% else %}{{ g.stateLabel }}{% endif %}</td>
+                <td class="goal-target-cell">{% for m in g.measures %}<div class="control-line" data-goal-target>{% if g.measures|length > 1 %}<span class="control-muted">{{ m.label }}:</span> {% endif %}{{ m.target }}</div>{% endfor %}{% include "review/partials/control_goal_edit.html" %}</td>
                 <td>{% for m in g.measures %}<div class="control-line">{% if g.measures|length > 1 %}<span class="control-muted">{{ m.label }}:</span> {% endif %}{% if m.current == "Not known yet" %}<span class="control-unknown" title="{{ m.reason }}">Not known yet</span>{% else %}{{ m.current }}{% endif %}</div>{% endfor %}</td>
             </tr>
             {% endfor %}
@@ -81,6 +83,8 @@ Every figure is a value or the words "Not known yet" with a reason in the toolti
         </div>
         {% endif %}
         {% if section_state.goals.stale %}<p class="control-note">{{ section_state.goals.reason }}</p>{% endif %}
+        <p class="control-note">Change target saves as you edit. Your Mac keeps the earlier target and applies the new one the next time it posts a snapshot, usually within five minutes. Your change counts as your confirmation.</p>
+        </div>
     </section>
 
     <section class="control-section" data-control-section="funnel" aria-labelledby="control-funnel">
@@ -200,9 +204,33 @@ Every figure is a value or the words "Not known yet" with a reason in the toolti
     </section>
 
     {% if snapshot %}
-    <section class="control-section" data-control-section="tests" aria-labelledby="control-tests">
+    <section class="control-section" data-control-section="tests" aria-labelledby="control-tests" data-test-url="{% url 'review:control_test' workspace_id=workspace.id %}">
         <h2 id="control-tests">Tests in progress</h2>
-        {% if tests.experiments %}
+        {% if tests.proposed %}
+        <h3 class="text-sm font-semibold text-stone-800 mt-2 mb-2">Proposed test</h3>
+        {% include "review/partials/control_tests.html" with t=tests.proposed slot="proposed" %}
+        {% endif %}
+        {% if tests.running %}
+        <h3 class="text-sm font-semibold text-stone-800 mt-4 mb-2">Running test</h3>
+        {% include "review/partials/control_tests.html" with t=tests.running slot="running" %}
+        {% endif %}
+        {% if not tests.proposed and not tests.running %}
+        <div class="control-empty" data-control-no-test>No test is running. The manager proposes one at a time. You approve a test before it starts.</div>
+        {% endif %}
+        {% if tests.finished %}
+        <h3 class="text-sm font-semibold text-stone-800 mt-4 mb-2">Finished tests ({{ tests.finished|length }})</h3>
+        <div class="control-scroll">
+        <table class="control-table" data-control-finished>
+            <thead><tr><th>Test</th><th>Outcome</th><th>Deciding number</th><th>Result</th><th>Decided</th></tr></thead>
+            <tbody>
+            {% for f in tests.finished %}
+            <tr data-test="{{ f.key }}"><td><strong>{{ f.title }}</strong><div class="control-muted" style="font-size:12px">{{ f.hypothesis }}</div></td><td>{{ f.outcome_text }}{% if f.stoppedEarly %} <span class="control-muted">(stopped early)</span>{% endif %}</td><td>{{ f.decidingNumber }}</td><td>{% if f.current.text %}{{ f.current.text }} against a baseline of {{ f.baseline.text }}{% else %}<span class="control-muted">None. The test did not start.</span>{% endif %}</td><td style="white-space:nowrap">{{ f.decided_text }}</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        </div>
+        {% endif %}
+        {% if not tests.has_loop and tests.experiments %}
         <div class="control-scroll">
         <table class="control-table" data-control-tests>
             <thead><tr><th>Test</th><th>Goal</th><th>Status</th><th>Window</th><th>Next decision</th></tr></thead>
@@ -213,8 +241,6 @@ Every figure is a value or the words "Not known yet" with a reason in the toolti
             </tbody>
         </table>
         </div>
-        {% else %}
-        <div class="control-empty" data-control-no-test>No test is running. The manager proposes one at a time.</div>
         {% endif %}
         {% if tests.decisions %}
         <h3 class="text-sm font-semibold text-stone-800 mt-4 mb-2">Recent decisions ({{ tests.decisions|length }})</h3>
