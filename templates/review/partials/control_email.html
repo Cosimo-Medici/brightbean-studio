@@ -54,35 +54,47 @@ resumes, approves, or schedules. Every figure comes from the snapshot's email se
                 </li>
                 {% for g in e.groups %}
                 <li class="cc-gr-row" data-group="{{ g.key }}">
-                    <span class="cc-gr-name" tabindex="0" data-tip="{{ g.label }}"><span>{{ g.name }}</span>{% if g.sub %}<span class="cc-gr-sub">{{ g.sub }}</span>{% endif %}</span>
+                    <span class="cc-gr-name"><span class="cc-gr-title">{{ g.name }}</span>{% if g.sub %}<span class="cc-gr-sub">{{ g.sub }}</span>{% endif %}{% if g.show_code %}<span class="cc-gr-sub cc-gr-code">{{ g.code }}</span>{% endif %}</span>
                     <span class="num" data-label="First emails">{{ g.emails }}</span>
                     <span class="num" data-label="Follow-ups">{{ g.follow_ups }}</span>
                     <span class="num" data-label="Replies">{{ g.replies }}</span>
-                    <span class="cc-gr-rate">{% include "review/partials/control_bullet.html" with m=g.bullet size="sm" %}<span class="num">{{ g.rate }}</span></span>
+                    <span class="cc-gr-rate"><span class="cc-gr-rate-label">Reply rate</span>{% include "review/partials/control_bullet.html" with m=g.bullet size="sm" %}<span class="num">{{ g.rate }}</span></span>
                     <span class="num" data-label="Meetings">{{ g.meetings }}</span>
-                    <span><span tabindex="0"{% if g.why %} data-tip="Below target: {{ g.why }}"{% endif %}>{% include "review/partials/control_chip.html" with tone=g.tone word=g.word %}</span></span>
+                    <span class="cc-gr-verdict"><span tabindex="0"{% if g.why %} data-tip="Below target: {{ g.why }}"{% endif %}>{% include "review/partials/control_chip.html" with tone=g.tone word=g.word %}</span></span>
                 </li>
                 {% endfor %}
             </ul>
             </div>
+            {% if e.follow_up_totals %}
+            <p class="cc-gr-total cc-muted" data-email-followup-total>Follow-ups sent: {{ e.follow_up_totals.in_groups }} to Version 1 and Version 2{% if e.follow_up_totals.show_other %}, {{ e.follow_up_totals.other }} from other sending addresses{% endif %}, {{ e.follow_up_totals.all }} in all.</p>
+            {% endif %}
         </section>
 
         <section class="cc-card cc-days-card" data-control-section="days" aria-labelledby="email-days">
             <h2 id="email-days">Last 14 days</h2>
-            <ol class="cc-days" data-email-days aria-label="Emails sent each day">
-                {% for d in e.days.bars %}
-                <li class="cc-day{% if d.zero %} is-zero{% endif %}" aria-label="{{ d.aria }}" data-day="{{ d.label }}">
-                    <span class="cc-day-n">{{ d.sent }}</span>
-                    <span class="cc-day-track"><span class="cc-day-bar" style="height:{{ d.height|unlocalize }}%"></span></span>
-                    <span class="cc-day-mark">{% if d.replies %}<svg class="cc-ico" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M12 4 21 20H3z"/></svg>{% endif %}</span>
-                </li>
-                {% endfor %}
-            </ol>
-            <div class="cc-days-axis">
-                <span>{{ e.days.first }}</span>
-                <span class="cc-muted"><svg class="cc-ico" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M12 4 21 20H3z"/></svg> Reply from a person{% if e.days.stopped %} &middot; An empty day is a day with no send{% endif %} &middot; Most {{ e.days.max }} a day</span>
-                <span>{{ e.days.last }}</span>
+            <div class="cc-days-wrap">
+                <div class="cc-days-y" aria-hidden="true"><span data-email-days-peak>Peak {{ e.days.max }}</span><span>0</span></div>
+                <ol class="cc-days" data-email-days aria-hidden="true">
+                    {% for d in e.days.bars %}
+                    <li class="cc-day{% if d.zero %} is-zero{% endif %}" data-day="{{ d.label }}">
+                        <span class="cc-day-n">{{ d.sent }}</span>
+                        <span class="cc-day-track"><span class="cc-day-bar" style="height:{{ d.height|unlocalize }}%"></span></span>
+                        <span class="cc-day-mark">{% if d.replies %}<svg class="cc-ico" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M12 4 21 20H3z"/></svg>{% endif %}</span>
+                        <span class="cc-day-label"><span>{{ d.weekday }}</span><span>{{ d.day_number }}</span></span>
+                    </li>
+                    {% endfor %}
+                </ol>
             </div>
+            <table class="cc-sr" data-email-days-table>
+                <caption>Emails sent each day, {{ e.days.first }} to {{ e.days.last }}</caption>
+                <thead><tr><th scope="col">Day</th><th scope="col">Emails sent</th><th scope="col">Replies from a person</th></tr></thead>
+                <tbody>{% for d in e.days.bars %}<tr><th scope="row">{{ d.weekday }}, {{ d.label }}</th><td>{{ d.sent }}</td><td>{{ d.replies }}</td></tr>{% endfor %}</tbody>
+            </table>
+            <p class="cc-days-legend" data-email-days-legend>
+                <span class="cc-legend-item"><svg class="cc-ico" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M12 4 21 20H3z"/></svg>Reply from a person</span>
+                <span class="cc-legend-item"><span class="cc-legend-bar" aria-hidden="true"></span>Emails sent</span>
+                {% if e.days.stopped %}<span class="cc-legend-item cc-muted">An empty day is a day with no send</span>{% endif %}
+            </p>
         </section>
     </div>
 
@@ -132,8 +144,9 @@ resumes, approves, or schedules. Every figure comes from the snapshot's email se
     <div class="cc-pt-head">
         <h2 id="email-replies">Replies</h2>
         {% if e.replies.rows %}
-        <div class="cc-seg" role="group" aria-label="Show replies" data-reply-segments>
-            <button type="button" class="cc-seg-btn is-active" data-rseg="people" aria-pressed="true">From a person ({{ e.replies.counts.people }})</button>
+        <div class="cc-seg" role="group" aria-label="Show replies" data-reply-segments data-default="{{ e.replies.default }}">
+            <button type="button" class="cc-seg-btn{% if e.replies.default == 'needs' %} is-active{% endif %}" data-rseg="needs" aria-pressed="{% if e.replies.default == 'needs' %}true{% else %}false{% endif %}">Needs a response ({{ e.replies.counts.needs }})</button>
+            <button type="button" class="cc-seg-btn{% if e.replies.default == 'people' %} is-active{% endif %}" data-rseg="people" aria-pressed="{% if e.replies.default == 'people' %}true{% else %}false{% endif %}">From a person ({{ e.replies.counts.people }})</button>
             <button type="button" class="cc-seg-btn" data-rseg="all" aria-pressed="false">All ({{ e.replies.counts.all }})</button>
         </div>
         {% endif %}
@@ -141,12 +154,12 @@ resumes, approves, or schedules. Every figure comes from the snapshot's email se
     {% if e.replies.rows %}
     <div class="cc-pt-wrap" data-reply-wrap>
         <table class="cc-rt" data-email-replies>
-            <thead><tr><th scope="col">Person</th><th scope="col">Firm</th><th scope="col">Received</th><th scope="col">Type</th><th scope="col">Judgement</th></tr></thead>
+            <thead><tr><th scope="col"{% if e.replies.person_note %} tabindex="0" data-tip="{{ e.replies.person_note }}"{% endif %}>{{ e.replies.person_header }}</th><th scope="col">Firm</th><th scope="col">Received</th><th scope="col">Type</th><th scope="col">Judgement</th></tr></thead>
             <tbody>
             {% for r in e.replies.rows %}
-            <tr data-reply-id="{{ r.id }}" data-people="{{ r.from_person|yesno:'1,0' }}"{% if not r.from_person %} hidden{% endif %}
-                data-person="{{ r.person }}" data-firm="{{ r.firm }}" data-when="{{ r.when }}" data-rel="{{ r.rel }}" data-channel="{{ r.channel }}" data-type="{{ r.type }}" data-judgement="{{ r.judgement }}" data-summary="{{ r.summary }}">
-                <td class="pt-firm-cell"><button type="button" class="pt-firm" data-open-reply aria-haspopup="true" aria-controls="cc-reply-drawer">{% if r.person %}{{ r.person }}{% else %}<span class="cc-muted">Not named</span>{% endif %}</button></td>
+            <tr data-reply-id="{{ r.id }}" data-people="{{ r.from_person|yesno:'1,0' }}" data-needs="{{ r.needs|yesno:'1,0' }}"{% if not r.from_person %} hidden{% endif %}
+                data-person="{{ r.person }}" data-second="{{ r.second }}" data-contact="{{ r.contact }}" data-contact-email="{{ r.contact_email }}" data-note="{{ e.replies.person_note }}" data-header="{{ e.replies.person_header }}" data-firm="{{ r.firm }}" data-when="{{ r.when }}" data-rel="{{ r.rel }}" data-channel="{{ r.channel }}" data-type="{{ r.type }}" data-judgement="{{ r.judgement }}" data-summary="{{ r.summary }}">
+                <td class="pt-firm-cell"><button type="button" class="pt-firm" data-open-reply aria-haspopup="true" aria-controls="cc-reply-drawer">{% if r.person %}{{ r.person }}{% else %}<span class="cc-muted">Not named</span>{% endif %}</button>{% if r.second %}<span class="cc-sub">{{ r.second }}</span>{% endif %}</td>
                 <td>{{ r.firm }}</td>
                 <td class="pt-nowrap" data-tip="{{ r.when }}" tabindex="0">{{ r.rel }}</td>
                 <td>{% include "review/partials/control_chip.html" with tone=r.type_tone word=r.type %}</td>
@@ -155,8 +168,8 @@ resumes, approves, or schedules. Every figure comes from the snapshot's email se
             {% endfor %}
             </tbody>
         </table>
-        <div class="cc-pt-empty" data-rseg-empty{% if e.replies.counts.people %} hidden{% endif %}>
-            <span>No replies from a person</span>
+        <div class="cc-pt-empty" data-rseg-empty hidden>
+            <span data-rseg-empty-text>No replies from a person</span>
             <button type="button" class="cc-btn" data-rseg-show-all>Show all</button>
         </div>
     </div>
@@ -168,9 +181,9 @@ resumes, approves, or schedules. Every figure comes from the snapshot's email se
 <section class="cc-section cc-detail" data-control-section="email-detail" aria-labelledby="email-detail">
     <h2 id="email-detail">More detail</h2>
     <details class="cc-more" data-key="more-checks">
-        <summary>Engine checks{% if e.more.problems %} ({{ e.more.problems }} {% if e.more.problems == 1 %}fails{% else %}fail{% endif %}){% endif %}</summary>
+        <summary>Engine checks{% if e.more.problems %} ({{ e.more.problems }} {% if e.more.problems == 1 %}fails{% else %}fail{% endif %}){% endif %}{% if e.more.unchecked %} ({{ e.more.unchecked }} not checked here){% endif %}</summary>
         {% if e.more.checks %}
-        <ul class="cc-lines">{% for c in e.more.checks %}<li class="cc-line cc-line-check">{% if c.ok %}{% include "review/partials/control_chip.html" with tone="good" word="OK" %}{% else %}{% include "review/partials/control_chip.html" with tone="behind" word="Problem" %}{% endif %}<span>{{ c.line }}</span></li>{% endfor %}</ul>
+        <ul class="cc-lines">{% for c in e.more.checks %}<li class="cc-line cc-line-check"{% if c.key %} data-check="{{ c.key }}"{% endif %}>{% if c.ok is None %}{% include "review/partials/control_chip.html" with tone="quiet" word="Not checked here" %}{% elif c.ok %}{% include "review/partials/control_chip.html" with tone="good" word="OK" %}{% else %}{% include "review/partials/control_chip.html" with tone="behind" word="Problem" %}{% endif %}<span>{{ c.line }}</span></li>{% endfor %}</ul>
         {% else %}<p class="cc-muted">No checks were read.</p>{% endif %}
         {% if e.more.alloc %}
         <div class="cc-scroll"><table class="cc-mini">

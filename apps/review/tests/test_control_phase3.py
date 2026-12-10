@@ -299,7 +299,7 @@ class TestGoalTargetPage:
     ):
         _post(mac_key, _goal_snapshot())
         html = _html(owner_client, workspace)
-        m = re.search(r'<div class="cc-goal-detail" data-goal-editor data-goal-key="g-behind">.*?</details>', html, re.S)
+        m = re.search(r'<li class="cc-goal-item" data-goal="g-behind" data-goal-editor data-goal-key="g-behind">.*?</li>', html, re.S)
         assert m, "no editor on the behind goal"
         editor = m.group(0)
         assert 'name="min" value="25"' in editor and 'name="max" value="50"' in editor
@@ -307,6 +307,35 @@ class TestGoalTargetPage:
         assert "<tgt" not in editor and not re.search(r">\s*Save\s*<", editor)
         assert 'class="cc-tgt-edit" hidden' in editor, "the field stays hidden until the pencil is pressed"
         assert 'data-goal-url="' in html and 'role="status"' in editor
+
+    def test_a_goal_with_one_measure_has_the_pencil_beside_the_target_on_the_collapsed_row(
+        self, owner_client, workspace, mac_key
+    ):
+        _post(mac_key, _goal_snapshot())
+        html = _html(owner_client, workspace)
+        item = re.search(r'<li class="cc-goal-item" data-goal="g-behind".*?</li>', html, re.S).group(0)
+        row, detail = item.split("</summary>", 1)
+        assert row.count("data-edit-target") == 1 and 'name="min"' in row and 'name="max"' in row
+        assert "data-goal-status" in row, "the saved note shows on the collapsed row"
+        assert "data-edit-target" not in detail and "<input" not in detail, "the opened row shows the target as text"
+        assert detail.count("data-goal-status") == 0
+        assert "data-goal-target>25 to 50<" in detail
+
+    def test_a_goal_with_several_measures_keeps_the_pencil_in_the_opened_rows(self, owner_client, workspace, mac_key):
+        _post(
+            mac_key,
+            _goal_snapshot(
+                measures=[
+                    _measure(),
+                    _measure(mid="firms", label="Distinct firms", unit="firms", targetMin=10, targetMax=None, editable=["min"]),
+                ]
+            ),
+        )
+        html = _html(owner_client, workspace)
+        item = re.search(r'<li class="cc-goal-item" data-goal="g-behind".*?</li>', html, re.S).group(0)
+        row, detail = item.split("</summary>", 1)
+        assert "data-edit-target" not in row and "<input" not in row
+        assert detail.count("data-edit-target") == 2 and detail.count("data-goal-status") == 1
 
     def test_a_goal_that_is_not_behind_has_the_control_too(self, owner_client, workspace, mac_key):
         snap = _goal_snapshot()
@@ -423,7 +452,7 @@ class TestTestButtons:
             ({"proposed": _test()}, "launch", "Pick Approve, Drop, or Keep", 422),
             ({"running": _running()}, "approve", "Only a proposed test can be approved", 422),
             ({"running": _running()}, "keep", "can be kept when it reaches its end date", 422),
-            ({"running": _running()}, "drop", "can be dropped when it is proposed", 422),
+            ({"finished": [_test(status="finished", outcome="kept")]}, "drop", "can be dropped while it is proposed or running", 422),
             ({"proposed": _test(key="other")}, "approve", "not on this page", 404),
             (
                 {"finished": [_test(status="finished", outcome="kept")]},
@@ -533,7 +562,8 @@ class TestTestsPage:
         assert "10 days left" in card
         assert "Dec 9 to Dec 23" in card and 'role="progressbar"' in card and "cc-b-target" in card
         assert "1.6%" in card and "1.2%" in card and "data-test-baseline>1.2%" in card
-        assert "<button" not in card and "Recommendation" not in card
+        assert 'data-test-action="approve"' not in card and 'data-test-action="keep"' not in card
+        assert "Recommendation" not in card
         assert "Running" in html
 
     def test_at_the_end_date_the_result_shows_the_recommendation_with_keep_and_drop(
@@ -690,3 +720,76 @@ class TestLiveToken:
         assert control.state_token(workspace, now=now) != control.state_token(
             workspace, now=now + dt.timedelta(minutes=30)
         )
+
+
+@pytest.mark.django_db
+class TestEarlyDrop:
+    """Drop a running test before its end date: the reason, the request, the Undo, and the card."""
+
+    def test_a_running_test_can_be_dropped_before_its_end_date_with_a_reason(self, owner_client, workspace, mac_key):
+        _post(mac_key, _with(running=_running()))
+        r = _press(owner_client, workspace, "drop", reason="  The first replies   came back worse.  ")
+        assert r.status_code == 200, r.content
+        req = ControlRequest.objects.get(id=r.json()["id"])
+        assert (req.kind, req.firm_id, req.status) == ("test_drop", "test-1", "pending")
+        assert req.payload == {"reason": "The first replies came back worse."}
+
+    def test_the_reason_is_optional_and_limited_to_200_characters(self, owner_client, workspace, mac_key):
+        _post(mac_key, _with(running=_running()))
+        assert _press(owner_client, workspace, "drop", reason="x" * 201).status_code == 422
+        assert not ControlRequest.objects.exists()
+        r = _press(owner_client, workspace, "drop")
+        assert r.status_code == 200
+        assert ControlRequest.objects.get().payload == {}
+
+    def test_the_mac_receives_the_reason_with_the_waiting_request(self, owner_client, workspace, mac_key):
+        _post(mac_key, _with(running=_running()))
+        _press(owner_client, workspace, "drop", reason="Stopping early.")
+        waiting = [control.request_payload(r) for r in control.pending_requests(workspace)]
+        assert [(w["kind"], w["firm_id"], w["payload"]) for w in waiting] == [("test_drop", "test-1", {"reason": "Stopping early."})]
+
+    def test_undo_deletes_the_pending_drop_so_the_mac_never_sees_it(self, owner_client, workspace, mac_key):
+        _post(mac_key, _with(running=_running()))
+        _press(owner_client, workspace, "drop", reason="Changed my mind soon.")
+        r = _press(owner_client, workspace, "undo")
+        assert r.status_code == 200 and r.json()["status"] == "cancelled"
+        assert not ControlRequest.objects.exists()
+        assert control.pending_requests(workspace) == []
+        # The buttons return, and the test can be dropped again.
+        card = _row(_html(owner_client, workspace), "test-1")
+        assert 'data-test-action="drop"' in card
+        assert _press(owner_client, workspace, "drop").status_code == 200
+
+    def test_undo_after_the_mac_applied_the_drop_is_refused_and_keeps_the_row(self, owner_client, workspace, mac_key):
+        _post(mac_key, _with(running=_running()))
+        rid = _press(owner_client, workspace, "drop").json()["id"]
+        _result(mac_key, rid, "applied")
+        r = _press(owner_client, workspace, "undo")
+        assert r.status_code == 409 and "already applied" in r.json()["error"]
+        assert ControlRequest.objects.get().status == "applied"
+
+    def test_undo_with_nothing_to_undo_is_not_found_and_never_cancels_an_approve(self, owner_client, workspace, mac_key):
+        _post(mac_key, _with(proposed=_test()))
+        assert _press(owner_client, workspace, "undo").status_code == 404
+        _press(owner_client, workspace, "approve")
+        assert _press(owner_client, workspace, "undo").status_code == 404
+        assert ControlRequest.objects.get().kind == "test_approve"
+
+    def test_the_running_card_shows_a_drop_button_with_an_inline_reason_field_and_no_modal(
+        self, owner_client, workspace, mac_key
+    ):
+        _post(mac_key, _with(running=_running()))
+        card = _row(_html(owner_client, workspace), "test-1")
+        assert 'data-test-action="drop"' in card and 'aria-expanded="false"' in card
+        box = card.split("data-drop-box", 1)[1].split("</span>", 1)[0]
+        assert " hidden" in card.split("data-drop-box", 1)[1][:10]
+        assert 'maxlength="200"' in box and "data-drop-reason" in box and "data-drop-confirm" in box and "data-drop-cancel" in box
+        assert 'type="submit"' not in card and "<form" not in card and "<dialog" not in card and 'role="dialog"' not in card
+        assert "data-undo" in card and "data-undo-button" in card
+        assert "Ends the test before its end date" in card
+
+    def test_while_the_drop_waits_the_card_hides_the_buttons_and_the_undo(self, owner_client, workspace, mac_key):
+        _post(mac_key, _with(running=_running()))
+        _press(owner_client, workspace, "drop", reason="Not working.")
+        card = _row(_html(owner_client, workspace), "test-1")
+        assert "<button" not in card and "Saving to your Mac" in card

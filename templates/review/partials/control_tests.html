@@ -30,7 +30,16 @@ left. At the end date it has Keep and Drop. Each button records a decision on yo
     <div class="cc-test-actions" data-test-actions data-test-key="{{ t.key }}">
         {% if t.buttons.approve %}<button type="button" class="cc-btn is-primary" data-test-action="approve" data-tip="Starts the test today and runs it for {{ t.days }} days. It changes your Mac's records only and sends nothing.">Approve</button>{% endif %}
         {% if t.buttons.keep %}<button type="button" class="cc-btn is-primary" data-test-action="keep" data-tip="Records that the change stays in place. It sends nothing.">Keep</button>{% endif %}
-        {% if t.buttons.drop %}<button type="button" class="cc-btn" data-test-action="drop" data-tip="{% if slot == 'proposed' %}Ends this proposal and no test runs. It sends nothing.{% else %}Records that the change is removed and the earlier approach returns. It sends nothing.{% endif %}">Drop</button>{% endif %}
+        {% if t.buttons.drop %}<button type="button" class="cc-btn" data-test-action="drop" aria-expanded="false" data-tip="{% if slot == 'proposed' %}Ends this proposal and no test runs. It sends nothing.{% elif t.ended %}Records that the change is removed and the earlier approach returns. It sends nothing.{% else %}Ends the test before its end date and the earlier approach returns. It changes your Mac's records only and sends nothing.{% endif %}">Drop</button>{% endif %}
+        {% if t.buttons.drop %}
+        <span class="cc-drop-box" data-drop-box hidden>
+            <label class="cc-sr" for="drop-reason-{{ slot }}">Reason for dropping this test</label>
+            <input id="drop-reason-{{ slot }}" type="text" class="cc-drop-input" data-drop-reason maxlength="200" placeholder="Why drop it? One line" autocomplete="off">
+            <button type="button" class="cc-btn is-danger" data-drop-confirm>Drop test</button>
+            <button type="button" class="cc-btn" data-drop-cancel>Cancel</button>
+        </span>
+        <span class="cc-undo" data-undo hidden><button type="button" class="cc-btn" data-undo-button>Undo</button><span class="cc-muted" data-undo-count></span></span>
+        {% endif %}
         <span class="cc-status{% if t.buttons.state %} is-{{ t.buttons.state }}{% endif %}" data-test-status-note role="status">{{ t.buttons.note }}</span>
     </div>
     <details class="cc-more">

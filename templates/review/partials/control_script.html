@@ -11,7 +11,8 @@
         var tableScroll = 0;
         var tip = document.getElementById('cc-tooltip');
         var drawer = document.getElementById('cc-drawer');
-        var rseg = 'people';
+        var rseg = null; // null until you choose a view: the page then uses its own default
+        var dropTimers = new WeakMap();
         var replyId = null;
         var rdrawer = document.getElementById('cc-reply-drawer');
         var SEGMENT_ATTR = {needs: 'data-needs', active: 'data-active', quiet: 'data-quiet', all: null};
@@ -42,13 +43,37 @@
             });
         }
 
-        // ---- Tooltips that work on hover and on keyboard focus
-        function describe() { $$('[data-tip]').forEach(function (el) { el.setAttribute('aria-description', el.getAttribute('data-tip')); }); }
+        // ---- Tooltips: they open on hover and on keyboard focus, close with Escape, and each trigger names its text with aria-describedby
+        var FOCUSABLE = 'a[href], button, input, select, textarea, summary, [tabindex]';
+        var tipStore = null;
+        function describe() {
+            if (!tipStore) {
+                tipStore = document.createElement('div');
+                tipStore.className = 'cc-sr';
+                tipStore.id = 'cc-tip-store';
+                document.body.appendChild(tipStore);
+            }
+            tipStore.textContent = '';
+            $$('[data-tip]').forEach(function (el, i) {
+                var text = el.getAttribute('data-tip');
+                if (!text) { el.removeAttribute('aria-describedby'); return; }
+                var id = 'cc-tip-' + i;
+                var p = document.createElement('p');
+                p.id = id;
+                p.textContent = text;
+                tipStore.appendChild(p);
+                el.setAttribute('aria-describedby', id);
+                el.removeAttribute('aria-description');
+                if (!el.matches(FOCUSABLE)) el.setAttribute('tabindex', '0');
+            });
+        }
+        var tipFor = null;
         function showTip(el) {
             var text = el.getAttribute('data-tip');
             if (!text) return;
             tip.textContent = text;
             tip.hidden = false;
+            tipFor = el;
             var r = el.getBoundingClientRect();
             var w = tip.offsetWidth, h = tip.offsetHeight;
             var left = Math.max(8, Math.min(window.innerWidth - w - 8, r.left + r.width / 2 - w / 2));
@@ -56,11 +81,15 @@
             tip.style.left = left + 'px';
             tip.style.top = top + 'px';
         }
-        function hideTip() { tip.hidden = true; }
+        function hideTip() { tip.hidden = true; tipFor = null; }
         document.addEventListener('mouseover', function (e) { var el = e.target.closest && e.target.closest('[data-tip]'); if (el) showTip(el); });
         document.addEventListener('mouseout', function (e) { if (e.target.closest && e.target.closest('[data-tip]')) hideTip(); });
         document.addEventListener('focusin', function (e) { var el = e.target.closest && e.target.closest('[data-tip]'); if (el) showTip(el); });
         document.addEventListener('focusout', function (e) { if (e.target.closest && e.target.closest('[data-tip]')) hideTip(); });
+        // Escape closes an open tip first, and the panel stays open until the next Escape.
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape' && !tip.hidden) { hideTip(); e.stopImmediatePropagation(); }
+        }, true);
         window.addEventListener('scroll', hideTip, true);
 
         // ---- Prospect segments
@@ -155,24 +184,46 @@
         // ---- Email tab: reply segments and the read-only reply panel
         function replyRows() { return $$('.cc-rt tbody tr'); }
         function replyRow(id) { return replyRows().filter(function (tr) { return tr.getAttribute('data-reply-id') === id; })[0]; }
+        function replyView() {
+            var box = $('[data-reply-segments]');
+            return rseg || (box && box.getAttribute('data-default')) || 'people';
+        }
         function applyReplySeg() {
             var shown = 0;
+            var view = replyView();
             replyRows().forEach(function (tr) {
-                var on = rseg === 'all' || tr.getAttribute('data-people') === '1';
+                var on = view === 'all' || tr.getAttribute(view === 'needs' ? 'data-needs' : 'data-people') === '1';
                 tr.hidden = !on;
                 tr.classList.toggle('is-selected', !!replyId && tr.getAttribute('data-reply-id') === replyId);
                 if (on) shown += 1;
             });
             $$('[data-rseg]').forEach(function (b) {
-                var on = b.getAttribute('data-rseg') === rseg;
+                var on = b.getAttribute('data-rseg') === view;
                 b.classList.toggle('is-active', on);
                 b.setAttribute('aria-pressed', on ? 'true' : 'false');
             });
             var empty = $('[data-rseg-empty]');
-            if (empty) { empty.hidden = shown > 0; }
+            if (empty) {
+                empty.hidden = shown > 0;
+                var text = $('[data-rseg-empty-text]');
+                if (text) text.textContent = view === 'needs' ? 'No reply needs a response' : 'No replies from a person';
+                var all = $('[data-rseg-show-all]');
+                if (all) all.hidden = view === 'all';
+            }
         }
         function fillReply(tr) {
             $('[data-reply-person]', rdrawer).textContent = tr.getAttribute('data-person') || 'Not named';
+            var second = tr.getAttribute('data-second');
+            var secondEl = $('[data-reply-second]', rdrawer);
+            secondEl.hidden = !second;
+            secondEl.textContent = second ? 'Contact emailed: ' + second : '';
+            var contact = tr.getAttribute('data-contact'), email = tr.getAttribute('data-contact-email');
+            $('[data-reply-contact]', rdrawer).textContent = (contact || 'Not named') + (email ? ' (' + email + ')' : '');
+            $('[data-reply-needs]', rdrawer).textContent = tr.getAttribute('data-needs') === '1' ? 'Yes. No later message or reply draft is recorded.' : 'No';
+            var note = tr.getAttribute('data-note');
+            var noteEl = $('[data-reply-note]', rdrawer);
+            noteEl.hidden = !note;
+            noteEl.textContent = note || '';
             $('[data-reply-firm]', rdrawer).textContent = tr.getAttribute('data-firm');
             var when = tr.getAttribute('data-when'), rel = tr.getAttribute('data-rel');
             $('[data-reply-when]', rdrawer).textContent = rel ? when + ' (' + rel + ')' : when;
@@ -264,28 +315,93 @@
             view.hidden = false;
             $('[data-edit-target]', wrap).hidden = false;
         }
-        function pressTest(btn) {
-            var box = btn.closest('[data-test-actions]');
+        function testButtons(box, disabled) { $$('button[data-test-action]', box).forEach(function (b) { b.disabled = disabled; }); }
+        function testNote(box, text, cls) {
             var note = $('[data-test-status-note]', box);
+            note.textContent = text;
+            note.className = 'cc-status' + (cls ? ' is-' + cls : '');
+        }
+        function pressTest(btn, reason) {
+            var box = btn.closest('[data-test-actions]');
+            var action = btn.getAttribute('data-test-action');
             var body = new FormData();
             body.append('test_key', box.getAttribute('data-test-key'));
-            body.append('action', btn.getAttribute('data-test-action'));
-            $$('button', box).forEach(function (b) { b.disabled = true; });
-            note.textContent = 'Saving';
-            note.className = 'cc-status is-pending';
+            body.append('action', action);
+            if (reason !== undefined) body.append('reason', reason);
+            testButtons(box, true);
+            testNote(box, 'Saving', 'pending');
             inflight += 1;
             post(btn.closest('[data-test-url]').getAttribute('data-test-url'), body)
                 .then(function (res) {
-                    if (res.ok && res.body.ok) { note.textContent = res.body.note; note.className = 'cc-status is-pending'; return; }
-                    note.textContent = (res.body && res.body.error) || 'This was not saved.';
-                    note.className = 'cc-status is-error';
-                    $$('button', box).forEach(function (b) { b.disabled = false; });
+                    if (res.ok && res.body.ok) {
+                        testNote(box, res.body.note, 'pending');
+                        if (action === 'drop') offerUndo(box);
+                        return;
+                    }
+                    testNote(box, (res.body && res.body.error) || 'This was not saved.', 'error');
+                    testButtons(box, false);
                 })
                 .catch(function () {
-                    note.textContent = 'This was not saved. Check your connection.';
-                    note.className = 'cc-status is-error';
-                    $$('button', box).forEach(function (b) { b.disabled = false; });
+                    testNote(box, 'This was not saved. Check your connection.', 'error');
+                    testButtons(box, false);
                 })
+                .then(function () { inflight -= 1; });
+        }
+        // ---- Drop: ask for a one-line reason on the card, send only when Drop test is pressed, then offer Undo for 10 seconds
+        function openDrop(btn) {
+            var box = btn.closest('[data-test-actions]');
+            var drop = $('[data-drop-box]', box);
+            drop.hidden = false;
+            btn.setAttribute('aria-expanded', 'true');
+            var input = $('[data-drop-reason]', drop);
+            input.focus();
+        }
+        function closeDrop(box) {
+            var drop = $('[data-drop-box]', box);
+            drop.hidden = true;
+            $('[data-drop-reason]', drop).value = '';
+            var b = $('[data-test-action=drop]', box);
+            b.setAttribute('aria-expanded', 'false');
+            b.focus();
+        }
+        function confirmDrop(box) {
+            var drop = $('[data-drop-box]', box);
+            var reason = $('[data-drop-reason]', drop).value.replace(/\s+/g, ' ').trim();
+            var btn = $('[data-test-action=drop]', box);
+            drop.hidden = true;
+            btn.setAttribute('aria-expanded', 'false');
+            pressTest(btn, reason);
+        }
+        function offerUndo(box) {
+            var undo = $('[data-undo]', box);
+            var count = $('[data-undo-count]', undo);
+            var left = 10;
+            undo.hidden = false;
+            count.textContent = left + ' s';
+            clearInterval(dropTimers.get(box));
+            var timer = setInterval(function () {
+                left -= 1;
+                count.textContent = left + ' s';
+                if (left <= 0) { clearInterval(timer); undo.hidden = true; }
+            }, 1000);
+            dropTimers.set(box, timer);
+        }
+        function undoDrop(box) {
+            var undo = $('[data-undo]', box);
+            clearInterval(dropTimers.get(box));
+            var body = new FormData();
+            body.append('test_key', box.getAttribute('data-test-key'));
+            body.append('action', 'undo');
+            $('[data-undo-button]', undo).disabled = true;
+            inflight += 1;
+            post(box.closest('[data-test-url]').getAttribute('data-test-url'), body)
+                .then(function (res) {
+                    undo.hidden = true;
+                    $('[data-undo-button]', undo).disabled = false;
+                    if (res.ok && res.body.ok) { testNote(box, 'Drop undone. Nothing was sent to your Mac.', 'saved'); testButtons(box, false); }
+                    else testNote(box, (res.body && res.body.error) || 'The drop was not undone.', 'error');
+                })
+                .catch(function () { undo.hidden = true; $('[data-undo-button]', undo).disabled = false; testNote(box, 'The drop was not undone. Check your connection.', 'error'); })
                 .then(function () { inflight -= 1; });
         }
 
@@ -293,7 +409,16 @@
             var t = e.target;
             if (!t.closest) return;
             var btn = t.closest('[data-test-action]');
-            if (btn && !btn.disabled) { pressTest(btn); return; }
+            if (btn && !btn.disabled) {
+                if (btn.getAttribute('data-test-action') === 'drop') openDrop(btn); else pressTest(btn);
+                return;
+            }
+            var dc = t.closest('[data-drop-confirm]');
+            if (dc) { confirmDrop(dc.closest('[data-test-actions]')); return; }
+            var dx = t.closest('[data-drop-cancel]');
+            if (dx) { closeDrop(dx.closest('[data-test-actions]')); return; }
+            var ub = t.closest('[data-undo-button]');
+            if (ub) { undoDrop(ub.closest('[data-test-actions]')); return; }
             var more = t.closest('[data-reason-more]');
             if (more) {
                 var r = more.parentNode.querySelector('[data-reason-text]');
@@ -328,6 +453,13 @@
             if (tr) openDrawer(tr);
         });
         document.addEventListener('keydown', function (e) {
+            var di = e.target.closest && e.target.closest('[data-drop-reason]');
+            if (di) {
+                var dbox = di.closest('[data-test-actions]');
+                if (e.key === 'Enter') { e.preventDefault(); confirmDrop(dbox); }
+                if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeDrop(dbox); }
+                return;
+            }
             var input = e.target.closest && e.target.closest('.cc-tgt-edit input');
             if (!input) return;
             if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
@@ -371,7 +503,8 @@
         }
         function busy() {
             var a = document.activeElement;
-            return inflight > 0 || (a && a.closest && (a.closest('[data-stall-editor]') || a.closest('.cc-tgt-edit')));
+            return inflight > 0 || $('[data-drop-box]:not([hidden])') || $('[data-undo]:not([hidden])')
+                || (a && a.closest && (a.closest('[data-stall-editor]') || a.closest('.cc-tgt-edit')));
         }
         document.body.addEventListener('htmx:beforeSwap', function (e) {
             if (!e.detail.target || e.detail.target.id !== 'control-body') return;

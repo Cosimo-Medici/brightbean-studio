@@ -1144,7 +1144,8 @@ class ControlRequest(models.Model):
     * ``stall``: the subject is a firm. ``payload`` holds ``reason`` (a key from ``control.STALL_REASONS``),
       ``revisit_date``, and ``next_step``.
     * ``goal_target`` (phase 3): the subject is a goal key. ``payload`` is ``{"changes": [{"measure": id, "min"?, "max"?}]}``.
-    * ``test_approve``, ``test_drop``, ``test_keep`` (phase 3): the subject is a test key. ``payload`` is empty.
+    * ``test_approve``, ``test_drop``, ``test_keep`` (phase 3): the subject is a test key. ``payload`` is empty, except that a
+      drop can hold ``reason`` (one line, up to 200 characters). A drop that still waits can be deleted by the owner's Undo.
     """
 
     class Status(models.TextChoices):

@@ -1,10 +1,11 @@
 {% comment %}
 The target of one measure, with the pencil that turns it into a number field. The field saves on change or Enter. There is no Save button.
-The earlier target and the day of the change sit in the tooltip. Parameters: g (a goal), m (one of its measures).
+The earlier target and the day of the change sit in the tooltip. A goal with one measure shows the pencil on its collapsed row, and its opened row
+shows the target as text (readonly). Parameters: g (a goal), m (one of its measures), readonly.
 {% endcomment %}
 <span class="cc-tgt" data-measure="{{ m.id }}">
     <span class="cc-tgt-view" data-goal-target{% if m.earlier_text %} data-tip="Earlier target: {{ m.earlier_text }}. Changed {{ m.earlier_day }}." data-goal-earlier tabindex="0"{% endif %}>{{ m.target_text }}</span>
-    {% if g.editable and m.fields %}
+    {% if g.editable and m.fields and not readonly %}
     <button type="button" class="cc-icon-btn" data-edit-target aria-label="Change target for {{ g.short }}{% if g.multi %}, {{ m.label|lower }}{% endif %}" data-tip="Change target"><svg class="cc-ico" aria-hidden="true"><use href="#i-pencil"/></svg></button>
     <span class="cc-tgt-edit" hidden>
         {% for f in m.fields %}<input type="text" inputmode="decimal" name="{{ f.name }}" value="{{ f.value }}" data-orig="{{ f.value }}" autocomplete="off" aria-label="{{ f.label }} for {{ g.short }}{% if g.multi %}, {{ m.label|lower }}{% endif %}">{% if forloop.first and m.fields|length > 1 %}<span class="cc-muted">to</span>{% endif %}{% endfor %}

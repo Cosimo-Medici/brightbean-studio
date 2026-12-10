@@ -1,21 +1,25 @@
 {% comment %}One goal row. The row shows the worst measure. Opening it shows each measure, the goal's full sentence, and its audience. Parameter: g.{% endcomment %}
-<li class="cc-goal-item" data-goal="{{ g.key }}">
+<li class="cc-goal-item" data-goal="{{ g.key }}"{% if g.editable %} data-goal-editor data-goal-key="{{ g.key }}"{% endif %}>
     <details class="cc-goal" data-goal-open="{{ g.key }}">
         <summary class="cc-goal-row">
             <span class="cc-goal-name">{{ g.short }}</span>
             {% include "review/partials/control_bullet.html" with m=g.worst %}
+            {% if g.inline_edit %}
+            <span class="cc-goal-num has-edit">{{ g.worst.actual_text }} <span class="cc-muted">/</span> {% include "review/partials/control_goal_target.html" with m=g.measures.0 readonly=False %}<span class="cc-status{% if g.edit.state %} is-{{ g.edit.state }}{% endif %}" data-goal-status role="status">{{ g.edit.note }}</span></span>
+            {% else %}
             <span class="cc-goal-num">{{ g.worst.actual_text }} <span class="cc-muted">/ {{ g.worst.target_text }}</span></span>
+            {% endif %}
             <span class="cc-goal-gap" data-goal-gap>{{ g.gap_figure }}</span>
             {% include "review/partials/control_chip.html" with tone=g.tone word=g.chip %}
             <svg class="cc-ico cc-chev" aria-hidden="true"><use href="#i-chevron"/></svg>
         </summary>
-        <div class="cc-goal-detail"{% if g.editable %} data-goal-editor data-goal-key="{{ g.key }}"{% endif %}>
+        <div class="cc-goal-detail">
             <p class="cc-goal-sentence">{{ g.title }}<span class="cc-muted"> &middot; {{ g.audience }}</span></p>
             {% for m in g.measures %}
             <div class="cc-measure" data-measure-row="{{ m.id }}">
                 <span class="cc-measure-name">{{ m.label }}</span>
                 {% include "review/partials/control_bullet.html" with m=m size="sm" %}
-                <span class="cc-goal-num">{{ m.actual_text }} <span class="cc-muted">/</span> {% include "review/partials/control_goal_target.html" %}</span>
+                <span class="cc-goal-num">{{ m.actual_text }} <span class="cc-muted">/</span> {% include "review/partials/control_goal_target.html" with readonly=g.inline_edit %}</span>
                 {% include "review/partials/control_chip.html" with tone=m.tone word=m.chip %}
                 <span class="cc-measure-note">
                     {% for part in m.note_parts %}<span class="cc-note-part">{{ part }}</span>{% endfor %}
@@ -23,7 +27,7 @@
                 </span>
             </div>
             {% endfor %}
-            {% if g.editable %}<span class="cc-status{% if g.edit.state %} is-{{ g.edit.state }}{% endif %}" data-goal-status role="status">{{ g.edit.note }}</span>{% endif %}
+            {% if g.editable and not g.inline_edit %}<span class="cc-status{% if g.edit.state %} is-{{ g.edit.state }}{% endif %}" data-goal-status role="status">{{ g.edit.note }}</span>{% endif %}
         </div>
     </details>
 </li>

@@ -65,6 +65,8 @@ REQUEST_LIST_LIMIT = 100
 GOAL_LIMIT = 1_000_000
 DOLLAR_LIMIT = 100_000_000
 TEST_ACTIONS = {"approve": "test_approve", "drop": "test_drop", "keep": "test_keep"}
+MAX_DROP_REASON = 200
+UNDO_SECONDS = 10
 TEST_KINDS = tuple(TEST_ACTIONS.values())
 TEST_STATUS_WORDS = {
     "kept": "Kept",
@@ -358,9 +360,10 @@ def _snapshot_test(snap, key: str) -> tuple[str | None, dict | None]:
 def create_test_request(workspace, user, data) -> ControlRequest:
     """Validate one Approve, Drop, or Keep press and store it as a pending request. ``data`` is the posted form.
 
-    Approve needs the proposed test. Drop needs the proposed test, or the running test once it has reached its end date.
-    Keep needs the running test once it has reached its end date. A press that equals the request already waiting for
-    that test returns that request. Any other press for a test with a request waiting is refused.
+    Approve needs the proposed test. Drop needs the proposed test or the running test, before or at its end date, and
+    can carry a one-line ``reason`` that the Mac records with the decision. Keep needs the running test once it has
+    reached its end date. A press that equals the request already waiting for that test returns that request. Any other
+    press for a test with a request waiting is refused.
     """
     snap = latest(workspace)
     key = str(data.get("test_key", "")).strip()[:200]
@@ -373,18 +376,25 @@ def create_test_request(workspace, user, data) -> ControlRequest:
     ended = bool(test.get("ended"))
     allowed = {
         "approve": slot == "proposed",
-        "drop": slot == "proposed" or (slot == "running" and ended),
+        "drop": slot in ("proposed", "running"),
         "keep": slot == "running" and ended,
     }[action]
     if not allowed:
         raise ReviewError(
             {
                 "approve": "Only a proposed test can be approved.",
-                "drop": "A test can be dropped when it is proposed, or when it reaches its end date.",
+                "drop": "A test can be dropped while it is proposed or running.",
                 "keep": "A test can be kept when it reaches its end date.",
             }[action]
         )
     kind = TEST_ACTIONS[action]
+    payload: dict = {}
+    if action == "drop":
+        reason = " ".join(str(data.get("reason", "")).split())
+        if len(reason) > MAX_DROP_REASON:
+            raise ReviewError(f"Keep the reason to {MAX_DROP_REASON} characters or fewer.")
+        if reason:
+            payload["reason"] = reason
     with transaction.atomic():
         pending = ControlRequest.objects.filter(
             workspace=workspace, kind__in=TEST_KINDS, status=ControlRequest.Status.PENDING
@@ -396,7 +406,24 @@ def create_test_request(workspace, user, data) -> ControlRequest:
             raise ReviewError("A change to this test is already waiting for your Mac.", 409)
         if pending.count() >= MAX_PENDING:
             raise ReviewError("Your Mac has 200 changes waiting. Wait for it to catch up.", 429)
-        return ControlRequest.objects.create(workspace=workspace, kind=kind, firm_id=key, payload={}, created_by=user)
+        return ControlRequest.objects.create(workspace=workspace, kind=kind, firm_id=key, payload=payload, created_by=user)
+
+
+def cancel_test_drop(workspace, data) -> None:
+    """Undo a Drop that your Mac has not applied. The pending request is deleted, so the Mac never sees it."""
+    key = str(data.get("test_key", "")).strip()[:80]
+    with transaction.atomic():
+        req = (
+            ControlRequest.objects.select_for_update()
+            .filter(workspace=workspace, kind="test_drop", firm_id=key)
+            .order_by("-created_at", "-id")
+            .first()
+        )
+        if req is None:
+            raise ReviewError("There is no drop to undo.", 404)
+        if req.status != ControlRequest.Status.PENDING:
+            raise ReviewError("Your Mac already applied this drop, so it can't be undone here.", 409)
+        req.delete()
 
 
 # ---------------------------------------------------------------------------
@@ -606,6 +633,7 @@ def _goals(payload, workspace=None, snap=None, now: dt.datetime | None = None) -
                 **i,
                 "measures": measures,
                 "editable": any(m["fields"] for m in measures),
+                "inline_edit": len(measures) == 1 and bool(measures[0]["fields"]),
                 "edit": edit,
                 "earlier_target": i.get("earlierTarget") or "",
                 "changed_on": _day(i["targetChangedOn"], today) if i.get("targetChangedOn") else "",
@@ -943,7 +971,7 @@ def _test_buttons(t: dict, slot: str, req: ControlRequest | None, snap, now: dt.
     return {
         **state,
         "approve": slot == "proposed" and not busy,
-        "drop": (slot == "proposed" or (slot == "running" and ended)) and not busy,
+        "drop": slot in ("proposed", "running") and not busy,
         "keep": slot == "running" and ended and not busy,
     }
 
@@ -1112,7 +1140,6 @@ def _funnel_card(funnel: dict) -> dict:
     stages, previous, top = [], None, None
     for (key, label), cell in zip(FUNNEL_COLUMNS, funnel["total"]["cells"], strict=True):
         this = _first_number(cell["this"]["text"]) if cell["this"]["known"] else None
-        last = _first_number(cell["last"]["text"]) if cell["last"]["known"] else None
         if top is None and this is not None:
             top = this
         share = None
@@ -1261,6 +1288,19 @@ def _rate_bullet(rate, target) -> dict:
     }
 
 
+def _group_names(g: dict) -> dict:
+    """The words for one group. A group with a plain title shows the title and, below it, the code name and arm."""
+    label = str(g.get("label") or "")
+    code, _, arm = label.partition(": ")
+    running = "(running)" in code
+    code = code.replace(" (running)", "")
+    arm_text = (arm.capitalize() + (", running" if running else "")) if arm else ""
+    title = str(g.get("title") or "")
+    if title:
+        return {"name": title, "sub": arm_text, "code": code, "show_code": True}
+    return {"name": code, "sub": arm_text, "code": code, "show_code": False}
+
+
 def _email_groups(email: dict) -> list[dict]:
     target = (email.get("targets") or {}).get("replyRate")
     rows = []
@@ -1270,8 +1310,7 @@ def _email_groups(email: dict) -> list[dict]:
             {
                 "key": g.get("key"),
                 "label": g.get("label"),
-                "name": str(g.get("label") or "").split(":")[0].replace(" (running)", ""),
-                "sub": (str(g.get("label") or "").split(": ", 1)[1].capitalize() if ": " in str(g.get("label") or "") else "") + (", running" if "(running)" in str(g.get("label") or "") else ""),
+                **_group_names(g),
                 "emails": _n(g.get("emails")),
                 "follow_ups": _n(g.get("followUps")),
                 "replies": _n(g.get("replies")),
@@ -1288,6 +1327,19 @@ def _email_groups(email: dict) -> list[dict]:
     return rows
 
 
+def _email_follow_up_totals(email: dict) -> dict | None:
+    """Follow-ups in the two version groups and from other sending addresses, which add up to the overall figure."""
+    t = email.get("totals") or {}
+    if not all(isinstance(t.get(k), int) for k in ("followUps", "followUpsInGroups", "followUpsOther")):
+        return None
+    return {
+        "all": _n(t["followUps"]),
+        "in_groups": _n(t["followUpsInGroups"]),
+        "other": _n(t["followUpsOther"]),
+        "show_other": t["followUpsOther"] > 0,
+    }
+
+
 def _email_days(email: dict, today: dt.date) -> dict:
     days = email.get("daily") or []
     top = max([d.get("emails", 0) for d in days] or [0])
@@ -1302,11 +1354,14 @@ def _email_days(email: dict, today: dt.date) -> dict:
         out.append(
             {
                 "label": f"{when:%b} {when.day}",
+                "weekday": f"{when:%a}",
+                "day_number": when.day,
                 "sent": sent,
                 "replies": replies,
                 "height": round(sent / top * 100, 1) if top else 0,
                 "zero": sent == 0,
-                "aria": f"{when:%b} {when.day}: {sent} emails sent" + (f", {replies} {'reply' if replies == 1 else 'replies'}" if replies else ""),
+                "aria": f"{when:%A}, {when:%b} {when.day}: {sent} emails sent, "
+                f"{replies} {'reply' if replies == 1 else 'replies'} from a person",
             }
         )
     return {
@@ -1401,16 +1456,26 @@ def _email_linkedin(email: dict) -> dict:
 
 
 def _email_replies(email: dict, now: dt.datetime) -> dict:
+    block = email.get("replies") or {}
     rows = []
-    for r in ((email.get("replies") or {}).get("rows")) or []:
+    for r in block.get("rows") or []:
         when = parse_datetime(str(r.get("receivedAt") or ""))
         tone, word = JUDGEMENT_WORDS.get(r.get("judgement"), ("quiet", "No decision"))
         type_tone = {"interested": "good", "declined": "stopped"}.get(r.get("judgement"), "plain")
+        contact = r.get("person") or ""
+        sender = r.get("sender") or ""
+        # With a stored sender, the sender is the main name and the contact emailed is the muted second line when it differs.
+        main = sender or contact
+        second = contact if sender and contact and sender.strip().lower() != contact.strip().lower() else ""
         rows.append(
             {
                 "id": r.get("id"),
                 "firm": r.get("firm") or "",
-                "person": r.get("person") or "",
+                "person": main,
+                "second": second,
+                "contact": contact,
+                "contact_email": r.get("contactEmail") or "",
+                "contact_basis": r.get("contactBasis") or "",
                 "rel": age_short(max(now - when, dt.timedelta(0))) if when else "",
                 "when": _clock(r.get("receivedAt")),
                 "channel": "LinkedIn" if r.get("channel") == "linkedin" else "Email",
@@ -1419,11 +1484,23 @@ def _email_replies(email: dict, now: dt.datetime) -> dict:
                 "judgement": word,
                 "judgement_tone": tone,
                 "from_person": bool(r.get("fromPerson")),
+                "needs": bool(r.get("needsResponse")) and bool(r.get("fromPerson")),
                 "summary": r.get("summary") or "",
             }
         )
     people = [r for r in rows if r["from_person"]]
-    return {"rows": rows, "counts": {"people": len(people), "all": len(rows)}}
+    needs = [r for r in rows if r["needs"]]
+    sender_stored = bool(block.get("senderStored")) or any(r.get("sender") for r in block.get("rows") or [])
+    return {
+        "rows": rows,
+        "counts": {"people": len(people), "all": len(rows), "needs": len(needs)},
+        "default": "needs" if needs else "people",
+        "sender_stored": sender_stored,
+        "person_header": "Replied from" if sender_stored else "Contact emailed",
+        "person_note": ""
+        if sender_stored
+        else "The outreach database does not store who sent a reply. This is the contact the engine emailed.",
+    }
 
 
 def _email_tiles(email: dict) -> list[dict]:
@@ -1456,8 +1533,9 @@ def _email_more(email: dict, today: dt.date) -> dict:
         "queue": queue,
         "alloc": alloc,
         "alloc_day": _day(alloc.get("date"), today) if alloc else "",
-        "checks": sorted(email.get("checks") or [], key=lambda c: bool(c.get("ok"))),
-        "problems": sum(1 for c in email.get("checks") or [] if not c.get("ok")),
+        "checks": sorted(email.get("checks") or [], key=lambda c: {False: 0, None: 1}.get(c.get("ok"), 2)),
+        "problems": sum(1 for c in email.get("checks") or [] if c.get("ok") is False),
+        "unchecked": sum(1 for c in email.get("checks") or [] if c.get("ok") is None),
         "buyer_days": days,
         "declines": [{"firm": d.get("firm"), "when": _clock(d.get("at")), "how": d.get("how")} for d in email.get("declines") or []],
         "stops": [{"label": STOP_WORDS.get(s.get("reason"), s.get("reason")), "n": s.get("n")} for s in email.get("stops") or []],
@@ -1490,6 +1568,7 @@ def _email(payload: dict, today: dt.date, now: dt.datetime) -> dict:
         "engine": {"tone": tone, "word": word, "reason": engine.get("reason") or "", "since": _clock(engine.get("since")), "state": engine.get("state")},
         "tiles": _email_tiles(email),
         "groups": _email_groups(email),
+        "follow_up_totals": _email_follow_up_totals(email),
         "target_text": _rate((email.get("targets") or {}).get("replyRate")),
         "days": _email_days(email, today),
         "addresses": _email_addresses(email),

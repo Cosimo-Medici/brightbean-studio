@@ -1,6 +1,6 @@
 <li class="cc-line cc-line-addr" data-address="{{ a.address }}">
-    <span class="cc-line-label cc-trunc" tabindex="0" data-tip="{{ a.address }}">{{ a.address }}</span>
-    <span class="num">{{ a.sent }} / {{ a.cap }}</span>
-    <span class="num" data-tip="{{ a.bounced }} bounced in 30 days" tabindex="0">{{ a.rate }}</span>
+    <span class="cc-line-label cc-addr">{{ a.address }}</span>
+    <span class="num" data-label="Today">{{ a.sent }} / {{ a.cap }}</span>
+    <span class="num" data-label="Bounced" data-tip="{{ a.bounced }} bounced in 30 days" tabindex="0">{{ a.rate }}</span>
     {% include "review/partials/control_chip.html" with tone=a.tone word=a.word %}
 </li>
