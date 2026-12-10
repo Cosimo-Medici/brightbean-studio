@@ -1,0 +1,16 @@
+{% comment %}The merged alert rows, shared by the Overview tab and the Email tab. Parameter: alerts.{% endcomment %}
+<ul class="cc-alerts">
+            {% for row in alerts.rows %}
+            <li class="cc-alert is-{{ row.severity }}" data-severity="{{ row.severity }}">
+                <details>
+                    <summary>
+                        {% if row.severity == "stopped" %}{% include "review/partials/control_chip.html" with tone="stopped" word="Stopped" %}{% else %}{% include "review/partials/control_chip.html" with tone="held" word="Held" %}{% endif %}
+                        <span class="cc-alert-head">{{ row.headline }}</span>
+                        <span class="cc-alert-facts">{{ row.facts }}</span>
+                        <span class="cc-alert-toggle">Details {% include "review/partials/control_icon.html" with name="chevron" %}</span>
+                    </summary>
+                    <div class="cc-alert-body">{% for t in row.texts %}<p>{{ t }}</p>{% endfor %}</div>
+                </details>
+            </li>
+            {% endfor %}
+        </ul>

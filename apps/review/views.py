@@ -872,7 +872,16 @@ def show_move(request, workspace_id, card_id):
 @require_GET
 def control_page(request, workspace_id):
     workspace = _workspace(request, workspace_id)
-    return render(request, "review/control.html", control.page_context(workspace))
+    return render(request, "review/control.html", {**control.page_context(workspace), "tab": "overview"})
+
+
+@login_required
+@require_permission("create_posts")
+@require_GET
+def control_email_page(request, workspace_id):
+    """The Email tab of the Control center. It is read-only: nothing here sends, resumes, or approves."""
+    workspace = _workspace(request, workspace_id)
+    return render(request, "review/control.html", {**control.page_context(workspace), "tab": "email"})
 
 
 @login_required
@@ -931,4 +940,15 @@ def control_live(request, workspace_id):
     workspace = _workspace(request, workspace_id)
     if request.GET.get("since") == control.state_token(workspace):
         return HttpResponse(status=204)
-    return render(request, "review/partials/control_body.html", control.page_context(workspace))
+    return render(request, "review/partials/control_body.html", {**control.page_context(workspace), "tab": "overview"})
+
+
+@login_required
+@require_permission("create_posts")
+@require_GET
+def control_email_live(request, workspace_id):
+    """HTMX poll target for the Email tab. It answers 204 until the snapshot changes, and swaps only the Email tab."""
+    workspace = _workspace(request, workspace_id)
+    if request.GET.get("since") == control.state_token(workspace):
+        return HttpResponse(status=204)
+    return render(request, "review/partials/control_body.html", {**control.page_context(workspace), "tab": "email"})

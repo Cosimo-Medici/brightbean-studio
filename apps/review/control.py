@@ -1193,7 +1193,10 @@ def _decision_rows(decisions: list[dict]) -> list[dict]:
 def _freshness(payload) -> list[dict]:
     """The sections that are stale or not read, each with its plain reason."""
     out = []
-    for key, name in SECTION_NAMES.items():
+    names = dict(SECTION_NAMES)
+    if "email" in payload:
+        names["email"] = "Email"
+    for key, name in names.items():
         f = (payload.get("freshness") or {}).get(key) or {}
         if not f:
             out.append(
@@ -1211,6 +1214,291 @@ def _freshness(payload) -> list[dict]:
         elif f.get("stale"):
             out.append({"key": key, "name": name, "known": True, "reason": f.get("reason") or "The reading is old."})
     return out
+
+
+# ---------------------------------------------------------------------------
+# The Email tab (EXE-298). Every figure comes from the snapshot's `email` section, which the Mac reads from the outreach database.
+# ---------------------------------------------------------------------------
+
+EMAIL_TONES = {"behind": "behind", "warn": "warn", "good": "good", "quiet": "quiet", "stopped": "stopped"}
+CHECK_WORDS = {"behind": "Fail", "warn": "Warning", "good": "Pass"}
+CHECK_ORDER = {"behind": 0, "warn": 1, "good": 2, "quiet": 3}
+ENGINE_WORDS = {"sending": ("good", "Sending"), "stopped": ("stopped", "Stopped"), "held": ("held", "Held")}
+JUDGEMENT_WORDS = {
+    "interested": ("good", "Interested"),
+    "declined": ("stopped", "Declined"),
+    "neutral": ("plain", "No decision"),
+    "automatic": ("quiet", "Automatic"),
+}
+ADDRESS_GROUP_AFTER = 8
+
+
+def _rate(v) -> str:
+    """A rate as a percent: whole numbers, except a rate under 10 percent shows one decimal."""
+    if not isinstance(v, int | float) or isinstance(v, bool):
+        return "No data"
+    p = v * 100
+    return f"{p:.1f}%" if p < 10 else f"{p:.0f}%"
+
+
+def _n(v) -> str:
+    return f"{v:,}" if isinstance(v, int | float) and not isinstance(v, bool) else "No data"
+
+
+def _rate_bullet(rate, target) -> dict:
+    """The bullet graph input for a reply rate against its target rate."""
+    if not isinstance(rate, int | float) or not isinstance(target, int | float):
+        return {"show_bar": False}
+    scale = max(target * 1.5, rate * 1.1) or 1
+    return {
+        "show_bar": True,
+        "actual_text": _rate(rate),
+        "target_text": _rate(target),
+        "actual_pct": round(min(100.0, rate / scale * 100), 1),
+        "target_pct": round(min(100.0, target / scale * 100), 1),
+        "pace_pct": None,
+        "pace_text": "",
+    }
+
+
+def _email_groups(email: dict) -> list[dict]:
+    target = (email.get("targets") or {}).get("replyRate")
+    rows = []
+    for g in email.get("groups") or []:
+        j = g.get("judgement") or {}
+        rows.append(
+            {
+                "key": g.get("key"),
+                "label": g.get("label"),
+                "name": str(g.get("label") or "").split(":")[0].replace(" (running)", ""),
+                "sub": (str(g.get("label") or "").split(": ", 1)[1].capitalize() if ": " in str(g.get("label") or "") else "") + (", running" if "(running)" in str(g.get("label") or "") else ""),
+                "emails": _n(g.get("emails")),
+                "follow_ups": _n(g.get("followUps")),
+                "replies": _n(g.get("replies")),
+                "rate": _rate(g.get("replyRate")) if g.get("emails") else "No data",
+                "bullet": _rate_bullet(g.get("replyRate") if g.get("emails") else None, target),
+                "meetings": _n(g.get("meetings")),
+                "tone": EMAIL_TONES.get(j.get("tone"), "quiet"),
+                "word": j.get("word") or "No data",
+                "why": j.get("why") or "",
+                "_sort": (j.get("rank", 9), g.get("replyRate") if isinstance(g.get("replyRate"), int | float) else 1),
+            }
+        )
+    rows.sort(key=lambda r: r["_sort"])
+    return rows
+
+
+def _email_days(email: dict, today: dt.date) -> dict:
+    days = email.get("daily") or []
+    top = max([d.get("emails", 0) for d in days] or [0])
+    stopped = (email.get("engine") or {}).get("state") == "stopped"
+    out = []
+    for d in days:
+        try:
+            when = dt.date.fromisoformat(str(d.get("day")))
+        except ValueError:
+            continue
+        sent, replies = int(d.get("emails") or 0), int(d.get("replies") or 0)
+        out.append(
+            {
+                "label": f"{when:%b} {when.day}",
+                "sent": sent,
+                "replies": replies,
+                "height": round(sent / top * 100, 1) if top else 0,
+                "zero": sent == 0,
+                "aria": f"{when:%b} {when.day}: {sent} emails sent" + (f", {replies} {'reply' if replies == 1 else 'replies'}" if replies else ""),
+            }
+        )
+    return {
+        "bars": out,
+        "max": top,
+        "first": out[0]["label"] if out else "",
+        "last": out[-1]["label"] if out else "",
+        "stopped": stopped,
+    }
+
+
+def _email_addresses(email: dict) -> dict:
+    rows = []
+    for a in email.get("addresses") or []:
+        st = a.get("state") or {}
+        rows.append(
+            {
+                "address": a.get("address") or "",
+                "domain": a.get("domain") or "",
+                "sent": _n(a.get("sentToday")),
+                "cap": _n(a.get("cap")),
+                "rate": _rate(a.get("bounceRate")) if a.get("sent30") else "No data",
+                "bounced": f"{_n(a.get('bounced30'))} of {_n(a.get('sent30'))}",
+                "tone": EMAIL_TONES.get(st.get("tone"), "quiet"),
+                "word": st.get("word") or "No data",
+                "firms": _n(a.get("firms")),
+                "first": _n(a.get("firstEmails")),
+                "follow": _n(a.get("followUps")),
+                "still": _n(a.get("stillToday")),
+                "replies": _n(a.get("replies")),
+                "declines": _n(a.get("declines")),
+                "daily": a.get("daily") or [],
+                "_sent": a.get("sentToday") or 0,
+                "_cap": a.get("cap") or 0,
+            }
+        )
+    rows.sort(key=lambda r: ({"stopped": 0, "warn": 1}.get(r["tone"], 2), r["address"]))
+    grouped = len(rows) > ADDRESS_GROUP_AFTER
+    domains: dict[str, dict] = {}
+    if grouped:
+        for r in rows:
+            g = domains.setdefault(r["domain"], {"domain": r["domain"], "rows": [], "sent": 0, "cap": 0, "tone": "good"})
+            g["rows"].append(r)
+            g["sent"] += r["_sent"]
+            g["cap"] += r["_cap"]
+            if r["tone"] == "stopped" or (r["tone"] == "warn" and g["tone"] != "stopped"):
+                g["tone"] = r["tone"]
+    for g in domains.values():
+        g["word"] = {"stopped": "Stopped", "warn": "Above limit"}.get(g["tone"], "Healthy")
+    return {"rows": rows, "grouped": grouped, "domains": list(domains.values())}
+
+
+def _email_spam(email: dict) -> dict:
+    spam = email.get("spam") or {}
+    rows = []
+    for c in spam.get("checks") or []:
+        tone = c.get("tone") if c.get("tone") in CHECK_ORDER else "quiet"
+        word = CHECK_WORDS.get(tone) or ("No data" if c.get("key") == "complaints" else "No limit")
+        value = re.sub(r"\d{4,}", lambda m: f"{int(m.group()):,}", str(c.get("value") or "No data"))
+        if c.get("rate") is not None and c.get("key") != "complaints":
+            value = f"{value} ({_rate(c['rate'])})"
+        limit = c.get("limit")
+        rows.append(
+            {
+                "label": c.get("label"),
+                "value": value,
+                "tone": "behind" if tone == "behind" else tone,
+                "word": word,
+                "tip": f"Limit {_rate(limit)}." if isinstance(limit, int | float) else "",
+                "_order": CHECK_ORDER[tone],
+            }
+        )
+    rows.sort(key=lambda r: r["_order"])
+    risk = spam.get("risk")
+    tone, word = {"low": ("good", "Low risk"), "watch": ("warn", "Watch"), "high": ("behind", "High risk")}.get(risk, ("quiet", "No data"))
+    return {"rows": rows, "risk_tone": tone, "risk_word": word}
+
+
+def _email_linkedin(email: dict) -> dict:
+    li = ((email.get("linkedin") or {}).get("last30")) or {}
+    conn, inm = li.get("connections") or {}, li.get("inmails") or {}
+    return {
+        "figs": [
+            {"num": _n(li.get("people")), "label": "People reached", "tip": "People who got a LinkedIn first touch in the last 30 days."},
+            {"num": f"{_n(li.get('replies'))}", "label": "Replies", "tip": f"Reply rate {_rate(li.get('replyRate'))}. A reply counts once for the person."},
+            {"num": f"{_n(conn.get('accepted'))} of {_n(conn.get('sent'))}", "label": "Connections accepted", "tip": f"Acceptance rate {_rate(conn.get('rate'))}."},
+            {"num": f"{_n(inm.get('replied'))} of {_n(inm.get('sent'))}", "label": "InMails replied", "tip": f"Reply rate {_rate(inm.get('rate'))}."},
+        ],
+        "detail": li,
+        "versions": ((email.get("linkedin") or {}).get("versions")) or {},
+    }
+
+
+def _email_replies(email: dict, now: dt.datetime) -> dict:
+    rows = []
+    for r in ((email.get("replies") or {}).get("rows")) or []:
+        when = parse_datetime(str(r.get("receivedAt") or ""))
+        tone, word = JUDGEMENT_WORDS.get(r.get("judgement"), ("quiet", "No decision"))
+        type_tone = {"interested": "good", "declined": "stopped"}.get(r.get("judgement"), "plain")
+        rows.append(
+            {
+                "id": r.get("id"),
+                "firm": r.get("firm") or "",
+                "person": r.get("person") or "",
+                "rel": age_short(max(now - when, dt.timedelta(0))) if when else "",
+                "when": _clock(r.get("receivedAt")),
+                "channel": "LinkedIn" if r.get("channel") == "linkedin" else "Email",
+                "type": r.get("type") or "Replied",
+                "type_tone": type_tone,
+                "judgement": word,
+                "judgement_tone": tone,
+                "from_person": bool(r.get("fromPerson")),
+                "summary": r.get("summary") or "",
+            }
+        )
+    people = [r for r in rows if r["from_person"]]
+    return {"rows": rows, "counts": {"people": len(people), "all": len(rows)}}
+
+
+def _email_tiles(email: dict) -> list[dict]:
+    sent_today, month = email.get("sentToday") or {}, email.get("month") or {}
+    replies, bounce, buyers = email.get("replies") or {}, email.get("bounce") or {}, email.get("buyers") or {}
+    month_cmp = _compare(_n(month.get("sent")), _n(month.get("lastSent")), "last month") if month.get("lastSent") is not None else {"dir": "none", "text": "No comparison"}
+    return [
+        {"key": "sent_today", "label": "Sent today", "value": _n(sent_today.get("value")), "compare": {"dir": "none", "text": f"of {_n(sent_today.get('cap'))} daily cap"}, "help": "Emails sent today from the sending addresses, against the total of their daily caps."},
+        {"key": "sent_month", "label": "Sent this month", "value": _n(month.get("sent")), "compare": month_cmp, "help": "Emails sent this month from the sending addresses. The comparison is last month in full."},
+        {"key": "replies", "label": "Replies from a person", "value": _n(replies.get("fromPeople")), "compare": {"dir": "none", "text": f"{_rate(replies.get('rate'))} reply rate"}, "help": f"All time. The reply rate is the firms that replied, {_n(replies.get('repliedFirms'))}, out of the people contacted, {_n(replies.get('contacted'))}. Automatic replies do not count."},
+        {"key": "bounce", "label": "Bounce rate", "value": _rate(bounce.get("rate")), "compare": {"dir": "none", "text": f"limit {_rate(bounce.get('limit'))}"}, "help": f"Emails that bounced over 30 days: {_n(bounce.get('bounced'))} of {_n(bounce.get('sent'))}, follow-ups included."},
+        {"key": "buyers", "label": "Buyers found", "value": _n(buyers.get("month")), "compare": {"dir": "none", "text": f"of {_n(buyers.get('target'))} this month"}, "help": "A buyer counts once a named person at a target firm has a verified email address."},
+    ]
+
+
+def _email_more(email: dict, today: dt.date) -> dict:
+    """The detail that the engine's own dashboard showed and the default view leaves collapsed."""
+    totals, buyers, queue = email.get("totals") or {}, email.get("buyers") or {}, email.get("queue") or {}
+    alloc = email.get("allocation") or {}
+    days = [
+        {"label": _day(d.get("day"), today), "n": d.get("leads") or 0}
+        for d in email.get("daily") or []
+    ]
+    peak = max([d["n"] for d in days] or [0])
+    for d in days:
+        d["height"] = round(d["n"] / peak * 100, 1) if peak else 0
+    return {
+        "totals": totals,
+        "buyers": buyers,
+        "queue": queue,
+        "alloc": alloc,
+        "alloc_day": _day(alloc.get("date"), today) if alloc else "",
+        "checks": sorted(email.get("checks") or [], key=lambda c: bool(c.get("ok"))),
+        "problems": sum(1 for c in email.get("checks") or [] if not c.get("ok")),
+        "buyer_days": days,
+        "declines": [{"firm": d.get("firm"), "when": _clock(d.get("at")), "how": d.get("how")} for d in email.get("declines") or []],
+        "stops": [{"label": STOP_WORDS.get(s.get("reason"), s.get("reason")), "n": s.get("n")} for s in email.get("stops") or []],
+        "recent": [{"when": _clock(m.get("sentAt")), "person": m.get("person"), "firm": m.get("firm"), "what": m.get("what")} for m in email.get("recent") or []],
+        "next_day": _day(queue.get("nextDay"), today) if queue.get("nextDay") else "",
+        "week": totals.get("week") or {},
+        "today": totals.get("today") or {},
+    }
+
+
+STOP_WORDS = {
+    "Hard bounce": "Address bounced",
+    "Unreachable": "Address cannot receive email",
+    "Unsubscribe": "Unsubscribed",
+    "Departed": "Left the firm",
+}
+
+
+def _email(payload: dict, today: dt.date, now: dt.datetime) -> dict:
+    """The Email tab's view model. `ready` is false when the snapshot has no email section or the Mac could not read it."""
+    email = payload.get("email")
+    if not isinstance(email, dict):
+        return {"ready": False, "reason": "The Mac has not sent email figures yet."}
+    if email.get("error"):
+        return {"ready": False, "reason": str(email["error"])}
+    engine = email.get("engine") or {}
+    tone, word = ENGINE_WORDS.get(engine.get("state"), ("quiet", "No data"))
+    return {
+        "ready": True,
+        "engine": {"tone": tone, "word": word, "reason": engine.get("reason") or "", "since": _clock(engine.get("since")), "state": engine.get("state")},
+        "tiles": _email_tiles(email),
+        "groups": _email_groups(email),
+        "target_text": _rate((email.get("targets") or {}).get("replyRate")),
+        "days": _email_days(email, today),
+        "addresses": _email_addresses(email),
+        "spam": _email_spam(email),
+        "linkedin": _email_linkedin(email),
+        "replies": _email_replies(email, now),
+        "more": _email_more(email, today),
+        "gaps": email.get("gaps") or [],
+    }
 
 
 def page_context(workspace, now: dt.datetime | None = None) -> dict:
@@ -1249,9 +1537,10 @@ def page_context(workspace, now: dt.datetime | None = None) -> dict:
             "stall_reasons": STALL_REASONS,
             "tests": _tests(payload, today, workspace, snap, now),
             "chip_stale": age > STALE_CHIP_AFTER,
-            "section_state": {k: (payload.get("freshness") or {}).get(k) or {} for k in SECTION_NAMES},
+            "section_state": {k: (payload.get("freshness") or {}).get(k) or {} for k in (*SECTION_NAMES, "email")},
         }
     )
+    ctx["email"] = _email(payload, today, now)
     ctx["alerts"] = _alerts(ctx["attention"])
     ctx["tiles"] = _tiles(ctx["goals"], ctx["funnel"], ctx["prospects"])
     ctx["funnel_card"] = _funnel_card(ctx["funnel"])

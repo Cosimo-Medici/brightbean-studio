@@ -217,11 +217,78 @@
     .cc-dec-more { grid-column: 2; margin-top: 0; }
     .cc-dec-more p { margin: 4px 0; }
 
+
+    /* Tabs */
+    .cc-tabs { margin: 0 0 16px; }
+    .cc-tabs .cc-seg-btn { text-decoration: none; display: inline-block; }
+    .cc-tabs .cc-seg-btn:hover { color: var(--text-primary); }
+    .cc-tabs .cc-seg-btn.is-active, .cc-tabs .cc-seg-btn.is-active:hover { color: #fff; }
+
+    /* Email tab */
+    .cc-ok .cc-chip { margin-right: 4px; }
+    .cc-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+    .cc-card-head > h2 { margin: 0; }
+    .cc-gr-wrap { overflow-x: auto; }
+    .cc-cols.is-email { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
+    .cc-gr { list-style: none; margin: 0; padding: 0; min-width: 620px; }
+    .cc-gr-row { display: grid; grid-template-columns: minmax(100px, 1.1fr) 50px 56px 46px minmax(118px, 1.3fr) 52px 148px; align-items: center; gap: 8px; padding: 7px 0; min-height: 42px; border-top: 1px solid var(--border); font-size: 13px; }
+    .cc-gr-row.cc-gr-head { border-top: none; min-height: 0; padding: 0 0 6px; font-size: 11px; font-weight: 600; color: var(--text-tertiary); }
+    .cc-gr-row .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .cc-gr-name { font-weight: 600; line-height: 1.25; min-width: 0; display: flex; flex-direction: column; }
+    .cc-gr-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .cc-gr-name > .cc-gr-sub { font-weight: 500; font-size: 12px; color: var(--text-tertiary); }
+    .cc-gr-rate { display: grid; grid-template-columns: minmax(48px, 1fr) 54px; align-items: center; gap: 8px; }
+    .cc-gr-rate .num { text-align: right; white-space: nowrap; }
+    .cc-days { display: flex; align-items: stretch; gap: 6px; height: 132px; margin: 4px 0 6px; padding: 0; list-style: none; }
+    .cc-days-small { height: 80px; margin-top: 12px; }
+    .cc-day { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: stretch; font-size: 11px; color: var(--text-secondary); }
+    .cc-day-n { text-align: center; line-height: 14px; font-variant-numeric: tabular-nums; }
+    .cc-day-track { flex: 1; display: flex; align-items: flex-end; }
+    .cc-day-bar { display: block; width: 100%; background: var(--neutral-700); border-radius: 2px 2px 0 0; }
+    .cc-day.is-zero .cc-day-bar { height: 0 !important; border-bottom: 2px dashed var(--neutral-400); }
+    .cc-day-mark { height: 14px; display: flex; align-items: center; justify-content: center; color: var(--neutral-800); }
+    .cc-days-small .cc-day-mark { display: none; }
+    .cc-days-axis { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--text-secondary); }
+    .cc-days-axis .cc-ico { width: 10px; height: 10px; vertical-align: -1px; }
+    .cc-lines { list-style: none; margin: 0; padding: 0; }
+    .cc-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 0; border-top: 1px solid var(--border); font-size: 13px; min-height: 36px; }
+    .cc-lines > .cc-line:first-child { border-top: none; }
+    .cc-line .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .cc-line-addr { display: grid; grid-template-columns: minmax(0, 1fr) 54px 52px 86px; }
+    .cc-line-head { display: grid; grid-template-columns: minmax(0, 1fr) 54px 52px 86px; font-size: 11px; font-weight: 600; color: var(--text-tertiary); min-height: 0; padding: 0 0 4px; }
+    .cc-line-head .num { text-align: right; overflow: hidden; text-overflow: ellipsis; }
+    .cc-trunc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+    .cc-line-spam { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; }
+    .cc-line-spam .cc-line-value { color: var(--text-secondary); text-align: right; white-space: normal; }
+    .cc-line-check { justify-content: flex-start; align-items: flex-start; }
+    .cc-line-check .cc-chip { flex: none; }
+    .cc-dom > summary { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--border); font-size: 13px; font-weight: 600; }
+    .cc-figs-2 { grid-template-columns: repeat(2, 1fr); }
+    .cc-gr-rate .cc-bullet { min-width: 0; }
+    .cc-replies { margin-bottom: 20px; }
+    .cc-rt { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; table-layout: fixed; min-width: 640px; }
+    .cc-rt th { position: sticky; top: 0; z-index: 1; background: var(--surface-1); text-align: left; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--text-tertiary); padding: 8px 10px; border-bottom: 1px solid var(--border); }
+    .cc-rt td { height: 40px; padding: 0 10px; border-bottom: 1px solid var(--surface-2); vertical-align: middle; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .cc-rt th:nth-child(1) { width: 24%; } .cc-rt th:nth-child(2) { width: 34%; } .cc-rt th:nth-child(3) { width: 12%; } .cc-rt th:nth-child(4) { width: 15%; } .cc-rt th:nth-child(5) { width: 15%; }
+    .cc-rt tbody tr { cursor: pointer; }
+    .cc-rt tbody tr:hover td { background: var(--surface-1); }
+    .cc-rt tbody tr.is-selected td { background: var(--primary-soft); }
+    .cc-rt tr[hidden] { display: none; }
+    .cc-detail { margin-top: 4px; }
+    .cc-detail > h2 { margin-bottom: 4px; }
+    .cc-detail .cc-more { border-top: 1px solid var(--border); margin: 0; padding: 4px 0; }
+    .cc-detail .cc-more[open] { padding-bottom: 10px; }
+    .cc-detail .cc-lines, .cc-detail .cc-scroll { margin-top: 6px; }
+    .cc-drawer-summary { margin: 0; font-size: 14px; line-height: 1.5; white-space: pre-wrap; }
+    body.cc-drawer-open .cc-replies, body.cc-drawer-open .cc-detail { margin-right: 396px; }
+    body.cc-drawer-open .cc-rt { min-width: 520px; }
+    body.cc-drawer-open .cc-rt th:nth-child(3), body.cc-drawer-open .cc-rt td:nth-child(3), body.cc-drawer-open .cc-rt th:nth-child(5), body.cc-drawer-open .cc-rt td:nth-child(5) { display: none; }
+
     /* Tooltip */
     .cc-tooltip { position: fixed; z-index: 60; max-width: 280px; padding: 6px 10px; border-radius: var(--radius-lg); background: var(--neutral-900); color: #fff; font-size: 12px; line-height: 1.4; pointer-events: none; box-shadow: var(--shadow-lg); }
     .cc-tooltip[hidden] { display: none; }
 
-    @media (max-width: 1100px) { .cc-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } .cc-cols { grid-template-columns: minmax(0, 1fr); } }
+    @media (max-width: 1100px) { .cc-cols.is-email { grid-template-columns: minmax(0, 1fr); } .cc-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } .cc-cols { grid-template-columns: minmax(0, 1fr); } }
     @media (max-width: 700px) {
         .cc-wrap { padding: 16px 28px 40px; }
         .cc-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
@@ -241,6 +308,22 @@
         .cc-drawer { top: auto; width: auto; left: 0; max-height: 70vh; border-left: none; border-top: 1px solid var(--border); }
         body.cc-drawer-open .cc-prospects { margin-right: 0; }
         .cc-seg { width: 100%; }
+        .cc-tabs { width: auto; }
+        .cc-tabs .cc-seg-btn { flex: 1; text-align: center; }
+        .cc-gr { min-width: 0; }
+        .cc-gr-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; }
+        .cc-gr-row.cc-gr-head { display: none; }
+        .cc-gr-row > .num { display: none; }
+        .cc-gr-row .cc-gr-rate { grid-column: 1 / -1; grid-row: 2; }
+        .cc-gr-row > span:last-child { grid-column: 2; grid-row: 1; }
+        .cc-gr-row .cc-gr-name { grid-column: 1; grid-row: 1; }
+        .cc-rt { min-width: 0; }
+        .cc-rt th:nth-child(3), .cc-rt td:nth-child(3), .cc-rt th:nth-child(5), .cc-rt td:nth-child(5), .cc-rt th:nth-child(2), .cc-rt td:nth-child(2) { display: none; }
+        .cc-rt th:nth-child(1) { width: 55%; } .cc-rt th:nth-child(4) { width: 45%; }
+        body.cc-drawer-open .cc-replies, body.cc-drawer-open .cc-detail { margin-right: 0; }
+        .cc-days { gap: 3px; }
+        .cc-day-n { font-size: 9px; }
+        .cc-days-axis { flex-wrap: wrap; }
         .cc-seg-btn { flex: 1; padding: 5px 8px; font-size: 12px; }
     }
 </style>
@@ -248,11 +331,28 @@
 
 {% block content %}
 <div class="-m-6">
-    <div class="cc-wrap" data-stall-url="{% url 'review:control_stall' workspace_id=workspace.id %}" data-test-url="{% url 'review:control_test' workspace_id=workspace.id %}">
+    <div class="cc-wrap" data-tab="{{ tab }}" data-stall-url="{% url 'review:control_stall' workspace_id=workspace.id %}" data-test-url="{% url 'review:control_test' workspace_id=workspace.id %}">
         {% include "review/partials/control_body.html" %}
     </div>
 </div>
 
+{% if tab == "email" %}
+<aside id="cc-reply-drawer" class="cc-drawer" role="complementary" aria-labelledby="cc-reply-title" hidden>
+    <div class="cc-drawer-head">
+        <h2 id="cc-reply-title" tabindex="-1" data-reply-person></h2>
+        <button type="button" class="cc-icon-btn" data-reply-close aria-label="Close panel"><svg class="cc-ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <dl class="cc-drawer-facts">
+        <dt>Firm</dt><dd data-reply-firm></dd>
+        <dt>Received</dt><dd data-reply-when></dd>
+        <dt>Channel</dt><dd data-reply-channel></dd>
+        <dt>Type</dt><dd data-reply-type></dd>
+        <dt>Judgement</dt><dd data-reply-judgement></dd>
+    </dl>
+    <h3>Summary</h3>
+    <p class="cc-drawer-summary" data-reply-summary></p>
+</aside>
+{% else %}
 <aside id="cc-drawer" class="cc-drawer" role="complementary" aria-labelledby="cc-drawer-title" hidden data-stall-url="{% url 'review:control_stall' workspace_id=workspace.id %}">
     <div class="cc-drawer-head">
         <h2 id="cc-drawer-title" tabindex="-1" data-drawer-firm></h2>
@@ -277,6 +377,7 @@
         <span class="cc-status" data-stall-status role="status"></span>
     </div>
 </aside>
+{% endif %}
 <div id="cc-tooltip" class="cc-tooltip" role="tooltip" hidden></div>
 {% include "review/partials/control_script.html" %}
 {% endblock %}

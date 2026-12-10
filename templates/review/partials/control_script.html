@@ -11,6 +11,9 @@
         var tableScroll = 0;
         var tip = document.getElementById('cc-tooltip');
         var drawer = document.getElementById('cc-drawer');
+        var rseg = 'people';
+        var replyId = null;
+        var rdrawer = document.getElementById('cc-reply-drawer');
         var SEGMENT_ATTR = {needs: 'data-needs', active: 'data-active', quiet: 'data-quiet', all: null};
 
         function $(sel, root) { return (root || document).querySelector(sel); }
@@ -149,6 +152,61 @@
             if (e.key === 'Escape' && drawerFirm && !drawer.hidden) { closeDrawer(true); }
         });
 
+        // ---- Email tab: reply segments and the read-only reply panel
+        function replyRows() { return $$('.cc-rt tbody tr'); }
+        function replyRow(id) { return replyRows().filter(function (tr) { return tr.getAttribute('data-reply-id') === id; })[0]; }
+        function applyReplySeg() {
+            var shown = 0;
+            replyRows().forEach(function (tr) {
+                var on = rseg === 'all' || tr.getAttribute('data-people') === '1';
+                tr.hidden = !on;
+                tr.classList.toggle('is-selected', !!replyId && tr.getAttribute('data-reply-id') === replyId);
+                if (on) shown += 1;
+            });
+            $$('[data-rseg]').forEach(function (b) {
+                var on = b.getAttribute('data-rseg') === rseg;
+                b.classList.toggle('is-active', on);
+                b.setAttribute('aria-pressed', on ? 'true' : 'false');
+            });
+            var empty = $('[data-rseg-empty]');
+            if (empty) { empty.hidden = shown > 0; }
+        }
+        function fillReply(tr) {
+            $('[data-reply-person]', rdrawer).textContent = tr.getAttribute('data-person') || 'Not named';
+            $('[data-reply-firm]', rdrawer).textContent = tr.getAttribute('data-firm');
+            var when = tr.getAttribute('data-when'), rel = tr.getAttribute('data-rel');
+            $('[data-reply-when]', rdrawer).textContent = rel ? when + ' (' + rel + ')' : when;
+            $('[data-reply-channel]', rdrawer).textContent = tr.getAttribute('data-channel');
+            $('[data-reply-type]', rdrawer).textContent = tr.getAttribute('data-type');
+            $('[data-reply-judgement]', rdrawer).textContent = tr.getAttribute('data-judgement');
+            $('[data-reply-summary]', rdrawer).textContent = tr.getAttribute('data-summary');
+        }
+        function openReply(tr) {
+            var wasOpen = !rdrawer.hidden;
+            replyId = tr.getAttribute('data-reply-id');
+            fillReply(tr);
+            rdrawer.hidden = false;
+            document.body.classList.add('cc-drawer-open');
+            applyReplySeg();
+            if (!wasOpen || !rdrawer.contains(document.activeElement)) $('[data-reply-person]', rdrawer).focus();
+        }
+        function closeReply(returnFocus) {
+            var id = replyId;
+            replyId = null;
+            rdrawer.hidden = true;
+            document.body.classList.remove('cc-drawer-open');
+            applyReplySeg();
+            if (returnFocus && id) { var tr = replyRow(id); var b = tr && $('[data-open-reply]', tr); if (b && !tr.hidden) b.focus(); }
+        }
+        function refreshReply() {
+            if (!replyId) return;
+            var tr = replyRow(replyId);
+            if (!tr) closeReply(false); else fillReply(tr);
+        }
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape' && replyId && rdrawer && !rdrawer.hidden) closeReply(true);
+        });
+
         // ---- Autosave: the stall editor and the goal target fields
         function sendStall(ed) {
             var body = new FormData();
@@ -244,6 +302,12 @@
                 more.textContent = open ? 'Less' : 'More';
                 return;
             }
+            var rs = t.closest('[data-rseg]');
+            if (rs) { rseg = rs.getAttribute('data-rseg'); applyReplySeg(); return; }
+            if (t.closest('[data-rseg-show-all]')) { rseg = 'all'; applyReplySeg(); return; }
+            if (t.closest('[data-reply-close]')) { closeReply(true); return; }
+            var rr = t.closest('.cc-rt tbody tr');
+            if (rr) { openReply(rr); return; }
             var seg = t.closest('[data-seg]');
             if (seg) { segment = seg.getAttribute('data-seg'); applySegment(); return; }
             if (t.closest('[data-seg-show-all]')) { segment = 'all'; applySegment(); return; }
@@ -298,6 +362,7 @@
 
         // ---- The live poll: keep what you opened
         function detailKey(d, i) {
+            if (d.getAttribute('data-key')) return d.getAttribute('data-key');
             var li = d.closest('[data-goal]');
             if (li) return 'goal:' + li.getAttribute('data-goal');
             var al = d.closest('[data-severity]');
@@ -325,6 +390,8 @@
             if (wrap) wrap.scrollTop = tableScroll;
             applySegment();
             refreshDrawer();
+            applyReplySeg();
+            refreshReply();
             tick();
             describe();
         });
@@ -333,5 +400,6 @@
         setInterval(tick, 30000);
         describe();
         applySegment();
+        applyReplySeg();
     })();
 </script>

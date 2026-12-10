@@ -4,7 +4,8 @@ A new snapshot, a snapshot that turns stale, or a change in Content swaps this w
 with its reason in the expanded detail. Nothing here sends, resumes, posts, or schedules.
 {% endcomment %}
 <div id="control-body"
-     hx-get="{% url 'review:control_live' workspace_id=workspace.id %}?since={{ token }}"
+     hx-get="{% if tab == 'email' %}{% url 'review:control_email_live' workspace_id=workspace.id %}{% else %}{% url 'review:control_live' workspace_id=workspace.id %}{% endif %}?since={{ token }}"
+     data-tab="{{ tab }}"
      hx-trigger="every 20s"
      hx-swap="outerHTML"
      data-no-error-toast>
@@ -34,6 +35,11 @@ with its reason in the expanded detail. Nothing here sends, resumes, posts, or s
         {% endif %}
     </div>
 
+    <nav class="cc-seg cc-tabs" aria-label="Control center views">
+        <a class="cc-seg-btn{% if tab != 'email' %} is-active{% endif %}" href="{% url 'review:control' workspace_id=workspace.id %}"{% if tab != 'email' %} aria-current="page"{% endif %}>Overview</a>
+        <a class="cc-seg-btn{% if tab == 'email' %} is-active{% endif %}" href="{% url 'review:control_email' workspace_id=workspace.id %}"{% if tab == 'email' %} aria-current="page"{% endif %}>Email</a>
+    </nav>
+
     {% if not snapshot %}
     <div class="cc-empty" data-control-empty>Waiting for the first snapshot from your Mac</div>
     <div class="cc-rail cc-solo">{% include "review/partials/control_content_card.html" %}</div>
@@ -46,165 +52,10 @@ with its reason in the expanded detail. Nothing here sends, resumes, posts, or s
     </details>
     {% endif %}
 
-    <section class="cc-section" data-control-section="attention" aria-labelledby="control-attention">
-        <h2 id="control-attention">Needs attention</h2>
-        {% if alerts.state == "attention" %}
-        <ul class="cc-alerts">
-            {% for row in alerts.rows %}
-            <li class="cc-alert is-{{ row.severity }}" data-severity="{{ row.severity }}">
-                <details>
-                    <summary>
-                        {% if row.severity == "stopped" %}{% include "review/partials/control_chip.html" with tone="stopped" word="Stopped" %}{% else %}{% include "review/partials/control_chip.html" with tone="held" word="Held" %}{% endif %}
-                        <span class="cc-alert-head">{{ row.headline }}</span>
-                        <span class="cc-alert-facts">{{ row.facts }}</span>
-                        <span class="cc-alert-toggle">Details {% include "review/partials/control_icon.html" with name="chevron" %}</span>
-                    </summary>
-                    <div class="cc-alert-body">{% for t in row.texts %}<p>{{ t }}</p>{% endfor %}</div>
-                </details>
-            </li>
-            {% endfor %}
-        </ul>
-        {% elif alerts.state == "clear" %}
-        <p class="cc-ok">{% include "review/partials/control_icon.html" with name="check" %}{{ alerts.summary }}</p>
-        {% else %}
-        <p class="cc-quiet-line">{% include "review/partials/control_icon.html" with name="minus" %}{{ alerts.summary }}</p>
-        {% endif %}
-    </section>
-
-    <section class="cc-tiles" aria-label="Headline numbers" data-control-tiles>
-        {% for t in tiles %}
-        <div class="cc-tile" data-tile="{{ t.key }}" tabindex="0" data-tip="{{ t.help }}">
-            <span class="cc-tile-label">{{ t.label }}</span>
-            <span class="cc-tile-value">{{ t.value }}</span>
-            <span class="cc-tile-compare">{% if t.compare.dir != "none" %}<svg class="cc-ico" aria-hidden="true"><use href="#i-{{ t.compare.dir }}"/></svg>{% endif %}{{ t.compare.text }}</span>
-        </div>
-        {% endfor %}
-    </section>
-
-    <div class="cc-cols">
-        <div class="cc-main">
-            <section class="cc-card" data-control-section="goals" aria-labelledby="control-goals" data-goal-url="{% url 'review:control_goal_target' workspace_id=workspace.id %}">
-                <h2 id="control-goals">Goals</h2>
-                {% if goals.behind %}
-                <ul class="cc-goals" data-control-goals>
-                    {% for g in goals.behind %}{% include "review/partials/control_goal.html" %}{% endfor %}
-                </ul>
-                {% else %}
-                <p class="cc-ok">{% include "review/partials/control_icon.html" with name="check" %}No goal is behind pace</p>
-                {% endif %}
-                {% if goals.rest %}
-                <details class="cc-other" data-other-goals>
-                    <summary>{{ goals.rest|length }} other goals {% include "review/partials/control_icon.html" with name="chevron" %}</summary>
-                    <ul class="cc-goals" data-control-other-goals>
-                        {% for g in goals.rest %}{% include "review/partials/control_goal.html" %}{% endfor %}
-                    </ul>
-                </details>
-                {% endif %}
-            </section>
-        </div>
-
-        <aside class="cc-rail">
-            <section class="cc-card" data-control-section="funnel" aria-labelledby="control-funnel">
-                <h2 id="control-funnel">Funnel, this month</h2>
-                <ol class="cc-stages" data-control-funnel>
-                    {% for st in funnel_card.stages %}
-                    <li class="cc-stage" data-stage="{{ st.key }}">
-                        <div class="cc-stage-line">
-                            <span class="cc-stage-label" tabindex="0" data-tip="{{ st.help }}">{{ st.label }}</span>
-                            {% if st.zero %}<span class="cc-chip is-behind" aria-label="Zero, after a stage above zero"><svg class="cc-ico" aria-hidden="true"><use href="#i-alert"/></svg>0</span>{% else %}<span class="cc-stage-count">{{ st.this }}</span>{% endif %}
-                            <span class="cc-stage-share">{% if st.share is not None %}{{ st.share }}% of previous{% else %}<span class="cc-muted">&nbsp;</span>{% endif %}</span>
-                            <span class="cc-stage-last" data-tip="{{ funnel.last_label }}" tabindex="0">{{ st.last }} last month</span>
-                        </div>
-                        <span class="cc-stage-track"><span class="cc-stage-bar" style="width:{{ st.width|unlocalize }}%"></span></span>
-                    </li>
-                    {% endfor %}
-                </ol>
-                <details class="cc-more">
-                    <summary>By buyer type</summary>
-                    <div class="cc-scroll">
-                    <table class="cc-mini" data-control-funnel-types>
-                        <thead><tr><th scope="col">Type</th>{% for c in funnel.columns %}<th scope="col" class="num" data-tip="{{ c.help }}">{{ c.short }}</th>{% endfor %}</tr></thead>
-                        <tbody>
-                        {% for r in funnel.rows %}
-                        <tr data-buyer-type="{{ r.label }}">
-                            <th scope="row">{{ r.label }}{% if r.note %} <span class="cc-chip is-quiet" data-tip="{{ r.note }}" tabindex="0">No targets</span>{% endif %}</th>
-                            {% for c in r.cells %}<td class="num" data-tip="Last month: {{ c.last.text }}">{% if c.this.known %}{{ c.this.text }}{% else %}<span class="cc-muted" data-tip="{{ c.this.reason }}">No data</span>{% endif %}</td>{% endfor %}
-                        </tr>
-                        {% endfor %}
-                        </tbody>
-                    </table>
-                    </div>
-                </details>
-            </section>
-
-            {% include "review/partials/control_test_card.html" %}
-            {% include "review/partials/control_content_card.html" %}
-        </aside>
-    </div>
-
-    <section class="cc-prospects" data-control-section="prospects" aria-labelledby="control-prospects">
-        <div class="cc-pt-head">
-            <h2 id="control-prospects">Prospects</h2>
-            {% if prospects.count is not None and prospects.rows %}
-            <div class="cc-seg" role="group" aria-label="Show prospects" data-segments>
-                <button type="button" class="cc-seg-btn is-active" data-seg="needs" aria-pressed="true">Needs action ({{ prospects.counts.needs }})</button>
-                <button type="button" class="cc-seg-btn" data-seg="active" aria-pressed="false">Active ({{ prospects.counts.active }})</button>
-                <button type="button" class="cc-seg-btn" data-seg="all" aria-pressed="false">All ({{ prospects.counts.all }})</button>
-                <button type="button" class="cc-seg-btn" data-seg="quiet" aria-pressed="false">Quiet {{ prospects.recent_days }}+ days ({{ prospects.counts.quiet }})</button>
-            </div>
-            {% endif %}
-        </div>
-        {% if prospects.summary and prospects.summary.stalled or prospects.summary.due %}
-        <details class="cc-more" data-control-stalls>
-            <summary>Stall reasons ({{ prospects.summary.stalled }} of {{ prospects.summary.total }} stalled)</summary>
-            <div class="cc-stalls">
-                <ul class="cc-reasons" data-stall-by-reason>
-                    {% for r in prospects.summary.by_reason %}<li data-reason="{{ r.reason }}"><span class="cc-chip is-held">{{ r.label }}</span> {{ r.count }}</li>{% endfor %}
-                </ul>
-                <ul class="cc-reasons" data-stall-by-type>
-                    {% for r in prospects.summary.by_buyer_type %}<li><span class="cc-chip is-plain">{{ r.buyerType }}</span> {{ r.count }}</li>{% endfor %}
-                </ul>
-                {% if prospects.summary.due %}
-                <ul class="cc-reasons" data-stall-due>
-                    {% for d in prospects.summary.due %}<li><strong>{{ d.firm }}</strong> <span class="cc-muted">{{ d.reason }} &middot; revisit {{ d.date }}</span>{% if d.overdue %} <span class="cc-chip is-behind">{% include "review/partials/control_icon.html" with name="alert" %}Past</span>{% endif %} <span class="cc-muted">{{ d.next_step }}</span></li>{% endfor %}
-                </ul>
-                {% endif %}
-            </div>
-        </details>
-        {% endif %}
-        {% if prospects.count is None %}
-        <p class="cc-quiet-line">{% include "review/partials/control_icon.html" with name="minus" %}No data. {{ section_state.prospects.reason }}</p>
-        {% elif prospects.rows %}
-        <div class="cc-pt-wrap" data-pt-wrap>
-            {% include "review/partials/control_prospect_table.html" with rows=prospects.rows %}
-            <div class="cc-pt-empty" data-seg-empty{% if prospects.counts.needs %} hidden{% endif %}>
-                <span data-seg-empty-text>No prospects need action</span>
-                <button type="button" class="cc-btn" data-seg-show-all>Show all</button>
-            </div>
-        </div>
-        {% else %}
-        <p class="cc-quiet-line">{% include "review/partials/control_icon.html" with name="minus" %}No firm is tagged Prospect</p>
-        {% endif %}
-    </section>
-
-    {% if tests.decision_rows %}
-    <details class="cc-decisions" data-control-decisions>
-        <summary>Recent decisions ({{ tests.decision_rows|length }}) {% include "review/partials/control_icon.html" with name="chevron" %}</summary>
-        <ul>
-            {% for d in tests.decision_rows %}
-            <li>
-                <span class="cc-dec-date">{% if d.evaluate_on %}Review {{ d.evaluate_on }}{% if d.due %} <span class="cc-chip is-held">Due</span>{% endif %}{% endif %}</span>
-                <span class="cc-dec-text">{{ d.short }}</span>
-                {% if d.more %}
-                <details class="cc-more cc-dec-more">
-                    <summary>More</summary>
-                    <div><p>{{ d.what }}</p>{% if d.why %}<p><strong>Why.</strong> {{ d.why }}</p>{% endif %}{% if d.goal %}<p><strong>Goal.</strong> {{ d.goal }}</p>{% endif %}</div>
-                </details>
-                {% endif %}
-            </li>
-            {% endfor %}
-        </ul>
-    </details>
+    {% if tab == "email" %}
+    {% include "review/partials/control_email.html" %}
+    {% else %}
+    {% include "review/partials/control_overview.html" %}
     {% endif %}
     {% endif %}
 </div>
