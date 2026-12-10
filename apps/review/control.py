@@ -614,6 +614,8 @@ def _goals(payload, workspace=None, snap=None, now: dt.datetime | None = None) -
     for i in items:
         _goal_view(i)
     behind = [i for i in items if i.get("state") == "behind"]
+    # Gaps have different units, so the rows sort by the gap as a share of the pace value. A tie keeps the manager's rank.
+    behind.sort(key=lambda i: (-(i["worst"].get("ratio") or 0), i.get("rank") or 0))
     rest = [i for i in items if i.get("state") != "behind"]
     on_pace = sum(1 for i in items if i.get("state") in ("on_pace", "ahead", "met"))
     return {
@@ -660,6 +662,24 @@ def _pct(v: float, scale: float) -> float:
     return round(max(0.0, min(100.0, v / scale * 100)), 1) if scale > 0 else 0.0
 
 
+def _trim(v: float) -> str:
+    return f"{v:,.1f}".rstrip("0").rstrip(".")
+
+
+def _gap_figure(m: dict) -> str:
+    """A short gap from the snapshot's own behindBy and gap sentence: '2.3 behind pace', '40 points under', '282 behind'."""
+    by = m.get("behindBy")
+    if not isinstance(by, int | float) or isinstance(by, bool):
+        return ""
+    gap = str(m.get("gap") or "")
+    n = _trim(float(by))
+    if gap.startswith("Under the target"):
+        return f"{n} points under" if " points" in gap else f"{n} under"
+    if gap.startswith("Over the limit"):
+        return f"{n} points over" if " points" in gap else f"{n} over"
+    return f"{n} behind pace" if gap.startswith("Behind pace") else f"{n} behind"
+
+
 def _bullet(m: dict) -> dict:
     """What a bullet graph needs for one measure: the bar, the target tick, and the pace marker, each as a percent of the track."""
     state = m.get("state") or "unknown"
@@ -676,8 +696,21 @@ def _bullet(m: dict) -> dict:
     ratio = None
     if state == "behind" and isinstance(m.get("behindBy"), int | float):
         ratio = m["behindBy"] / pace if pace else float(m["behindBy"])
+    gap_figure = _gap_figure(m) if state == "behind" else ""
+    reason = str(m.get("reason") or "") if state == "unknown" else ""
+    note_parts = []
+    if known and pace is not None and state != "not_due":
+        note_parts.append(f"Pace today {_trim(pace)}")
+    if gap_figure:
+        note_parts.append(gap_figure)
+    if state == "not_due":
+        note_parts.append(re.sub(r"^Not due yet\.?\s*", "", str(m.get("gap") or "")).strip() or "Not due yet")
     return {
         **m,
+        "gap_figure": gap_figure,
+        "note_parts": note_parts,
+        "reason_text": reason,
+        "reason_long": len(reason) > 90,
         "chip": word,
         "tone": tone,
         "known": known,
@@ -687,7 +720,7 @@ def _bullet(m: dict) -> dict:
         "actual_pct": _pct(actual, scale) if actual is not None else 0,
         "target_pct": _pct(target, scale) if target is not None else 100,
         "pace_pct": _pct(pace, scale) if pace is not None else None,
-        "pace_text": f"{pace:.1f}".rstrip("0").rstrip(".") if pace is not None else "",
+        "pace_text": _trim(pace) if pace is not None else "",
         "ratio": ratio,
     }
 
@@ -710,6 +743,7 @@ def _goal_view(g: dict) -> None:
             "chip": word,
             "tone": tone,
             "multi": len(measures) > 1,
+            "gap_figure": worst.get("gap_figure", "") if g.get("state") == "behind" else "",
         }
     )
 
@@ -771,6 +805,7 @@ def _relative_day(d: dt.date | None, today: dt.date) -> str:
 
 
 REVISIT_WINDOW_DAYS = 14
+RECENT_DAYS = 60
 
 
 def _prospect_row(r, today: dt.date, requests, snap, now) -> dict:
@@ -782,6 +817,7 @@ def _prospect_row(r, today: dt.date, requests, snap, now) -> dict:
     stalled = bool(stall) and stall.get("reason") not in ("", "not_stalled")
     due_past = bool(due and due < today)
     revisit_soon = bool(stalled and revisit and revisit <= today + dt.timedelta(days=REVISIT_WINDOW_DAYS))
+    contacted_lately = bool(last and (today - last).days <= RECENT_DAYS)
     row.update(
         {
             "last_iso": last.isoformat() if last else "",
@@ -790,7 +826,7 @@ def _prospect_row(r, today: dt.date, requests, snap, now) -> dict:
             "due_past": due_past,
             "stalled": stalled,
             "stall_label": STALL_LABELS.get(stall.get("reason"), "") if stalled else "",
-            "needs_action": stalled or revisit_soon or due_past,
+            "needs_action": revisit_soon or (due_past and contacted_lately),
             "active": row["recent"],
             "quiet": not row["recent"],
         }
@@ -844,6 +880,8 @@ def _prospects(payload, today: dt.date, workspace=None, snap=None, now: dt.datet
     now = now or timezone.now()
     requests = latest_requests(workspace) if workspace is not None else {}
     rows = [_prospect_row(r, today, requests, snap, now) for r in p.get("rows") or []]
+    # Needs action first, most recent contact first inside each group.
+    rows.sort(key=lambda r: r["last_iso"], reverse=True)
     rows.sort(key=lambda r: not r["needs_action"])
     return {
         "rows": rows,
@@ -988,6 +1026,8 @@ def _alerts(attention: dict) -> dict:
         if cause == "sending":
             if facts.get("scheduledPastDue"):
                 pieces.append(f"{facts['scheduledPastDue']:,} emails past due")
+            elif facts.get("scheduledEmails"):
+                pieces.append(f"{facts['scheduledEmails']:,} emails scheduled, none sent")
         elif cause == "first_touch_hold":
             if facts.get("heldEmails"):
                 pieces.append(f"{facts['heldEmails']:,} emails held")
@@ -1058,7 +1098,7 @@ def _tiles(goals: dict, funnel: dict, prospects: dict) -> list[dict]:
             "label": "Prospects needing action",
             "value": str(counts["needs"]),
             "compare": {"dir": "none", "text": f"of {counts['all']} prospects"},
-            "help": "Prospects marked as stalled, with a revisit date in the next 14 days or past, or with a past due date.",
+            "help": "Prospects marked as stalled with a revisit date in the next 14 days or past, or with a past due date and a contact in the last 60 days.",
         }
     )
     return out
@@ -1131,9 +1171,10 @@ def _test_card_slot(t: dict, today: dt.date) -> dict:
     }
 
 
-def _next_review(decisions: list[dict], today: dt.date) -> str:
-    dates = [d for d in (_iso_date(x.get("evaluateOn")) for x in decisions) if d and d >= today]
-    return f"{min(dates).day} {min(dates):%b}" if dates else ""
+def _next_review(tests: dict) -> str:
+    """The date of the next weekly review, from the snapshot's own ``nextReviewOn``. Empty when the snapshot has none."""
+    d = _iso_date(tests.get("nextReviewOn")) if tests.get("nextReviewOn") else None
+    return f"{d.day} {d:%b}" if d else ""
 
 
 def _decision_rows(decisions: list[dict]) -> list[dict]:
@@ -1214,7 +1255,7 @@ def page_context(workspace, now: dt.datetime | None = None) -> dict:
     for slot in ("proposed", "running"):
         if ctx["tests"][slot]:
             ctx["tests"][slot]["graph"] = _test_card_slot(ctx["tests"][slot], today)
-    ctx["tests"]["next_review"] = _next_review(payload.get("tests", {}).get("decisions") or [], today)
+    ctx["tests"]["next_review"] = _next_review(payload.get("tests") or {})
     ctx["tests"]["decision_rows"] = _decision_rows(ctx["tests"]["decisions"])
     ctx["token"] = _token(snap, stale, ctx["content"], _requests_signature(workspace, now))
     return ctx

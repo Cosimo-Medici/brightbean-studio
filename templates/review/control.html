@@ -71,10 +71,16 @@
     .cc-goals { list-style: none; margin: 0; padding: 0; }
     .cc-goal-item { border-top: 1px solid var(--border); }
     .cc-goal-item:first-child { border-top: none; }
-    .cc-goal-row { display: grid; grid-template-columns: minmax(120px, 1.1fr) minmax(90px, 1.4fr) minmax(90px, 0.9fr) 84px 16px; align-items: center; gap: 12px; padding: 9px 0; min-height: 44px; }
+    .cc-goal-row { display: grid; grid-template-columns: minmax(110px, 1.1fr) minmax(80px, 1.2fr) minmax(80px, 0.8fr) minmax(88px, 0.8fr) 84px 16px; align-items: center; gap: 12px; padding: 9px 0; min-height: 44px; }
     .cc-goal-name { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .cc-goal-num { font-size: 13px; white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
     .cc-goal-row .cc-chip { justify-self: start; }
+    .cc-goal-gap { font-size: 12px; font-weight: 600; white-space: nowrap; color: color-mix(in srgb, var(--accent-rose) 40%, black); font-variant-numeric: tabular-nums; }
+    .cc-measure-note { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; }
+    .cc-note-part { font-variant-numeric: tabular-nums; }
+    .cc-reason { flex: 1 1 200px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .cc-reason.is-open { white-space: normal; }
+    .cc-link { background: none; border: none; padding: 0; font-size: 12px; font-weight: 600; color: var(--text-secondary); text-decoration: underline; cursor: pointer; }
     .cc-chev { color: var(--text-tertiary); transition: transform var(--dur-fast) var(--ease-out); }
     details[open] > .cc-goal-row .cc-chev { transform: rotate(180deg); }
     .cc-goal-detail { padding: 4px 0 12px; display: flex; flex-direction: column; gap: 8px; }
@@ -82,7 +88,7 @@
     .cc-measure { display: grid; grid-template-columns: minmax(120px, 1.1fr) minmax(90px, 1.4fr) minmax(110px, 1.1fr) 84px; gap: 4px 12px; align-items: center; padding: 6px 10px; background: var(--surface-1); border-radius: var(--radius-lg); }
     .cc-measure-name { font-size: 13px; color: var(--text-secondary); }
     .cc-measure-note { grid-column: 1 / -1; font-size: 12px; color: var(--text-tertiary); }
-    .cc-measure-note:empty { display: none; }
+    .cc-measure-note:not(:has(*)) { display: none; }
     .cc-other { margin-top: 6px; border-top: 1px solid var(--border); }
     .cc-other > summary { display: flex; align-items: center; gap: 6px; padding: 10px 0 6px; font-size: 14px; font-weight: 600; color: var(--text-secondary); }
     .cc-other[open] > summary .cc-ico { transform: rotate(180deg); }
@@ -222,9 +228,10 @@
         .cc-tile-value { font-size: 26px; }
         .cc-alert summary { flex-wrap: wrap; row-gap: 4px; }
         .cc-alert-facts { flex-basis: 100%; order: 3; }
-        .cc-goal-row { grid-template-columns: minmax(0, 1fr) 76px 16px; row-gap: 4px; }
+        .cc-goal-row { grid-template-columns: minmax(0, 1fr) auto 16px; row-gap: 4px; }
         .cc-goal-row .cc-bullet { grid-column: 1 / 2; grid-row: 2; }
         .cc-goal-row .cc-goal-num { grid-column: 2 / 3; grid-row: 2; }
+        .cc-goal-row .cc-goal-gap { grid-column: 1 / 2; grid-row: 3; }
         .cc-goal-row .cc-goal-name { grid-column: 1; grid-row: 1; }
         .cc-goal-row .cc-chip { grid-column: 2; grid-row: 1; }
         .cc-goal-row .cc-chev { grid-column: 3; grid-row: 1; }

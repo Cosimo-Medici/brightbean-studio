@@ -360,7 +360,7 @@ class TestPage:
             "112 emails are scheduled",
             "Goals",
             "Hold 25 calls a month",
-            "Behind pace by 6 calls.",
+            "Pace today 8",
             "Funnel, this month",
             "By buyer type",
             "Banks",
@@ -650,7 +650,7 @@ class TestRedesign:
             body["prospects"]["rows"][0]["stall"] = {
                 "reason": "budget",
                 "reasonLabel": "Budget",
-                "revisitDate": "2099-01-01",
+                "revisitDate": "2020-01-01",
                 "nextStep": "x",
                 "updatedAt": "x",
             }
@@ -684,3 +684,161 @@ class TestRedesign:
         visible = re.sub(r"<details.*?</details>", " ", body, flags=re.S)
         assert not re.search(banned, re.sub(r"<[^>]+>", " ", visible), re.I)
         assert not re.search(r"<p[ >][^<]{140,}", visible), "a long paragraph is visible by default"
+
+
+def _goal(key, state, measures, rank=1, **extra):
+    return {"rank": rank, "key": key, "title": f"Title {key}", "audience": "All", "state": state, "stateLabel": state, "measures": measures, **extra}
+
+
+def _m(label, state, current, on_pace, gap, behind_by=None, target="3 items", reason=None):
+    return {"label": label, "target": target, "current": current, "onPace": on_pace, "gap": gap, "state": state, "behindBy": behind_by, "reason": reason}
+
+
+@pytest.mark.django_db
+class TestGoalStatusAndGaps:
+    """The page shows the status the snapshot gives. It never recomputes pace."""
+
+    def _post_goals(self, control_key, items):
+        body = _snapshot()
+        body["goals"] = {"count": len(items), "items": items}
+        _post(control_key, body)
+
+    def test_a_deadline_goal_at_zero_that_the_snapshot_calls_on_pace_is_not_behind(
+        self, owner_client, control_key, workspace
+    ):
+        self._post_goals(
+            control_key,
+            [
+                _goal("g-deadline", "on_pace", [_m("Offer items done", "on_pace", "0 items", "0.1 items", "None. At or above pace.", 0)], rank=1),
+                _goal("g-late", "behind", [_m("Calls", "behind", "1 call", "8 calls", "Behind pace by 7 calls.", 7)], rank=2),
+                _goal("g-met", "met", [_m("Rate", "met", "100%", "100%", "None. The target is met.", 0)], rank=3),
+            ],
+        )
+        goals = control.page_context(workspace)["goals"]
+        assert [g["key"] for g in goals["behind"]] == ["g-late"]
+        assert [g["key"] for g in goals["rest"]] == ["g-deadline", "g-met"]
+        assert goals["on_pace"] == 2
+        tiles = control.page_context(workspace)["tiles"]
+        assert tiles[0]["value"] == "2 of 3" and tiles[0]["compare"]["text"] == "1 behind pace"
+        html = owner_client.get(_page(workspace)).content.decode()
+        row = html.split('data-goal="g-deadline"')[1].split("</li>")[0]
+        assert "On pace</span>" in row and "Behind</span>" not in row
+
+    def test_a_behind_row_shows_the_gap_from_the_snapshot_and_rows_sort_by_gap_over_pace(
+        self, owner_client, control_key, workspace
+    ):
+        self._post_goals(
+            control_key,
+            [
+                _goal("g-small", "behind", [_m("Leads", "behind", "142 leads", "467.7 leads", "Behind pace by 325.7 leads.", 325.7)], rank=1),
+                _goal("g-big", "behind", [_m("Calls", "behind", "0 calls", "2.6 calls", "Behind pace by 2.6 calls.", 2.6)], rank=2),
+                _goal("g-rate", "behind", [_m("Reply rate", "behind", "0%", "1.8%", "Under the target by 1.8 points.", 1.8)], rank=3),
+            ],
+        )
+        goals = control.page_context(workspace)["goals"]
+        assert [g["key"] for g in goals["behind"]] == ["g-big", "g-rate", "g-small"]
+        figures = {g["key"]: g["gap_figure"] for g in goals["behind"]}
+        assert figures == {"g-small": "325.7 behind pace", "g-big": "2.6 behind pace", "g-rate": "1.8 points under"}
+        html = owner_client.get(_page(workspace)).content.decode()
+        assert html.count("data-goal-gap>") == 3 and "2.6 behind pace" in html
+
+    def test_the_detail_shows_structured_fragments_and_never_a_none_sentence(self, owner_client, control_key, workspace):
+        long_reason = "Not supported: the customer records hold no dated entry for this. " * 3
+        self._post_goals(
+            control_key,
+            [
+                _goal(
+                    "g-mix",
+                    "behind",
+                    [
+                        _m("Bounce rate", "met", "0%", "2.7%", "None. The target is met.", 0),
+                        _m("Reply rate", "behind", "0%", "1.8%", "Under the target by 1.8 points.", 1.8),
+                        _m("Spam rate", "unknown", "Not known yet", "Not known yet", "Not known yet. x", None, reason=long_reason),
+                    ],
+                )
+            ],
+        )
+        html = owner_client.get(_page(workspace)).content.decode()
+        detail = html.split('data-goal="g-mix"')[1].split("</li>")[0]
+        assert "Pace today 2.7" in detail and "1.8 points under" in detail
+        assert "None. The target is met." not in detail and "Pace today 2.7. None" not in detail
+        assert "data-reason-more" in detail and "aria-expanded=\"false\"" in detail
+        assert long_reason.strip()[:40] in detail
+
+    def test_the_merged_sending_row_keeps_its_count_fact(self, owner_client, control_key, workspace):
+        def facts(body):
+            body["needsAttention"]["facts"] = {"scheduledPastDue": 112, "scheduledEmails": 180}
+
+        html = TestRedesign()._html(owner_client, control_key, workspace, facts)
+        assert "112 emails past due" in html
+
+        def none_due(body):
+            body["needsAttention"]["facts"] = {"scheduledPastDue": 0, "scheduledEmails": 180}
+
+        html = TestRedesign()._html(owner_client, control_key, workspace, none_due)
+        assert "180 emails scheduled, none sent" in html and "112 emails past due" not in html
+
+
+@pytest.mark.django_db
+class TestNeedsActionAndNextReview:
+    def _rows(self, control_key, workspace, rows):
+        body = _snapshot()
+        base = body["prospects"]["rows"][0]
+        body["prospects"]["rows"] = [{**base, "firmId": f"F-{i}", **r} for i, r in enumerate(rows)]
+        body["prospects"]["count"] = len(rows)
+        _post(control_key, body)
+        return control.page_context(workspace)["prospects"]
+
+    def test_needs_action_means_a_due_revisit_or_a_past_due_date_with_recent_contact(self, control_key, workspace):
+        today = timezone.now().astimezone(control.POSTING_ZONE).date()
+        d = lambda n: (today + dt.timedelta(days=n)).isoformat()  # noqa: E731
+        p = self._rows(
+            control_key,
+            workspace,
+            [
+                {"firm": "Recent and late", "lastContact": d(-3), "dueDate": d(-5), "recent": True},
+                {"firm": "Older recent and late", "lastContact": d(-30), "dueDate": d(-5), "recent": True},
+                {"firm": "Never contacted late", "lastContact": None, "dueDate": d(-60), "recent": False},
+                {"firm": "Quiet and late", "lastContact": d(-90), "dueDate": d(-60), "recent": False},
+                {"firm": "Recent not late", "lastContact": d(-2), "dueDate": d(10), "recent": True},
+                {
+                    "firm": "Stalled revisit due",
+                    "lastContact": d(-100),
+                    "dueDate": None,
+                    "recent": False,
+                    "stall": {"reason": "budget", "reasonLabel": "Budget", "revisitDate": d(5), "nextStep": "x", "updatedAt": "x"},
+                },
+                {
+                    "firm": "Stalled revisit far",
+                    "lastContact": d(-1),
+                    "dueDate": None,
+                    "recent": True,
+                    "stall": {"reason": "budget", "reasonLabel": "Budget", "revisitDate": d(40), "nextStep": "x", "updatedAt": "x"},
+                },
+            ],
+        )
+        needs = [r["firm"] for r in p["rows"] if r["needs_action"]]
+        assert needs == ["Recent and late", "Older recent and late", "Stalled revisit due"]
+        assert p["counts"]["needs"] == 3
+        assert [r["firm"] for r in p["rows"]][:2] == ["Recent and late", "Older recent and late"], "most recent contact first"
+        quiet = {r["firm"] for r in p["rows"] if r["quiet"]}
+        assert {"Never contacted late", "Quiet and late"} <= quiet
+
+    def test_empty_cells_show_a_muted_dash_and_keep_the_words_for_screen_readers(self, owner_client, control_key, workspace):
+        self._rows(control_key, workspace, [{"firm": "Blank firm", "stage": None, "lastContact": None, "nextStep": None, "dueDate": None, "recent": False}])
+        html = owner_client.get(_page(workspace)).content.decode()
+        row = html.split('data-firm="Blank firm"')[1].split("</tr>")[0]
+        assert row.count("&mdash;") >= 4 and "No stage recorded</span>" in row and ">None recorded<" not in row.split("</td>")[2]
+
+    def test_next_review_comes_from_the_snapshot_and_is_left_out_without_one(self, owner_client, control_key, workspace):
+        def monday(body):
+            body["tests"] = {"experiments": [], "decisions": [], "nextReviewOn": "2026-12-14"}
+
+        html = TestRedesign()._html(owner_client, control_key, workspace, monday)
+        assert "Next weekly review: 14 Dec" in html
+
+        def none(body):
+            body["tests"] = {"experiments": [], "decisions": [{"what": "x", "why": "", "evaluateOn": "2026-12-16"}]}
+
+        html = TestRedesign()._html(owner_client, control_key, workspace, none)
+        assert "No test proposed" in html and "Next weekly review" not in html

@@ -236,6 +236,14 @@
             if (!t.closest) return;
             var btn = t.closest('[data-test-action]');
             if (btn && !btn.disabled) { pressTest(btn); return; }
+            var more = t.closest('[data-reason-more]');
+            if (more) {
+                var r = more.parentNode.querySelector('[data-reason-text]');
+                var open = r.classList.toggle('is-open');
+                more.setAttribute('aria-expanded', open ? 'true' : 'false');
+                more.textContent = open ? 'Less' : 'More';
+                return;
+            }
             var seg = t.closest('[data-seg]');
             if (seg) { segment = seg.getAttribute('data-seg'); applySegment(); return; }
             if (t.closest('[data-seg-show-all]')) { segment = 'all'; applySegment(); return; }

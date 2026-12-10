@@ -5,6 +5,7 @@
             <span class="cc-goal-name">{{ g.short }}</span>
             {% include "review/partials/control_bullet.html" with m=g.worst %}
             <span class="cc-goal-num">{{ g.worst.actual_text }} <span class="cc-muted">/ {{ g.worst.target_text }}</span></span>
+            <span class="cc-goal-gap" data-goal-gap>{{ g.gap_figure }}</span>
             {% include "review/partials/control_chip.html" with tone=g.tone word=g.chip %}
             <svg class="cc-ico cc-chev" aria-hidden="true"><use href="#i-chevron"/></svg>
         </summary>
@@ -17,9 +18,8 @@
                 <span class="cc-goal-num">{{ m.actual_text }} <span class="cc-muted">/</span> {% include "review/partials/control_goal_target.html" %}</span>
                 {% include "review/partials/control_chip.html" with tone=m.tone word=m.chip %}
                 <span class="cc-measure-note">
-                    {% if not m.known and m.state != "not_due" %}{{ m.reason|default:m.gap }}
-                    {% elif m.state == "not_due" %}{{ m.gap }}
-                    {% else %}{% if m.pace_text %}Pace today {{ m.pace_text }}. {% endif %}{{ m.gap }}{% endif %}
+                    {% for part in m.note_parts %}<span class="cc-note-part">{{ part }}</span>{% endfor %}
+                    {% if m.reason_text %}<span class="cc-reason" data-reason-text>{{ m.reason_text }}</span>{% if m.reason_long %}<button type="button" class="cc-link" data-reason-more aria-expanded="false">More</button>{% endif %}{% endif %}
                 </span>
             </div>
             {% endfor %}

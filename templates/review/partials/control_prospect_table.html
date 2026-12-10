@@ -11,10 +11,10 @@ stall editor. A row has no form field. Each row carries what the panel needs as 
         {% if p.stall %}data-has-stall="1" data-reason="{{ p.stall.reason }}" data-revisit="{{ p.stall.revisit_date }}" data-stall-next="{{ p.stall.next_step }}" data-state="{{ p.stall.state }}" data-note="{{ p.stall.note }}"{% endif %}>
         <td class="pt-firm-cell"><button type="button" class="pt-firm" data-open-prospect aria-haspopup="true" aria-controls="cc-drawer">{{ p.firm }}</button></td>
         <td><span class="cc-chip is-plain">{{ p.buyer_type }}</span></td>
-        <td class="pt-trunc{% if p.stage == 'No stage recorded' %} cc-muted{% endif %}">{{ p.stage }}</td>
-        <td class="pt-nowrap{% if not p.last_rel %} cc-muted{% endif %}"{% if p.last_rel %} data-tip="{{ p.last_contact }}"{% endif %}>{{ p.last_rel|default:"None" }}</td>
-        <td class="pt-next{% if p.next_step == 'None recorded' %} cc-muted{% endif %}" data-tip="{{ p.next_step }}">{{ p.next_step }}</td>
-        <td class="pt-nowrap">{% if p.due_past %}<span class="cc-late"><svg class="cc-ico" aria-hidden="true"><use href="#i-alert"/></svg><span class="cc-sr">Past due </span>{{ p.due }}</span>{% elif p.due %}{{ p.due }}{% else %}<span class="cc-muted">None</span>{% endif %}</td>
+        <td class="pt-trunc">{% if p.stage == 'No stage recorded' %}<span class="cc-muted" data-tip="No stage recorded">&mdash;<span class="cc-sr">No stage recorded</span></span>{% else %}{{ p.stage }}{% endif %}</td>
+        <td class="pt-nowrap"{% if p.last_rel %} data-tip="{{ p.last_contact }}"{% endif %}>{% if p.last_rel %}{{ p.last_rel }}{% else %}<span class="cc-muted">&mdash;<span class="cc-sr">None</span></span>{% endif %}</td>
+        <td class="pt-next"{% if p.next_step != 'None recorded' %} data-tip="{{ p.next_step }}"{% endif %}>{% if p.next_step == 'None recorded' %}<span class="cc-muted">&mdash;<span class="cc-sr">None recorded</span></span>{% else %}{{ p.next_step }}{% endif %}</td>
+        <td class="pt-nowrap">{% if p.due_past %}<span class="cc-late"><svg class="cc-ico" aria-hidden="true"><use href="#i-alert"/></svg><span class="cc-sr">Past due </span>{{ p.due }}</span>{% elif p.due %}{{ p.due }}{% else %}<span class="cc-muted">&mdash;<span class="cc-sr">None</span></span>{% endif %}</td>
         <td class="num">{{ p.calls_month|default_if_none:"0" }}</td>
         <td class="pt-nowrap">{% if p.stalled %}<span class="cc-chip is-held" data-tip="{{ p.stall_label }}"><svg class="cc-ico" aria-hidden="true"><use href="#i-pause"/></svg>{{ p.stall_label|truncatechars:22 }}</span>{% endif %}</td>
     </tr>

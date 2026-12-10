@@ -10,7 +10,7 @@
     {% endif %}
     {% if not tests.proposed and not tests.running %}
     <p class="cc-none" data-control-no-test>No test proposed</p>
-    {% if tests.next_review %}<p class="cc-muted cc-none-sub">Next review: {{ tests.next_review }}</p>{% endif %}
+    {% if tests.next_review %}<p class="cc-muted cc-none-sub">Next weekly review: {{ tests.next_review }}</p>{% endif %}
     {% endif %}
     {% if tests.finished %}
     <details class="cc-more">
