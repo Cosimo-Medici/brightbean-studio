@@ -663,6 +663,9 @@ def _pct(v: float, scale: float) -> float:
 
 
 def _trim(v: float) -> str:
+    """One decimal at most; a value of 100 or more shows as a whole number."""
+    if abs(v) >= 100:
+        return f"{round(v):,}"
     return f"{v:,.1f}".rstrip("0").rstrip(".")
 
 

@@ -738,7 +738,7 @@ class TestGoalStatusAndGaps:
         goals = control.page_context(workspace)["goals"]
         assert [g["key"] for g in goals["behind"]] == ["g-big", "g-rate", "g-small"]
         figures = {g["key"]: g["gap_figure"] for g in goals["behind"]}
-        assert figures == {"g-small": "325.7 behind pace", "g-big": "2.6 behind pace", "g-rate": "1.8 points under"}
+        assert figures == {"g-small": "326 behind pace", "g-big": "2.6 behind pace", "g-rate": "1.8 points under"}
         html = owner_client.get(_page(workspace)).content.decode()
         assert html.count("data-goal-gap>") == 3 and "2.6 behind pace" in html
 
