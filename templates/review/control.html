@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+
+{% block title %}Control center - {{ workspace.name }} - Cosimo Publishing{% endblock %}
+
+{% block extra_head %}
+<style>
+    .control-wrap { max-width: 1240px; }
+    .control-updated { font-size: 13px; color: #57534E; margin: 0; }
+    .control-updated.is-stale { color: #92400E; font-weight: 600; }
+    .control-banner { margin-top: 8px; padding: 10px 14px; border-radius: 10px; font-size: 13px; line-height: 1.5; background: #FFFBEB; border: 1px solid #FCD34D; color: #78350F; }
+    .control-banner ul { margin: 4px 0 0; padding-left: 18px; }
+    .control-section { margin-top: 28px; }
+    .control-section > h2 { font-size: 15px; font-weight: 700; color: #1C1917; margin: 0 0 8px; padding-bottom: 6px; border-bottom: 1px solid #E7E5E4; }
+    .control-section > h2 small { font-size: 12px; font-weight: 500; color: #78716C; margin-left: 8px; }
+    .control-note { font-size: 12px; color: #78716C; margin: 6px 0 0; }
+    .control-flag { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 9999px; background: #FEF3C7; color: #92400E; border: 1px solid #FCD34D; margin-left: 8px; vertical-align: middle; }
+    .control-table { width: 100%; border-collapse: collapse; font-size: 13px; background: #fff; border: 1px solid #E7E5E4; border-radius: 10px; overflow: hidden; }
+    .control-table th { text-align: left; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #78716C; background: #FAFAF9; padding: 7px 10px; border-bottom: 1px solid #E7E5E4; vertical-align: bottom; }
+    .control-table td { padding: 8px 10px; border-bottom: 1px solid #F5F5F4; vertical-align: top; color: #292524; }
+    .control-table tr:last-child td { border-bottom: none; }
+    .control-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .control-table th.num { text-align: right; }
+    .control-table .group { text-align: center; border-left: 1px solid #E7E5E4; }
+    .control-table .edge { border-left: 1px solid #F0EEEC; }
+    .control-table tr.total td { font-weight: 700; background: #FAFAF9; border-top: 1px solid #E7E5E4; }
+    .control-muted { color: #78716C; }
+    .control-unknown { color: #92400E; font-style: italic; }
+    .control-behind { color: #991B1B; font-weight: 600; }
+    .control-line + .control-line { margin-top: 4px; }
+    .control-attn { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+    .control-attn li { padding: 10px 14px; border-radius: 10px; font-size: 14px; line-height: 1.5; border: 1px solid #E7E5E4; background: #fff; }
+    .control-attn li.stopped { background: #FEF2F2; border-color: #FECACA; color: #7F1D1D; }
+    .control-attn li.held { background: #FFFBEB; border-color: #FDE68A; color: #78350F; }
+    .control-ok { padding: 10px 14px; border-radius: 10px; font-size: 14px; background: #F0FDF4; border: 1px solid #BBF7D0; color: #14532D; }
+    .control-warn { padding: 10px 14px; border-radius: 10px; font-size: 14px; background: #FFFBEB; border: 1px solid #FDE68A; color: #78350F; }
+    .control-tiles { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+    .control-tile { background: #fff; border: 1px solid #E7E5E4; border-radius: 10px; padding: 10px 16px; min-width: 120px; }
+    .control-tile b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; color: #1C1917; }
+    .control-tile span { font-size: 12px; color: #57534E; }
+    .control-empty { padding: 14px; border: 1px dashed #D6D3D1; border-radius: 10px; font-size: 14px; color: #57534E; background: #FAFAF9; }
+    .control-scroll { overflow-x: auto; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="-m-6">
+    <div class="w-full min-h-[60px] inline-flex flex-row justify-between items-center px-6 pt-6 pb-0 mb-2 border-b border-stone-200">
+        <h1 class="text-2xl font-semibold text-stone-900 pb-4" style="letter-spacing: -0.01em;">Control center</h1>
+    </div>
+    <div class="px-6 pt-4 pb-12 control-wrap">
+        <p class="text-sm text-stone-600">Marketing and sales on one page. Your Mac posts a snapshot every five minutes. This page reports and changes nothing.</p>
+        {% include "review/partials/control_body.html" %}
+    </div>
+</div>
+<script nonce="{{ request.csp_nonce }}">
+    // Keeps "Updated N minutes ago" current between snapshots. The page itself reloads only when the content changes.
+    (function () {
+        var LIMIT = {{ stale_limit }};
+        function words(minutes) {
+            if (minutes < 1) return 'less than a minute ago';
+            if (minutes < 60) return minutes + (minutes === 1 ? ' minute ago' : ' minutes ago');
+            var hours = Math.floor(minutes / 60);
+            if (hours < 48) return hours + (hours === 1 ? ' hour ago' : ' hours ago');
+            return Math.floor(hours / 24) + ' days ago';
+        }
+        function tick() {
+            document.querySelectorAll('[data-control-as-of]').forEach(function (el) {
+                var then = Date.parse(el.getAttribute('data-control-as-of'));
+                if (isNaN(then)) return;
+                var minutes = Math.max(0, Math.floor((Date.now() - then) / 60000));
+                el.textContent = 'Updated ' + words(minutes);
+                el.classList.toggle('is-stale', minutes > LIMIT);
+            });
+        }
+        tick();
+        setInterval(tick, 30000);
+    })();
+</script>
+{% endblock %}

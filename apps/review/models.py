@@ -1105,3 +1105,29 @@ class ShowJob(models.Model):
 
     def __str__(self):
         return f"ShowJob({self.kind}, {self.status})"
+
+
+class ControlSnapshot(models.Model):
+    """One snapshot of the marketing and sales control center, posted by the Mac every five minutes.
+
+    The page shows the newest one. The hub keeps the last 20 for each workspace and deletes older ones. ``payload``
+    is the Mac's JSON as sent (``schemaVersion`` 1). ``state_token`` changes with every post, so the page's poll can
+    answer 204 until a new snapshot arrives.
+    """
+
+    KEEP = 20
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="control_snapshots")
+    payload = models.JSONField()
+    as_of = models.DateTimeField(help_text="When the Mac built the snapshot.")
+    received_at = models.DateTimeField(default=timezone.now)
+    state_token = models.CharField(max_length=64)
+
+    class Meta:
+        db_table = "review_control_snapshot"
+        ordering = ["-received_at"]
+        indexes = [models.Index(fields=["workspace", "-received_at"], name="idx_control_snap_ws_recv")]
+
+    def __str__(self):
+        return f"ControlSnapshot({self.as_of:%Y-%m-%d %H:%M})"

@@ -189,6 +189,9 @@ PERMISSION_KEYS = [
     # revision requests through ``/api/v1/review/``.
     "submit_content",
     "claim_revisions",
+    # The control center: the Mac posts a snapshot to ``/api/v1/review/control/snapshot``. A key with only this
+    # permission can post a snapshot and do nothing else.
+    "publish_control_snapshot",
 ]
 
 BUILTIN_ROLE_PERMISSIONS = {
@@ -209,6 +212,7 @@ BUILTIN_ROLE_PERMISSIONS = {
         "manage_media": True,
         "submit_content": True,
         "claim_revisions": True,
+        "publish_control_snapshot": False,
     },
     "editor": {
         "create_posts": True,
@@ -226,6 +230,7 @@ BUILTIN_ROLE_PERMISSIONS = {
         "manage_media": False,
         "submit_content": True,
         "claim_revisions": True,
+        "publish_control_snapshot": False,
     },
     "contributor": {
         "create_posts": True,
@@ -243,6 +248,7 @@ BUILTIN_ROLE_PERMISSIONS = {
         "manage_media": False,
         "submit_content": True,
         "claim_revisions": False,
+        "publish_control_snapshot": False,
     },
     "client": {
         "create_posts": False,
@@ -260,6 +266,7 @@ BUILTIN_ROLE_PERMISSIONS = {
         "manage_media": False,
         "submit_content": False,
         "claim_revisions": False,
+        "publish_control_snapshot": False,
     },
     "viewer": {
         "create_posts": False,
@@ -277,6 +284,7 @@ BUILTIN_ROLE_PERMISSIONS = {
         "manage_media": False,
         "submit_content": False,
         "claim_revisions": False,
+        "publish_control_snapshot": False,
     },
 }
 

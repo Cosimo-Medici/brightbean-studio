@@ -32,7 +32,17 @@ from apps.social_accounts.models import AnalyticsPlatformConfig, SocialAccount
 from apps.workspaces.models import Workspace
 
 NAV = re.compile(r'data-nav="([a-z-]+)"')
-PLANNED_ORDER = ["scheduled", "ideas", "essays", "linkedin-posts", "tweets", "show", "social-inbox", "notifications"]
+PLANNED_ORDER = [
+    "scheduled",
+    "ideas",
+    "essays",
+    "linkedin-posts",
+    "tweets",
+    "show",
+    "control",
+    "social-inbox",
+    "notifications",
+]
 
 
 @pytest.fixture

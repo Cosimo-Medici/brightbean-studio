@@ -53,6 +53,10 @@ answer them. Scopes:
   ``POST /show/jobs/claim`` and ``POST /show/jobs/{id}/done``
   (``claim_revisions``) hand the Mac a card's next job and take its result.
 
+* ``publish_control_snapshot`` — ``POST /control/snapshot`` stores the control center snapshot the Mac builds every
+  five minutes (``schemaVersion`` 1, at most 1 MB). It is the only route this scope opens, so a key with only this scope
+  can post a snapshot and nothing else (EXE-298).
+
 Every account an item touches must be in the key's allowlist, as with
 ``/posts``. Upload media first with ``POST /media/`` and pass the IDs.
 """
@@ -63,7 +67,7 @@ import datetime as dt
 import uuid
 
 from django.http import Http404, HttpRequest
-from ninja import Router, Schema
+from ninja import Body, Router, Schema
 from ninja.errors import HttpError
 
 from apps.api.limits import enforce_http_rate_limits
@@ -71,7 +75,20 @@ from apps.api.middleware import log_audit_entry
 from apps.api.routers.posts import _resolve_account
 from apps.composer.models import Idea, Post
 
-from . import chat, edits, essay_arguments, essay_publishing, essays, ideas, jobs, results, services, show, tweets
+from . import (
+    chat,
+    control,
+    edits,
+    essay_arguments,
+    essay_publishing,
+    essays,
+    ideas,
+    jobs,
+    results,
+    services,
+    show,
+    tweets,
+)
 from .models import ReviewItem, RevisionRequest, WorkspaceChatRequest
 from .services import ItemContent, PlatformVersionInput, ReviewError
 
@@ -1718,3 +1735,26 @@ def show_jobs_done(request, job_id: uuid.UUID, payload: ShowJobDoneIn):
         _raise(exc)
     log_audit_entry(request, action="review.show.done", target_id=job.id, status_code=200)
     return {"job": show.job_payload(job), "card": show.payload(show.get(workspace, job.card_id))}
+
+
+# ---------------------------------------------------------------------------
+# The control center snapshot (EXE-298)
+# ---------------------------------------------------------------------------
+
+
+@router.post("/control/snapshot", response={201: dict}, summary="Store the control center snapshot")
+def control_snapshot(request, payload: Body[dict]):
+    """The Mac posts one snapshot every five minutes. The newest replaces the one on the page. The hub keeps the last 20."""
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "publish_control_snapshot")
+    try:
+        snap = control.store(request.api_key.workspace, payload, size=len(request.body))
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.control.snapshot", target_id=snap.id, status_code=201)
+    return 201, {
+        "id": str(snap.id),
+        "as_of": snap.as_of.isoformat(),
+        "received_at": snap.received_at.isoformat(),
+        "state": snap.state_token,
+    }

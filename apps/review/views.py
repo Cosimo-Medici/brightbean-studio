@@ -1,4 +1,4 @@
-"""The LinkedIn posts pages (the board, and the item page with its chat and Schedule button), the Tweets page, and the Show board."""
+"""The LinkedIn posts pages (the board, and the item page with its chat and Schedule button), the Tweets page, the Show board, and the Control center."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from apps.members.decorators import membership_permissions, require_permission
 from apps.members.models import WorkspaceMembership
 from apps.workspaces.models import Workspace
 
-from . import chat, edits, essays, ideas, posting_days, results, services, show, tweets
+from . import chat, control, edits, essays, ideas, posting_days, results, services, show, tweets
 from .models import IdeaOutput, ReviewItem, RevisionRequest, ShowCard, Tweet, content_type_label
 from .services import ReviewError
 
@@ -860,3 +860,27 @@ def show_move(request, workspace_id, card_id):
         "review/partials/show_card.html", {"workspace": workspace, "view": show.card_view(card)}, request=request
     )
     return JsonResponse({"ok": True, "card_id": str(card.id), "stage": card.stage, "card_html": html})
+
+
+# ---------------------------------------------------------------------------
+# Control center: the Mac's snapshot of marketing and sales, and the hub's own content counts. Read only.
+# ---------------------------------------------------------------------------
+
+
+@login_required
+@require_permission("create_posts")
+@require_GET
+def control_page(request, workspace_id):
+    workspace = _workspace(request, workspace_id)
+    return render(request, "review/control.html", control.page_context(workspace))
+
+
+@login_required
+@require_permission("create_posts")
+@require_GET
+def control_live(request, workspace_id):
+    """HTMX poll target for the Control center. Answers 204 until a snapshot arrives, the snapshot turns stale, or Content changes."""
+    workspace = _workspace(request, workspace_id)
+    if request.GET.get("since") == control.state_token(workspace):
+        return HttpResponse(status=204)
+    return render(request, "review/partials/control_body.html", control.page_context(workspace))
