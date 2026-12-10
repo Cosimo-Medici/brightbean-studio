@@ -877,6 +877,26 @@ def control_page(request, workspace_id):
 
 @login_required
 @require_permission("create_posts")
+@require_POST
+def control_stall(request, workspace_id):
+    """The inline editor on a prospect row saves here. The change waits as a request until the Mac applies it."""
+    workspace = _workspace(request, workspace_id)
+    try:
+        req = control.create_stall_request(workspace, request.user, request.POST)
+    except ReviewError as exc:
+        return JsonResponse({"ok": False, "error": str(exc)}, status=exc.status)
+    return JsonResponse(
+        {
+            "ok": True,
+            "id": str(req.id),
+            "status": req.status,
+            "note": "Saving to your Mac" if req.status == "pending" else "Saved",
+        }
+    )
+
+
+@login_required
+@require_permission("create_posts")
 @require_GET
 def control_live(request, workspace_id):
     """HTMX poll target for the Control center. Answers 204 until a snapshot arrives, the snapshot turns stale, or Content changes."""

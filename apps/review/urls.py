@@ -39,6 +39,7 @@ urlpatterns = [
     path("show/cards/<uuid:card_id>/title/", views.show_pick_title, name="show_pick_title"),
     path("control/", views.control_page, name="control"),
     path("control/live/", views.control_live, name="control_live"),
+    path("control/stall/", views.control_stall, name="control_stall"),
     path("chat/live/", views.chat_live, name="chat_live"),
     path("chat/send/", views.chat_send, name="chat_send"),
 ]

@@ -56,6 +56,10 @@ answer them. Scopes:
 * ``publish_control_snapshot`` — ``POST /control/snapshot`` stores the control center snapshot the Mac builds every
   five minutes (``schemaVersion`` 1, at most 1 MB). It is the only route this scope opens, so a key with only this scope
   can post a snapshot and nothing else (EXE-298).
+* ``apply_control_requests`` — ``GET /control/requests`` lists the stall changes the owner made on the control center
+  page and the Mac has not applied. ``POST /control/requests/{id}/result`` stores the Mac's answer, ``applied`` or
+  ``rejected`` with a plain reason. These two routes are all this scope opens. A key with only the two control scopes
+  can do nothing else.
 
 Every account an item touches must be in the key's allowlist, as with
 ``/posts``. Upload media first with ``POST /media/`` and pass the IDs.
@@ -1758,3 +1762,28 @@ def control_snapshot(request, payload: Body[dict]):
         "received_at": snap.received_at.isoformat(),
         "state": snap.state_token,
     }
+
+
+class ControlResultIn(Schema):
+    status: str
+    reason: str = ""
+
+
+@router.get("/control/requests", response=dict, summary="List the control center changes the Mac has not applied")
+def control_requests_pending(request):
+    """Pending stall changes, oldest first. The Mac applies each and answers with ``/control/requests/{id}/result``."""
+    enforce_http_rate_limits(request, is_write=False)
+    _require_any(request, "apply_control_requests")
+    return {"requests": [control.request_payload(r) for r in control.pending_requests(request.api_key.workspace)]}
+
+
+@router.post("/control/requests/{request_id}/result", response=dict, summary="Answer one control center change")
+def control_request_result(request, request_id: uuid.UUID, payload: ControlResultIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "apply_control_requests")
+    try:
+        req = control.record_result(request.api_key.workspace, request_id, payload.status, payload.reason)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.control.result", target_id=req.id, status_code=200)
+    return {"id": str(req.id), "status": req.status}

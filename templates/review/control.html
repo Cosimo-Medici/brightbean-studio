@@ -39,6 +39,17 @@
     .control-tile span { font-size: 12px; color: #57534E; }
     .control-empty { padding: 14px; border: 1px dashed #D6D3D1; border-radius: 10px; font-size: 14px; color: #57534E; background: #FAFAF9; }
     .control-scroll { overflow-x: auto; }
+    .control-idle { margin-top: 12px; }
+    .control-idle > summary { cursor: pointer; font-size: 14px; font-weight: 600; color: #292524; padding: 8px 0; }
+    .control-idle[open] > summary { margin-bottom: 4px; }
+    .stall-cell { min-width: 300px; }
+    .stall-editor { display: flex; flex-direction: column; gap: 4px; }
+    .stall-editor select, .stall-editor input { font-size: 13px; padding: 4px 6px; border: 1px solid #D6D3D1; border-radius: 6px; background: #fff; color: #292524; width: 100%; max-width: 280px; }
+    .stall-editor input:disabled { background: #FAFAF9; color: #A8A29E; }
+    .stall-status { font-size: 12px; min-height: 16px; color: #57534E; }
+    .stall-status.is-saved { color: #166534; }
+    .stall-status.is-pending { color: #92400E; }
+    .stall-status.is-rejected, .stall-status.is-error { color: #991B1B; }
 </style>
 {% endblock %}
 
@@ -48,7 +59,7 @@
         <h1 class="text-2xl font-semibold text-stone-900 pb-4" style="letter-spacing: -0.01em;">Control center</h1>
     </div>
     <div class="px-6 pt-4 pb-12 control-wrap">
-        <p class="text-sm text-stone-600">Marketing and sales on one page. Your Mac posts a snapshot every five minutes. This page reports and changes nothing.</p>
+        <p class="text-sm text-stone-600">Marketing and sales on one page. Your Mac posts a snapshot every five minutes. This page reports, and it sends, posts, and schedules nothing. The one thing you change here is why a prospect stalled.</p>
         {% include "review/partials/control_body.html" %}
     </div>
 </div>
@@ -74,6 +85,73 @@
         }
         tick();
         setInterval(tick, 30000);
+    })();
+</script>
+<script nonce="{{ request.csp_nonce }}">
+    // Autosaves the stall editor on each prospect row. There is no Save button: a change saves when you pick a reason or a
+    // date, and a moment after you stop typing. The page poll never replaces the editor while you are in it.
+    (function () {
+        var timers = new WeakMap();
+        var inflight = 0;
+        var idleOpen = null;
+        function editorOf(el) { return el && el.closest ? el.closest('[data-stall-editor]') : null; }
+        function status(ed, text, cls) {
+            var s = ed.querySelector('[data-stall-status]');
+            s.textContent = text;
+            s.className = 'stall-status' + (cls ? ' is-' + cls : '');
+        }
+        function field(ed, name) { return ed.querySelector('[name=' + name + ']'); }
+        function csrf() { var t = document.querySelector('[name=csrfmiddlewaretoken]'); return t ? t.value : ''; }
+        function send(ed) {
+            var body = new FormData();
+            body.append('firm_id', ed.getAttribute('data-firm-id'));
+            ['reason', 'revisit_date', 'next_step'].forEach(function (n) { body.append(n, field(ed, n).value); });
+            var stamp = String(Date.now()) + Math.random();
+            ed.setAttribute('data-stamp', stamp);
+            status(ed, 'Saving to your Mac', 'pending');
+            inflight += 1;
+            var url = ed.closest('[data-stall-url]').getAttribute('data-stall-url');
+            fetch(url, {method: 'POST', body: body, credentials: 'same-origin', headers: {'X-CSRFToken': csrf()}})
+                .then(function (r) { return r.json().then(function (j) { return {ok: r.ok, body: j}; }); })
+                .then(function (res) {
+                    if (ed.getAttribute('data-stamp') !== stamp) return;
+                    if (res.ok && res.body.ok) status(ed, res.body.note, 'pending');
+                    else status(ed, (res.body && res.body.error) || 'This change was not saved.', 'error');
+                })
+                .catch(function () { if (ed.getAttribute('data-stamp') === stamp) status(ed, 'This change was not saved. Check your connection.', 'error'); })
+                .then(function () { inflight -= 1; });
+        }
+        function sync(ed) {
+            var off = field(ed, 'reason').value === 'not_stalled';
+            field(ed, 'revisit_date').disabled = off;
+            field(ed, 'next_step').disabled = off;
+        }
+        document.addEventListener('change', function (e) {
+            var ed = editorOf(e.target);
+            if (!ed) return;
+            clearTimeout(timers.get(ed));
+            sync(ed);
+            send(ed);
+        });
+        document.addEventListener('input', function (e) {
+            var ed = editorOf(e.target);
+            if (!ed || e.target.name !== 'next_step') return;
+            clearTimeout(timers.get(ed));
+            status(ed, 'Typing', '');
+            timers.set(ed, setTimeout(function () { send(ed); }, 800));
+        });
+        document.body.addEventListener('htmx:beforeSwap', function (e) {
+            if (!e.detail.target || e.detail.target.id !== 'control-body') return;
+            if (inflight > 0 || editorOf(document.activeElement)) { e.detail.shouldSwap = false; return; }
+            var d = document.querySelector('[data-idle-group]');
+            idleOpen = d ? d.open : null;
+        });
+        document.body.addEventListener('htmx:afterSettle', function (e) {
+            if (idleOpen === null) return;
+            var d = document.querySelector('[data-idle-group]');
+            if (d) d.open = idleOpen;
+            idleOpen = null;
+        });
     })();
 </script>
 {% endblock %}

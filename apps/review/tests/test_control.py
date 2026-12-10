@@ -174,6 +174,8 @@ def _snapshot(as_of=None, **over):
             "count": 2,
             "rows": [
                 {
+                    "firmId": "F-p1",
+                    "recent": True,
                     "firm": "Fixture Bank One",
                     "buyerType": "Banks",
                     "stage": "Intro call",
@@ -185,6 +187,8 @@ def _snapshot(as_of=None, **over):
                     "stall": None,
                 },
                 {
+                    "firmId": "F-p2",
+                    "recent": False,
                     "firm": "Fixture Fund Two",
                     "buyerType": "Funds",
                     "stage": None,

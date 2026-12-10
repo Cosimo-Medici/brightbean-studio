@@ -1131,3 +1131,42 @@ class ControlSnapshot(models.Model):
 
     def __str__(self):
         return f"ControlSnapshot({self.as_of:%Y-%m-%d %H:%M})"
+
+
+class ControlRequest(models.Model):
+    """A change the owner made on the Control center page that the Mac must apply (EXE-298, phase 2).
+
+    The hub never edits the Mac's records. It stores the change here, shows the requested value at once marked "Saving
+    to your Mac", and waits. The Mac pulls pending requests with ``GET /api/v1/review/control/requests``, applies each
+    one, and reports ``applied`` or ``rejected`` (with a plain reason). ``kind`` is ``stall`` today: ``payload`` holds
+    ``reason`` (a key from ``control.STALL_REASONS``), ``revisit_date``, and ``next_step``.
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        APPLIED = "applied", "Applied"
+        REJECTED = "rejected", "Rejected"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="control_requests")
+    kind = models.CharField(max_length=24, default="stall")
+    firm_id = models.CharField(max_length=80)
+    payload = models.JSONField(default=dict)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="control_requests"
+    )
+    created_at = models.DateTimeField(default=timezone.now)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING)
+    applied_at = models.DateTimeField(null=True, blank=True)
+    error = models.TextField(blank=True, default="")
+
+    class Meta:
+        db_table = "review_control_request"
+        ordering = ["created_at"]
+        indexes = [
+            models.Index(fields=["workspace", "status", "created_at"], name="idx_control_req_ws_status"),
+            models.Index(fields=["workspace", "firm_id", "-created_at"], name="idx_control_req_ws_firm"),
+        ]
+
+    def __str__(self):
+        return f"ControlRequest({self.kind} {self.firm_id} {self.status})"

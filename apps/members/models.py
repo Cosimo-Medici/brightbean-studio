@@ -192,6 +192,9 @@ PERMISSION_KEYS = [
     # The control center: the Mac posts a snapshot to ``/api/v1/review/control/snapshot``. A key with only this
     # permission can post a snapshot and do nothing else.
     "publish_control_snapshot",
+    # The control center, phase 2: the Mac reads the stall changes the owner made on the page and reports each result
+    # through ``/api/v1/review/control/requests``. A key with only the two control permissions can do nothing else.
+    "apply_control_requests",
 ]
 
 BUILTIN_ROLE_PERMISSIONS = {
@@ -213,6 +216,7 @@ BUILTIN_ROLE_PERMISSIONS = {
         "submit_content": True,
         "claim_revisions": True,
         "publish_control_snapshot": False,
+        "apply_control_requests": False,
     },
     "editor": {
         "create_posts": True,
@@ -231,6 +235,7 @@ BUILTIN_ROLE_PERMISSIONS = {
         "submit_content": True,
         "claim_revisions": True,
         "publish_control_snapshot": False,
+        "apply_control_requests": False,
     },
     "contributor": {
         "create_posts": True,
@@ -249,6 +254,7 @@ BUILTIN_ROLE_PERMISSIONS = {
         "submit_content": True,
         "claim_revisions": False,
         "publish_control_snapshot": False,
+        "apply_control_requests": False,
     },
     "client": {
         "create_posts": False,
@@ -267,6 +273,7 @@ BUILTIN_ROLE_PERMISSIONS = {
         "submit_content": False,
         "claim_revisions": False,
         "publish_control_snapshot": False,
+        "apply_control_requests": False,
     },
     "viewer": {
         "create_posts": False,
@@ -285,6 +292,7 @@ BUILTIN_ROLE_PERMISSIONS = {
         "submit_content": False,
         "claim_revisions": False,
         "publish_control_snapshot": False,
+        "apply_control_requests": False,
     },
 }
 

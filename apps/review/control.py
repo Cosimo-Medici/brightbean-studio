@@ -1,8 +1,12 @@
-"""The marketing and sales control center (EXE-298, phase 1: read only).
+"""The marketing and sales control center (EXE-298).
 
 The Mac posts one snapshot every five minutes to ``POST /api/v1/review/control/snapshot``. The hub keeps the last 20
 for each workspace and shows the newest on the Control center page. The page reads the Content section live from the
 hub's own tables, so only the other sections depend on the snapshot.
+
+Phase 2 adds the stall record. The owner sets why a prospect stalled in an inline editor. The hub stores each change as
+a ``ControlRequest``, shows the requested value at once, and waits for the Mac. The Mac pulls pending requests,
+applies each to its own records, and reports the result. The hub never edits the Mac's records.
 
 The snapshot is JSON with ``schemaVersion`` 1. Every figure in it is ``{value, reason}``: a figure that is not known
 has ``value: null`` and a plain reason, and the page shows "Not known yet", never zero. Nothing on the page sends,
@@ -24,7 +28,7 @@ from django.utils.dateparse import parse_datetime
 from apps.composer.models import Idea, PlatformPost
 
 from . import ideas
-from .models import ControlSnapshot, Essay, Tweet
+from .models import ControlRequest, ControlSnapshot, Essay, Tweet
 from .posting_days import POSTING_ZONE
 from .services import ReviewError
 
@@ -39,6 +43,19 @@ SECTION_NAMES = {
     "prospects": "Prospects",
     "tests": "Tests",
 }
+STALL_REASONS = (
+    ("timing", "Timing: asked to wait"),
+    ("budget", "Budget"),
+    ("security_review", "Security review"),
+    ("internal_event", "Busy with an internal event"),
+    ("not_urgent", "Pain is not urgent"),
+    ("no_reply", "No reply"),
+    ("not_stalled", "Not stalled"),
+)
+STALL_LABELS = dict(STALL_REASONS)
+MAX_NEXT_STEP = 300
+MAX_PENDING = 200
+REQUEST_LIST_LIMIT = 100
 REQUIRED_SECTIONS = ("needsAttention", "goals", "funnel", "prospects", "tests", "freshness")
 
 
@@ -80,6 +97,116 @@ def store(workspace, payload, *, size: int, now: dt.datetime | None = None) -> C
 
 def latest(workspace) -> ControlSnapshot | None:
     return ControlSnapshot.objects.filter(workspace=workspace).order_by("-received_at", "-id").first()
+
+
+# ---------------------------------------------------------------------------
+# Stall requests: the owner's changes, waiting for the Mac
+# ---------------------------------------------------------------------------
+
+
+def prospect_firm_ids(workspace) -> set[str]:
+    """The Firm IDs of the prospects in the newest snapshot. A request for any other firm is refused."""
+    snap = latest(workspace)
+    rows = ((snap.payload if snap else {}).get("prospects") or {}).get("rows") or []
+    return {str(r["firmId"]) for r in rows if isinstance(r, dict) and r.get("firmId")}
+
+
+def create_stall_request(workspace, user, data) -> ControlRequest:
+    """Validate one editor change and store it as a pending request. ``data`` is the posted form.
+
+    Raises ``ReviewError`` with a plain message when the reason, the date, or the text is not valid, or when the firm is
+    not a prospect in the newest snapshot. A change that equals the newest pending request for the firm returns that
+    request, so a repeated autosave stores nothing new.
+    """
+    firm_id = str(data.get("firm_id", "")).strip()
+    if firm_id not in prospect_firm_ids(workspace):
+        raise ReviewError("That firm is not in the prospect list on this page.", 404)
+    reason = str(data.get("reason", "")).strip()
+    if reason not in STALL_LABELS:
+        raise ReviewError("Pick a reason from the list.")
+    revisit = str(data.get("revisit_date", "")).strip()
+    if revisit:
+        try:
+            dt.date.fromisoformat(revisit)
+        except ValueError as exc:
+            raise ReviewError("The revisit date must be a real date.") from exc
+        if len(revisit) != 10:
+            raise ReviewError("The revisit date must be a real date.")
+    next_step = " ".join(str(data.get("next_step", "")).split())
+    if len(next_step) > MAX_NEXT_STEP:
+        raise ReviewError(f"The next step is {len(next_step)} characters. The limit is {MAX_NEXT_STEP}.")
+    if reason == "not_stalled":
+        revisit, next_step = "", ""
+    payload = {"reason": reason, "revisit_date": revisit or None, "next_step": next_step or None}
+    with transaction.atomic():
+        pending = ControlRequest.objects.filter(
+            workspace=workspace, kind="stall", status=ControlRequest.Status.PENDING
+        ).order_by("-created_at")
+        newest = pending.filter(firm_id=firm_id).first()
+        if newest is not None and newest.payload == payload:
+            return newest
+        if pending.count() >= MAX_PENDING:
+            raise ReviewError("Your Mac has 200 changes waiting. Wait for it to catch up.", 429)
+        return ControlRequest.objects.create(
+            workspace=workspace, kind="stall", firm_id=firm_id, payload=payload, created_by=user
+        )
+
+
+def pending_requests(workspace) -> list[ControlRequest]:
+    return list(
+        ControlRequest.objects.select_related("created_by")
+        .filter(workspace=workspace, status=ControlRequest.Status.PENDING)
+        .order_by("created_at", "id")[:REQUEST_LIST_LIMIT]
+    )
+
+
+def request_payload(r: ControlRequest) -> dict:
+    return {
+        "id": str(r.id),
+        "kind": r.kind,
+        "firm_id": r.firm_id,
+        "payload": r.payload,
+        "created_at": r.created_at.isoformat(),
+    }
+
+
+def record_result(workspace, request_id, status, reason="", *, now: dt.datetime | None = None) -> ControlRequest:
+    """Store the Mac's answer for one pending request. Only a pending request in this workspace takes an answer."""
+    if status not in ("applied", "rejected"):
+        raise ReviewError("The status must be applied or rejected.")
+    reason = " ".join(str(reason or "").split())[:300]
+    if status == "rejected" and not reason:
+        raise ReviewError("A rejected request needs a reason.")
+    with transaction.atomic():
+        req = ControlRequest.objects.select_for_update().filter(id=request_id, workspace=workspace).first()
+        if req is None:
+            raise ReviewError("No such request.", 404)
+        if req.status != ControlRequest.Status.PENDING:
+            raise ReviewError(f"That request is already {req.status}.", 409)
+        req.status = status
+        req.applied_at = now or timezone.now()
+        req.error = reason if status == "rejected" else ""
+        req.save(update_fields=["status", "applied_at", "error"])
+    return req
+
+
+def latest_requests(workspace) -> dict[str, ControlRequest]:
+    """The newest stall request for each firm."""
+    rows = (
+        ControlRequest.objects.filter(workspace=workspace, kind="stall")
+        .order_by("firm_id", "-created_at", "-id")
+        .distinct("firm_id")
+    )
+    return {r.firm_id: r for r in rows}
+
+
+def _requests_signature(workspace, now: dt.datetime | None = None) -> list:
+    """Changes when a request is stored or answered, and when a pending one turns old."""
+    now = now or timezone.now()
+    return sorted(
+        (r.firm_id, str(r.id), r.status, r.status == "pending" and now - r.created_at > STALE_AFTER)
+        for r in latest_requests(workspace).values()
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -211,24 +338,96 @@ def _goals(payload) -> dict:
     return {"count": len(items), "behind": behind, "rest": rest}
 
 
-def _prospects(payload, today: dt.date) -> dict:
+def _stall_values(stall) -> dict:
+    """The editor's three values from a snapshot stall or a request payload."""
+    stall = stall if isinstance(stall, dict) else {}
+    reason = stall.get("reason") if stall.get("reason") in STALL_LABELS else "not_stalled"
+    return {
+        "reason": reason,
+        "revisit_date": stall.get("revisitDate", stall.get("revisit_date")) or "",
+        "next_step": stall.get("nextStep", stall.get("next_step")) or "",
+    }
+
+
+def _stall_state(row_stall, req: ControlRequest | None, snap, now: dt.datetime) -> dict:
+    """What a row's editor shows and the words next to it.
+
+    A pending request shows its requested value at once, marked "Saving to your Mac". An applied request shows its value
+    as "Saved" until a snapshot built after the apply arrives, which carries the same value. A rejected request keeps the
+    Mac's value and says why the Mac refused.
+    """
+    values = _stall_values(row_stall)
+    state, note = "", ""
+    if req is not None:
+        mine = _stall_values(req.payload)
+        if req.status == ControlRequest.Status.PENDING:
+            values, state, note = mine, "pending", "Saving to your Mac"
+            if now - req.created_at > STALE_AFTER:
+                note = f"Waiting for your Mac. It has not picked this up for {age_words(now - req.created_at).removesuffix(' ago')}."
+        elif req.status == ControlRequest.Status.APPLIED:
+            if snap is not None and req.applied_at and snap.as_of < req.applied_at:
+                values = mine
+            state, note = "saved", "Saved"
+        else:
+            state, note = "rejected", f"Your Mac did not save this change. {req.error}".strip()
+    return {**values, "state": state, "note": note}
+
+
+def _prospect_row(r, today: dt.date, requests, snap, now) -> dict:
+    firm_id = str(r.get("firmId") or "")
+    return {
+        "firm_id": firm_id,
+        "firm": r.get("firm", ""),
+        "buyer_type": r.get("buyerType") or "Other and unclassified",
+        "stage": r.get("stage") or "No stage recorded",
+        "last_contact": _day(r["lastContact"], today) if r.get("lastContact") else "None recorded",
+        "next_step": r.get("nextStep") or "None recorded",
+        "due": _day(r["dueDate"], today) if r.get("dueDate") else "",
+        "calls_month": r.get("callsThisMonth"),
+        "calls_total": r.get("callsTotal"),
+        "recent": r.get("recent", True) is not False,
+        "stall": _stall_state(r.get("stall"), requests.get(firm_id), snap, now) if firm_id else None,
+    }
+
+
+def _stall_summary(payload, today: dt.date) -> dict | None:
+    s = (payload.get("prospects") or {}).get("stallSummary")
+    if not isinstance(s, dict):
+        return None
+    due = [
+        {
+            "firm": d.get("firm", ""),
+            "reason": d.get("reasonLabel") or STALL_LABELS.get(d.get("reason"), ""),
+            "date": _day(d["revisitDate"], today),
+            "overdue": bool(d.get("overdue")),
+            "next_step": d.get("nextStep") or "None recorded",
+        }
+        for d in s.get("dueToRevisit") or []
+        if d.get("revisitDate")
+    ]
+    return {
+        "stalled": s.get("stalledCount", 0),
+        "total": s.get("prospectCount", 0),
+        "by_reason": s.get("byReason") or [],
+        "by_buyer_type": s.get("byBuyerType") or [],
+        "due": due,
+        "window": s.get("revisitWindowDays", 14),
+    }
+
+
+def _prospects(payload, today: dt.date, workspace=None, snap=None, now: dt.datetime | None = None) -> dict:
     p = payload.get("prospects") or {}
-    rows = []
-    for r in p.get("rows") or []:
-        rows.append(
-            {
-                "firm": r.get("firm", ""),
-                "buyer_type": r.get("buyerType") or "Other and unclassified",
-                "stage": r.get("stage") or "No stage recorded",
-                "last_contact": _day(r["lastContact"], today) if r.get("lastContact") else "None recorded",
-                "next_step": r.get("nextStep") or "None recorded",
-                "due": _day(r["dueDate"], today) if r.get("dueDate") else "",
-                "calls_month": r.get("callsThisMonth"),
-                "calls_total": r.get("callsTotal"),
-                "stall": r.get("stall"),
-            }
-        )
-    return {"rows": rows, "count": p.get("count")}
+    now = now or timezone.now()
+    requests = latest_requests(workspace) if workspace is not None else {}
+    rows = [_prospect_row(r, today, requests, snap, now) for r in p.get("rows") or []]
+    return {
+        "rows": rows,
+        "recent": [r for r in rows if r["recent"]],
+        "idle": [r for r in rows if not r["recent"]],
+        "recent_days": p.get("recentDays", 60),
+        "count": p.get("count"),
+        "summary": _stall_summary(payload, today),
+    }
 
 
 def _tests(payload, today: dt.date) -> dict:
@@ -281,7 +480,7 @@ def page_context(workspace, now: dt.datetime | None = None) -> dict:
         "stale_limit": int(STALE_AFTER.total_seconds() // 60),
     }
     if snap is None:
-        ctx["token"] = _token(None, False, ctx["content"])
+        ctx["token"] = _token(None, False, ctx["content"], _requests_signature(workspace, now))
         return ctx
     payload = snap.payload
     today = now.astimezone(POSTING_ZONE).date()
@@ -298,23 +497,24 @@ def page_context(workspace, now: dt.datetime | None = None) -> dict:
             "attention": payload.get("needsAttention") or {},
             "goals": _goals(payload),
             "funnel": _funnel(payload),
-            "prospects": _prospects(payload, today),
+            "prospects": _prospects(payload, today, workspace, snap, now),
+            "stall_reasons": STALL_REASONS,
             "tests": _tests(payload, today),
             "section_state": {k: (payload.get("freshness") or {}).get(k) or {} for k in SECTION_NAMES},
         }
     )
-    ctx["token"] = _token(snap, stale, ctx["content"])
+    ctx["token"] = _token(snap, stale, ctx["content"], _requests_signature(workspace, now))
     return ctx
 
 
-def _token(snap, stale: bool, content_counts: dict) -> str:
-    raw = json.dumps([snap.state_token if snap else "", stale, content_counts], sort_keys=True)
+def _token(snap, stale: bool, content_counts: dict, requests: list) -> str:
+    raw = json.dumps([snap.state_token if snap else "", stale, content_counts, requests], sort_keys=True)
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 
 def state_token(workspace, now: dt.datetime | None = None) -> str:
-    """A short string that changes when a new snapshot arrives, when the snapshot turns stale, or when Content changes."""
+    """A short string that changes when a new snapshot arrives, when the snapshot turns stale, when Content changes, or when a stall request is stored or answered."""
     now = now or timezone.now()
     snap = latest(workspace)
     stale = bool(snap and now - snap.as_of > STALE_AFTER)
-    return _token(snap, stale, content(workspace, now))
+    return _token(snap, stale, content(workspace, now), _requests_signature(workspace, now))
