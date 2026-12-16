@@ -231,7 +231,7 @@ def _item_context(request, workspace, post):
         "post_text": edits.post_text(post, pps),
         "can_edit": can_edit,
         "check": edits.post_state(post, pps=pps) if can_edit else None,
-        # The other formats of the idea this post was written from, and "Also write as" once the post is written.
+        # The other formats of the idea this post was written from, and "Produce" once the post is written.
         "related": ideas.related_view(ideas.idea_of_post(post), ideas.LINKEDIN, written=not ideas.in_production(post)),
         "here": request.get_full_path(),
         **_introduces(essays.essay_of_post(post), "post"),

@@ -745,7 +745,8 @@ class IdeaBatchIn(Schema):
 class ChatIdeaMoveIn(ChatActionIn):
     column: str = ""
     post_id: uuid.UUID | None = None
-    # The formats to write, such as ["tweet"] for "write 5 as a tweet only". Leave it out to keep the card's.
+    # The types to write, such as ["tweet", "linkedin"] for "write 5 as a tweet and a post". Leave it out to write
+    # the idea's own type (``pipeline``). An idea whose own type isn't named takes the first one named as its type.
     formats: list[str] | None = None
 
 
@@ -873,15 +874,15 @@ def ideas_argument(request, idea_id: uuid.UUID, payload: ArgumentIn):
     return {"idea": ideas.payload(_get_idea(request, idea_id))}
 
 
-@router.post("/chat/ideas/{idea_id}/also", response=dict, summary="Write a written idea in one more format")
+@router.post("/chat/ideas/{idea_id}/also", response=dict, summary="Produce a written idea as one more type")
 def chat_idea_also(request, idea_id: uuid.UUID, payload: ChatAlsoIn):
-    """ "Also write the Apple post as a tweet": queues the format from the idea's shared argument (phase 6)."""
+    """ "Also produce the Apple post as a tweet": queues the type from the idea's shared argument (phase 6)."""
     enforce_http_rate_limits(request, is_write=True)
     _require_any(request, "claim_revisions")
     _origin, user, _perms_ = _acting(request, payload.request_id)
     idea = _get_idea(request, idea_id)
     try:
-        ideas.also_write(idea, payload.format, user, announce=False)
+        ideas.produce(idea, payload.format, user, announce=False)
     except ReviewError as exc:
         _raise(exc)
     log_audit_entry(request, action="review.chat.idea_also", target_id=idea.id, status_code=200)
@@ -900,13 +901,14 @@ class OutputEssayIn(Schema):
     claim_token: uuid.UUID
     # title, subtitle, body (Markdown), context, cartoon_media_id, cartoon_alt.
     essay: dict
-    # The LinkedIn post that introduces the essay, which the Mac submitted to the Review board.
+    # The LinkedIn post that introduces the essay, which the Mac submitted to the Review board. Optional: an essay
+    # arrives with both pieces, one, or neither (EXE-328). The owner produces a piece from the essay's page.
     intro_post_id: uuid.UUID | None = None
-    # The tweet that introduces the essay: its text and context. Empty when it is listed in ``missing``.
+    # The tweet that introduces the essay: its text and context. Optional, as the post is.
     tweet: dict | None = None
     written_from: str | None = None
-    # A piece the Mac couldn't write, each as {"piece": "post" or "tweet", "reason": "..."}. The essay is
-    # written without it, and its page offers Try again (EXE-282, 8 December 2026).
+    # A piece the Mac was asked for and couldn't write, each as {"piece": "post" or "tweet", "reason": "..."}. The
+    # essay is written without it, and its page offers Try again. A piece never asked for isn't listed.
     missing: list[dict] | None = None
 
 
@@ -968,7 +970,7 @@ def _essay_body(essay) -> dict:
 
 @router.post("/outputs/{output_id}/essay", response=dict, summary="Add the essay written from an idea")
 def outputs_essay(request, output_id: uuid.UUID, payload: OutputEssayIn):
-    """The essay with the tweet that introduces it, and the LinkedIn post the Mac submitted for it."""
+    """The essay, with the tweet and the LinkedIn post that introduce it when the Mac sends them. Both, one, or neither."""
     data = {
         "essay": payload.essay,
         "tweet": payload.tweet,
@@ -1194,9 +1196,9 @@ def essays_piece_failed(request, essay_id: uuid.UUID, job_id: uuid.UUID, payload
     return _essay_body(essay)
 
 
-@router.post("/chat/essays/{essay_id}/piece", response=dict, summary="Write an essay's missing post or tweet again")
+@router.post("/chat/essays/{essay_id}/piece", response=dict, summary="Produce an essay's post or tweet")
 def chat_essay_piece(request, essay_id: uuid.UUID, payload: ChatEssayPieceIn):
-    """ "Write the essay's tweet again": queue the missing piece for the Mac."""
+    """ "Write a tweet for the essay": queue the piece for the Mac, never asked for or written again."""
     enforce_http_rate_limits(request, is_write=True)
     _require_any(request, "claim_revisions")
     _, user, _ = _acting(request, payload.request_id)
@@ -1209,7 +1211,7 @@ def chat_essay_piece(request, essay_id: uuid.UUID, payload: ChatEssayPieceIn):
     word = essays.PIECE_WORDS.get(payload.piece, payload.piece)
     return {
         **_essay_body(essay),
-        "outcome": f'Your Mac writes the {word} for "{essay.title}" again within a minute when it\'s on. '
+        "outcome": f'Your Mac writes the {word} for "{essay.title}" within a minute when it\'s on. '
         "It reuses the essay and its cartoon.",
     }
 
