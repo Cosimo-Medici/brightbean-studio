@@ -473,6 +473,18 @@ KIND_LABELS = {"followed": "A story readers follow", "overlooked": "A story almo
 
 def card_text(topic: dict) -> str:
     """The card's text: the take first, because the card shows the first two lines."""
+    if topic.get("pipeline") == THOUGHT:
+        story = topic.get("story") or {}
+        lines = [
+            _line("The story", story.get("setup") or topic.get("surprise")),
+            _line("The detail", story.get("detail")),
+            _line("Why it lands", story.get("payoff") or topic.get("angle")),
+            _line("AI connection", story.get("ai_connection")),
+            _line("Telling it", story.get("attribution")),
+            _line("Your notes", topic.get("owner_notes")),
+            _line("Source", topic.get("surprise_url") if str(topic.get("surprise_url", "")).startswith(("http://", "https://")) else ""),
+        ]
+        return "\n\n".join(line for line in lines if line)
     lines = [
         _line("Your take", topic.get("angle")),
         _line("What everyone says", topic.get("common_take")),
