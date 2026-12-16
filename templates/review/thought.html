@@ -31,7 +31,7 @@
     {% include "review/partials/header.html" with page="thoughts" %}
 
     <div class="px-6 pt-4 pb-10 max-w-5xl">
-        <a href="{% url 'review:thoughts' workspace_id=workspace.id %}" class="review-link">Back to the Founder Thoughts</a>
+        <a href="{% url 'review:thoughts' workspace_id=workspace.id %}" class="review-link">Back to Founder Thoughts</a>
         <div class="mt-1 flex flex-wrap items-center gap-2">
             <h2 class="text-xl font-semibold text-stone-900" data-thought-title>{{ idea.title }}</h2>
             <span class="review-chip accent" data-thought-column>{{ column }}</span>

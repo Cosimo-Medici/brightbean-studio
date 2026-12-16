@@ -170,6 +170,24 @@ class TestThePipeline:
         assert "Nvidia story 1 (Founder Thought)" in digest and "Nvidia story 2 (Tweet)" in digest
         assert 'A Founder Thought writes a LinkedIn post, a tweet, and a video script together, so "write 2"' in digest
 
+    def test_the_founder_thoughts_digest_names_the_week_and_the_board_not_the_batch_label(self, api, workspace):
+        _ideas(api, "2026-12-21-thoughts", [_weekly(n, pipeline="thought") for n in (1, 2, 3, 4, 5)])
+        digest = WorkspaceChatMessage.objects.filter(workspace=workspace, role="agent").latest("created_at").body
+        assert digest.startswith(
+            "5 Founder Thoughts ideas for the week of 2026-12-21 are at the top of the Founder Thoughts board."
+        )
+        assert "-thoughts" not in digest
+
+    def test_pipelines_are_a_list_of_objects_with_a_key_as_the_mac_reads_them(self, api):
+        from apps.review import ideas as ideas_module
+
+        info = ideas_module.pipeline_info()
+        assert isinstance(info, list) and all(set(p) == {"key", "label", "writes"} for p in info)
+        thought = next(p for p in info if p["key"] == "thought")
+        assert thought["writes"] == ["linkedin", "tweet", "script"]
+        listed = api.get("/api/v1/review/ideas").json()["pipelines"]
+        assert listed == info
+
     def test_an_unknown_pipeline_is_refused_and_thought_is_listed(self, api):
         r = _post_json(
             api,

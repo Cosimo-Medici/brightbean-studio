@@ -675,7 +675,15 @@ def digest(batch: str, rows: list[Idea], origin: str = "weekly") -> str:
             'Name other types to write them too, for example "write 2 as a tweet and a post".' + thought_line
         )
         return "\n".join(lines)
-    lines = [f"{len(rows)} ideas for the week of {batch} are at the top of their Ideas boards."]
+    founder = re.fullmatch(r"(\d{4}-\d{2}-\d{2})-thoughts", batch or "")
+    if founder and rows and all(pipeline_of(i) == THOUGHT for i in rows):
+        head = (
+            f"{len(rows)} Founder Thoughts {'idea' if len(rows) == 1 else 'ideas'} for the week of {founder.group(1)} "
+            f"{'is' if len(rows) == 1 else 'are'} at the top of the Founder Thoughts board."
+        )
+    else:
+        head = f"{len(rows)} ideas for the week of {batch} are at the top of their Ideas boards."
+    lines = [head]
     for n, idea in enumerate(rows, start=1):
         row = idea.review_idea
         take = (row.research or {}).get("angle") or ""
