@@ -126,8 +126,7 @@ class ApiKeyAuth(HttpBearer):
         # its local API without enabling Django debug pages or trusting an
         # arbitrary X-Forwarded-Proto header. Production never sets this flag.
         local_api = getattr(settings, "COSIMO_LOOPBACK_API", False) and request.get_host().split(":")[0] in {
-            "localhost",
-            "127.0.0.1",
+            "localhost", "127.0.0.1"
         }
         if not request.is_secure() and not settings.DEBUG and not local_api:
             # WARNING: in prod, SecurityMiddleware's SSL redirect means real
