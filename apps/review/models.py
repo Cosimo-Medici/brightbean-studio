@@ -9,7 +9,8 @@ Models:
     RevisionRequest - One piece of targeted feedback, queued for a producer to claim.
     FeedbackRule - Standing feedback that every claim for a type and producer receives.
     ReviewIdea - Research details for one researched ``composer.Idea`` on the Ideas board, and its formats.
-    IdeaOutput - One format (LinkedIn post, tweet, or essay) written from one idea.
+    IdeaOutput - One format (LinkedIn post, tweet, essay, or video script) written from one idea.
+    ThoughtScript - The short-video script written for a Founder Thought, with its recording and edited video.
     Tweet - One tweet for the owner's X account, reviewed on the Tweets page.
     Essay - One long-form essay for Substack and Medium, reviewed on the Essays page.
     EssayPublishJob - One browser job the Mac runs for an essay on Substack or Medium (phase 8).
@@ -406,7 +407,7 @@ class ReviewIdea(models.Model):
         max_length=16,
         null=True,
         blank=True,
-        help_text="The idea's home pipeline: essay, linkedin, or tweet.",
+        help_text="The idea's home pipeline: thought, essay, linkedin, or tweet.",
     )
     # The idea's shared research and argument on the Mac (EXE-282 phase 6): one topic folder that every
     # format of the idea is written from. The Mac reports its path and the argument gate's result. All
@@ -522,6 +523,8 @@ class IdeaOutput(models.Model):
         ESSAY = "essay", "Essay"
         LINKEDIN = "linkedin", "LinkedIn post"
         TWEET = "tweet", "Tweet"
+        # EXE-329. The script a Founder Thought produces for a short video. Written only for that pipeline.
+        SCRIPT = "script", "Video script"
 
     class Status(models.TextChoices):
         QUEUED = "queued", "Queued"
@@ -681,6 +684,76 @@ class Essay(models.Model):
 
     def __str__(self):
         return f"Essay({self.status}): {self.title[:40]}"
+
+
+class ThoughtScript(models.Model):
+    """The script of a short video, written from a Founder Thought and filmed by the owner (EXE-329).
+
+    The Mac writes the words he reads, with an optional list of on-screen text notes. He edits the words in
+    place, asks for changes, reads them from the teleprompter, films them, and uploads the recording. The upload
+    queues an edit job for the Mac, which sends back the finished vertical video through the hub's video
+    submission (``POST /api/v1/review/items``): that is a ``composer.Post``, ``video_post``, that he reviews and
+    schedules to TikTok, YouTube Shorts, and Instagram like any other video. The tweet and the post of the same
+    Founder Thought never wait for the video.
+    """
+
+    class Status(models.TextChoices):
+        REVIEW = "review", "Ready to film"
+        DISCARDED = "discarded", "Discarded"
+
+    class Edit(models.TextChoices):
+        NONE = "none", "No recording"
+        QUEUED = "queued", "Edit queued"
+        EDITING = "editing", "Editing"
+        DONE = "done", "Ready to review"
+        FAILED = "failed", "Not edited"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="thought_scripts")
+    idea = models.ForeignKey("composer.Idea", on_delete=models.SET_NULL, null=True, blank=True, related_name="scripts")
+    source_id = models.CharField(max_length=255)
+    title = models.CharField(max_length=300)
+    hook = models.TextField(blank=True, default="", help_text="The opening line or two.")
+    body = models.TextField(help_text="The words he reads. The owner can edit it.")
+    written_body = models.TextField(blank=True, default="", help_text="The words as GPT last wrote them.")
+    on_screen = models.JSONField(default=list, blank=True, help_text="Optional notes for text on screen.")
+    estimated_seconds = models.PositiveIntegerField(
+        null=True, blank=True, help_text="The Mac's estimate, if it sent one."
+    )
+    sources = models.JSONField(default=list, blank=True, help_text="A list of {label, url}.")
+    context = models.JSONField(default=dict, blank=True, help_text="The story, the take, and the checks the Mac ran.")
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.REVIEW)
+    # A change the owner asked GPT to make. Not empty while the Mac has the change to make.
+    change_request = models.TextField(blank=True, default="")
+    change_note = models.TextField(blank=True, default="", help_text="Why the last change wasn't made.")
+    change_reply = models.TextField(blank=True, default="", help_text="What GPT changed last time, in its words.")
+    claim_token = models.UUIDField(null=True, blank=True)
+    claim_expires_at = models.DateTimeField(null=True, blank=True)
+    claim_count = models.PositiveIntegerField(default=0)
+    # The recording and its edit.
+    recording = models.ForeignKey(
+        "media_library.MediaAsset", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    recorded_at = models.DateTimeField(null=True, blank=True)
+    edit_status = models.CharField(max_length=10, choices=Edit.choices, default=Edit.NONE)
+    edit_reason = models.TextField(blank=True, default="", help_text="Why the last edit wasn't made.")
+    edit_claim_token = models.UUIDField(null=True, blank=True)
+    edit_claim_expires_at = models.DateTimeField(null=True, blank=True)
+    edit_claim_count = models.PositiveIntegerField(default=0)
+    video_post = models.ForeignKey(
+        "composer.Post", on_delete=models.SET_NULL, null=True, blank=True, related_name="thought_scripts"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "review_thought_script"
+        ordering = ["-created_at"]
+        constraints = [models.UniqueConstraint(fields=["workspace", "source_id"], name="uniq_thought_script_source")]
+        indexes = [models.Index(fields=["workspace", "edit_status"], name="idx_thought_script_edit")]
+
+    def __str__(self):
+        return f"ThoughtScript({self.status}): {self.title[:40]}"
 
 
 class EssayPublishJob(models.Model):
