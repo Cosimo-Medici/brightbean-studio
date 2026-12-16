@@ -400,6 +400,14 @@ class ReviewIdea(models.Model):
     formats = models.JSONField(
         null=True, blank=True, help_text="The formats the owner selected. It starts as the suggestion."
     )
+    # One pipeline per idea (EXE-328): the board it lives on until it is written. Nullable so the migration can
+    # run before the code that writes it. Empty means the rule of ``ideas.default_pipeline``.
+    pipeline = models.CharField(
+        max_length=16,
+        null=True,
+        blank=True,
+        help_text="The idea's home pipeline: essay, linkedin, or tweet.",
+    )
     # The idea's shared research and argument on the Mac (EXE-282 phase 6): one topic folder that every
     # format of the idea is written from. The Mac reports its path and the argument gate's result. All
     # empty until a Mac that writes from the shared file reports, and nullable so the migration can run
