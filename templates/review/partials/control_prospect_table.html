@@ -1,0 +1,23 @@
+{% comment %}
+All prospect rows in one table. The segmented control above it filters the rows in the browser. A row opens the side panel, which holds the
+stall editor. A row has no form field. Each row carries what the panel needs as data attributes.
+{% endcomment %}
+<table class="cc-pt" data-control-prospects>
+    <thead><tr><th scope="col">Firm</th><th scope="col">Buyer type</th><th scope="col">Stage</th><th scope="col">Last contact</th><th scope="col">Next step</th><th scope="col">Due</th><th scope="col" class="num">Calls</th><th scope="col">Stalled</th></tr></thead>
+    <tbody>
+    {% for p in rows %}
+    <tr data-firm-id="{{ p.firm_id }}" data-needs="{{ p.needs_action|yesno:'1,0' }}" data-active="{{ p.active|yesno:'1,0' }}" data-quiet="{{ p.quiet|yesno:'1,0' }}"{% if not p.needs_action %} hidden{% endif %}
+        data-firm="{{ p.firm }}" data-next="{{ p.next_step }}" data-stage="{{ p.stage }}" data-last="{{ p.last_contact }}" data-last-rel="{{ p.last_rel }}" data-calls-month="{{ p.calls_month|default_if_none:'' }}" data-calls-total="{{ p.calls_total|default_if_none:'' }}"
+        {% if p.stall %}data-has-stall="1" data-reason="{{ p.stall.reason }}" data-revisit="{{ p.stall.revisit_date }}" data-stall-next="{{ p.stall.next_step }}" data-state="{{ p.stall.state }}" data-note="{{ p.stall.note }}"{% endif %}>
+        <td class="pt-firm-cell"><button type="button" class="pt-firm" data-open-prospect aria-haspopup="true" aria-controls="cc-drawer">{{ p.firm }}</button></td>
+        <td><span class="cc-chip is-plain">{{ p.buyer_type }}</span></td>
+        <td class="pt-trunc">{% if p.stage == 'No stage recorded' %}<span class="cc-muted" data-tip="No stage recorded">&mdash;<span class="cc-sr">No stage recorded</span></span>{% else %}{{ p.stage }}{% endif %}</td>
+        <td class="pt-nowrap"{% if p.last_rel %} data-tip="{{ p.last_contact }}" tabindex="0"{% endif %}>{% if p.last_rel %}{{ p.last_rel }}{% else %}<span class="cc-muted">&mdash;<span class="cc-sr">None</span></span>{% endif %}</td>
+        <td class="pt-next"{% if p.next_step != 'None recorded' %} data-tip="{{ p.next_step }}" tabindex="0"{% endif %}>{% if p.next_step == 'None recorded' %}<span class="cc-muted">&mdash;<span class="cc-sr">None recorded</span></span>{% else %}{{ p.next_step }}{% endif %}</td>
+        <td class="pt-nowrap">{% if p.due_past %}<span class="cc-late"><svg class="cc-ico" aria-hidden="true"><use href="#i-alert"/></svg><span class="cc-sr">Past due </span>{{ p.due }}</span>{% elif p.due %}{{ p.due }}{% else %}<span class="cc-muted">&mdash;<span class="cc-sr">None</span></span>{% endif %}</td>
+        <td class="num">{{ p.calls_month|default_if_none:"0" }}</td>
+        <td class="pt-nowrap">{% if p.stalled %}<span class="cc-chip is-held" data-tip="{{ p.stall_label }}"><svg class="cc-ico" aria-hidden="true"><use href="#i-pause"/></svg>{{ p.stall_label|truncatechars:22 }}</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+</table>

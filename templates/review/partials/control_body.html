@@ -1,0 +1,61 @@
+{% load l10n %}{% comment %}
+The Control center body. It polls review:control_live with the state token. An unchanged page answers 204 and nothing is swapped.
+A new snapshot, a snapshot that turns stale, or a change in Content swaps this whole element. Every figure is a value or the chip "No data"
+with its reason in the expanded detail. Nothing here sends, resumes, posts, or schedules.
+{% endcomment %}
+<div id="control-body"
+     hx-get="{% if tab == 'email' %}{% url 'review:control_email_live' workspace_id=workspace.id %}{% else %}{% url 'review:control_live' workspace_id=workspace.id %}{% endif %}?since={{ token }}"
+     data-tab="{{ tab }}"
+     hx-trigger="every 20s"
+     hx-swap="outerHTML"
+     data-no-error-toast>
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+        <defs>
+            <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></symbol>
+            <symbol id="i-stop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/></symbol>
+            <symbol id="i-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M10 9v6M14 9v6"/></symbol>
+            <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/></symbol>
+            <symbol id="i-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M8 12h8"/></symbol>
+            <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 7v5l3 2"/></symbol>
+            <symbol id="i-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+            <symbol id="i-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
+            <symbol id="i-same" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/></symbol>
+            <symbol id="i-pencil" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.8 2.8 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5z"/></symbol>
+            <symbol id="i-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></symbol>
+        </defs>
+    </svg>
+
+    <div class="cc-head">
+        <h1>Control center</h1>
+        {% if snapshot %}
+        <div class="cc-updated">
+            <span data-control-as-of="{{ as_of_iso }}" data-control-updated>Updated {{ age_short }}</span>
+            <span class="cc-chip is-held" data-control-stale-chip{% if not chip_stale %} hidden{% endif %}>{% include "review/partials/control_icon.html" with name="alert" %}Stale</span>
+        </div>
+        {% endif %}
+    </div>
+
+    <nav class="cc-seg cc-tabs" aria-label="Control center views">
+        <a class="cc-seg-btn{% if tab != 'email' %} is-active{% endif %}" href="{% url 'review:control' workspace_id=workspace.id %}"{% if tab != 'email' %} aria-current="page"{% endif %}>Overview</a>
+        <a class="cc-seg-btn{% if tab == 'email' %} is-active{% endif %}" href="{% url 'review:control_email' workspace_id=workspace.id %}"{% if tab == 'email' %} aria-current="page"{% endif %}>Email</a>
+    </nav>
+
+    {% if not snapshot %}
+    <div class="cc-empty" data-control-empty>Waiting for the first snapshot from your Mac</div>
+    <div class="cc-rail cc-solo">{% include "review/partials/control_content_card.html" %}</div>
+    {% else %}
+    {% if stale or stale_sections %}
+    <details class="cc-stale" data-control-stale>
+        <summary>{% if stale %}Snapshot over {{ stale_limit }} min old{% else %}Sections out of date ({{ stale_sections|length }}){% endif %}</summary>
+        {% if stale %}<p>The Mac has not posted a newer snapshot, so these figures might be out of date.</p>{% endif %}
+        {% if stale_sections %}<ul>{% for s in stale_sections %}<li><strong>{{ s.name }}.</strong> {{ s.reason }}</li>{% endfor %}</ul>{% endif %}
+    </details>
+    {% endif %}
+
+    {% if tab == "email" %}
+    {% include "review/partials/control_email.html" %}
+    {% else %}
+    {% include "review/partials/control_overview.html" %}
+    {% endif %}
+    {% endif %}
+</div>

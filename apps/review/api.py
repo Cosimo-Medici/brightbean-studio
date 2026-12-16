@@ -53,6 +53,14 @@ answer them. Scopes:
   ``POST /show/jobs/claim`` and ``POST /show/jobs/{id}/done``
   (``claim_revisions``) hand the Mac a card's next job and take its result.
 
+* ``publish_control_snapshot`` — ``POST /control/snapshot`` stores the control center snapshot the Mac builds every
+  five minutes (``schemaVersion`` 1, at most 1 MB). It is the only route this scope opens, so a key with only this scope
+  can post a snapshot and nothing else (EXE-298).
+* ``apply_control_requests`` — ``GET /control/requests`` lists the changes the owner made (stall, goal target, and test) on the control center
+  page and the Mac has not applied. ``POST /control/requests/{id}/result`` stores the Mac's answer, ``applied`` or
+  ``rejected`` with a plain reason. These two routes are all this scope opens. A key with only the two control scopes
+  can do nothing else.
+
 Every account an item touches must be in the key's allowlist, as with
 ``/posts``. Upload media first with ``POST /media/`` and pass the IDs.
 """
@@ -63,7 +71,7 @@ import datetime as dt
 import uuid
 
 from django.http import Http404, HttpRequest
-from ninja import Router, Schema
+from ninja import Body, Router, Schema
 from ninja.errors import HttpError
 
 from apps.api.limits import enforce_http_rate_limits
@@ -73,6 +81,7 @@ from apps.composer.models import Idea, Post
 
 from . import (
     chat,
+    control,
     edits,
     essay_arguments,
     essay_publishing,
@@ -1894,3 +1903,51 @@ def show_jobs_done(request, job_id: uuid.UUID, payload: ShowJobDoneIn):
         _raise(exc)
     log_audit_entry(request, action="review.show.done", target_id=job.id, status_code=200)
     return {"job": show.job_payload(job), "card": show.payload(show.get(workspace, job.card_id))}
+
+
+# ---------------------------------------------------------------------------
+# The control center snapshot (EXE-298)
+# ---------------------------------------------------------------------------
+
+
+@router.post("/control/snapshot", response={201: dict}, summary="Store the control center snapshot")
+def control_snapshot(request, payload: Body[dict]):
+    """The Mac posts one snapshot every five minutes. The newest replaces the one on the page. The hub keeps the last 20."""
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "publish_control_snapshot")
+    try:
+        snap = control.store(request.api_key.workspace, payload, size=len(request.body))
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.control.snapshot", target_id=snap.id, status_code=201)
+    return 201, {
+        "id": str(snap.id),
+        "as_of": snap.as_of.isoformat(),
+        "received_at": snap.received_at.isoformat(),
+        "state": snap.state_token,
+    }
+
+
+class ControlResultIn(Schema):
+    status: str
+    reason: str = ""
+
+
+@router.get("/control/requests", response=dict, summary="List the control center changes the Mac has not applied")
+def control_requests_pending(request):
+    """Pending changes (kinds ``stall``, ``goal_target``, ``test_approve``, ``test_drop``, ``test_keep``), oldest first. The Mac applies each and answers with ``/control/requests/{id}/result``."""
+    enforce_http_rate_limits(request, is_write=False)
+    _require_any(request, "apply_control_requests")
+    return {"requests": [control.request_payload(r) for r in control.pending_requests(request.api_key.workspace)]}
+
+
+@router.post("/control/requests/{request_id}/result", response=dict, summary="Answer one control center change")
+def control_request_result(request, request_id: uuid.UUID, payload: ControlResultIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "apply_control_requests")
+    try:
+        req = control.record_result(request.api_key.workspace, request_id, payload.status, payload.reason)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.control.result", target_id=req.id, status_code=200)
+    return {"id": str(req.id), "status": req.status}

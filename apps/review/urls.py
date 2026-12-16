@@ -47,6 +47,13 @@ urlpatterns = [
     path("show/cards/<uuid:card_id>/", views.show_card, name="show_card"),
     path("show/cards/<uuid:card_id>/move/", views.show_move, name="show_move"),
     path("show/cards/<uuid:card_id>/title/", views.show_pick_title, name="show_pick_title"),
+    path("control/", views.control_page, name="control"),
+    path("control/live/", views.control_live, name="control_live"),
+    path("control/email/", views.control_email_page, name="control_email"),
+    path("control/email/live/", views.control_email_live, name="control_email_live"),
+    path("control/stall/", views.control_stall, name="control_stall"),
+    path("control/goal-target/", views.control_goal_target, name="control_goal_target"),
+    path("control/test/", views.control_test, name="control_test"),
     path("chat/live/", views.chat_live, name="chat_live"),
     path("chat/send/", views.chat_send, name="chat_send"),
 ]

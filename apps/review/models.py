@@ -1186,3 +1186,74 @@ class ShowJob(models.Model):
 
     def __str__(self):
         return f"ShowJob({self.kind}, {self.status})"
+
+
+class ControlSnapshot(models.Model):
+    """One snapshot of the marketing and sales control center, posted by the Mac every five minutes.
+
+    The page shows the newest one. The hub keeps the last 20 for each workspace and deletes older ones. ``payload``
+    is the Mac's JSON as sent (``schemaVersion`` 1). ``state_token`` changes with every post, so the page's poll can
+    answer 204 until a new snapshot arrives.
+    """
+
+    KEEP = 20
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="control_snapshots")
+    payload = models.JSONField()
+    as_of = models.DateTimeField(help_text="When the Mac built the snapshot.")
+    received_at = models.DateTimeField(default=timezone.now)
+    state_token = models.CharField(max_length=64)
+
+    class Meta:
+        db_table = "review_control_snapshot"
+        ordering = ["-received_at"]
+        indexes = [models.Index(fields=["workspace", "-received_at"], name="idx_control_snap_ws_recv")]
+
+    def __str__(self):
+        return f"ControlSnapshot({self.as_of:%Y-%m-%d %H:%M})"
+
+
+class ControlRequest(models.Model):
+    """A change the owner made on the Control center page that the Mac must apply (EXE-298, phase 2).
+
+    The hub never edits the Mac's records. It stores the change here, shows the requested value at once marked "Saving
+    to your Mac", and waits. The Mac pulls pending requests with ``GET /api/v1/review/control/requests``, applies each
+    one, and reports ``applied`` or ``rejected`` (with a plain reason). ``firm_id`` holds the subject of the request. ``kind``
+    is one of:
+
+    * ``stall``: the subject is a firm. ``payload`` holds ``reason`` (a key from ``control.STALL_REASONS``),
+      ``revisit_date``, and ``next_step``.
+    * ``goal_target`` (phase 3): the subject is a goal key. ``payload`` is ``{"changes": [{"measure": id, "min"?, "max"?}]}``.
+    * ``test_approve``, ``test_drop``, ``test_keep`` (phase 3): the subject is a test key. ``payload`` is empty, except that a
+      drop can hold ``reason`` (one line, up to 200 characters). A drop that still waits can be deleted by the owner's Undo.
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        APPLIED = "applied", "Applied"
+        REJECTED = "rejected", "Rejected"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="control_requests")
+    kind = models.CharField(max_length=24, default="stall")
+    firm_id = models.CharField(max_length=80)
+    payload = models.JSONField(default=dict)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="control_requests"
+    )
+    created_at = models.DateTimeField(default=timezone.now)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING)
+    applied_at = models.DateTimeField(null=True, blank=True)
+    error = models.TextField(blank=True, default="")
+
+    class Meta:
+        db_table = "review_control_request"
+        ordering = ["created_at"]
+        indexes = [
+            models.Index(fields=["workspace", "status", "created_at"], name="idx_control_req_ws_status"),
+            models.Index(fields=["workspace", "firm_id", "-created_at"], name="idx_control_req_ws_firm"),
+        ]
+
+    def __str__(self):
+        return f"ControlRequest({self.kind} {self.firm_id} {self.status})"

@@ -1,0 +1,538 @@
+<script nonce="{{ request.csp_nonce }}">
+    // Control center behaviour. Nothing here sends, posts, or schedules. The page poll swaps #control-body. A swap keeps the chosen prospect
+    // segment, the open side panel, the open goals, and every other open disclosure, and it never replaces a control you are using.
+    (function () {
+        var STALE_MIN = {{ stale_chip_limit }};
+        var inflight = 0;
+        var timers = new WeakMap();
+        var segment = 'needs';
+        var drawerFirm = null;
+        var openKeys = null;
+        var tableScroll = 0;
+        var tip = document.getElementById('cc-tooltip');
+        var drawer = document.getElementById('cc-drawer');
+        var rseg = null; // null until you choose a view: the page then uses its own default
+        var dropTimers = new WeakMap();
+        var replyId = null;
+        var rdrawer = document.getElementById('cc-reply-drawer');
+        var SEGMENT_ATTR = {needs: 'data-needs', active: 'data-active', quiet: 'data-quiet', all: null};
+
+        function $(sel, root) { return (root || document).querySelector(sel); }
+        function $$(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+        function csrf() { var t = $('[name=csrfmiddlewaretoken]'); return t ? t.value : ''; }
+        function post(url, body) {
+            return fetch(url, {method: 'POST', body: body, credentials: 'same-origin', headers: {'X-CSRFToken': csrf()}})
+                .then(function (r) { return r.json().then(function (j) { return {ok: r.ok, body: j}; }); });
+        }
+
+        // ---- Updated N min ago, and the Stale chip
+        function words(minutes) {
+            if (minutes < 1) return 'under 1 min ago';
+            if (minutes < 60) return minutes + ' min ago';
+            if (minutes < 48 * 60) return Math.floor(minutes / 60) + ' h ago';
+            return Math.floor(minutes / 1440) + ' d ago';
+        }
+        function tick() {
+            $$('[data-control-as-of]').forEach(function (el) {
+                var then = Date.parse(el.getAttribute('data-control-as-of'));
+                if (isNaN(then)) return;
+                var minutes = Math.max(0, Math.floor((Date.now() - then) / 60000));
+                el.textContent = 'Updated ' + words(minutes);
+                var chip = $('[data-control-stale-chip]');
+                if (chip) chip.hidden = minutes <= STALE_MIN;
+            });
+        }
+
+        // ---- Tooltips: they open on hover and on keyboard focus, close with Escape, and each trigger names its text with aria-describedby
+        var FOCUSABLE = 'a[href], button, input, select, textarea, summary, [tabindex]';
+        var tipStore = null;
+        function describe() {
+            if (!tipStore) {
+                tipStore = document.createElement('div');
+                tipStore.className = 'cc-sr';
+                tipStore.id = 'cc-tip-store';
+                document.body.appendChild(tipStore);
+            }
+            tipStore.textContent = '';
+            $$('[data-tip]').forEach(function (el, i) {
+                var text = el.getAttribute('data-tip');
+                if (!text) { el.removeAttribute('aria-describedby'); return; }
+                var id = 'cc-tip-' + i;
+                var p = document.createElement('p');
+                p.id = id;
+                p.textContent = text;
+                tipStore.appendChild(p);
+                el.setAttribute('aria-describedby', id);
+                el.removeAttribute('aria-description');
+                if (!el.matches(FOCUSABLE)) el.setAttribute('tabindex', '0');
+            });
+        }
+        var tipFor = null;
+        function showTip(el) {
+            var text = el.getAttribute('data-tip');
+            if (!text) return;
+            tip.textContent = text;
+            tip.hidden = false;
+            tipFor = el;
+            var r = el.getBoundingClientRect();
+            var w = tip.offsetWidth, h = tip.offsetHeight;
+            var left = Math.max(8, Math.min(window.innerWidth - w - 8, r.left + r.width / 2 - w / 2));
+            var top = r.bottom + 6 + h > window.innerHeight ? r.top - h - 6 : r.bottom + 6;
+            tip.style.left = left + 'px';
+            tip.style.top = top + 'px';
+        }
+        function hideTip() { tip.hidden = true; tipFor = null; }
+        document.addEventListener('mouseover', function (e) { var el = e.target.closest && e.target.closest('[data-tip]'); if (el) showTip(el); });
+        document.addEventListener('mouseout', function (e) { if (e.target.closest && e.target.closest('[data-tip]')) hideTip(); });
+        document.addEventListener('focusin', function (e) { var el = e.target.closest && e.target.closest('[data-tip]'); if (el) showTip(el); });
+        document.addEventListener('focusout', function (e) { if (e.target.closest && e.target.closest('[data-tip]')) hideTip(); });
+        // Escape closes an open tip first, and the panel stays open until the next Escape.
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape' && !tip.hidden) { hideTip(); e.stopImmediatePropagation(); }
+        }, true);
+        window.addEventListener('scroll', hideTip, true);
+
+        // ---- Prospect segments
+        function applySegment() {
+            var attr = SEGMENT_ATTR[segment];
+            var shown = 0;
+            $$('.cc-pt tbody tr').forEach(function (tr) {
+                var on = !attr || tr.getAttribute(attr) === '1';
+                tr.hidden = !on;
+                if (on) shown += 1;
+            });
+            $$('[data-seg]').forEach(function (b) {
+                var on = b.getAttribute('data-seg') === segment;
+                b.classList.toggle('is-active', on);
+                b.setAttribute('aria-pressed', on ? 'true' : 'false');
+            });
+            var empty = $('[data-seg-empty]');
+            if (empty) {
+                empty.hidden = shown > 0;
+                $('[data-seg-empty-text]').textContent = segment === 'needs' ? 'No prospects need action' : 'No prospects in this view';
+                $('[data-seg-show-all]').hidden = segment === 'all';
+            }
+            markSelected();
+        }
+        function markSelected() {
+            $$('.cc-pt tbody tr').forEach(function (tr) { tr.classList.toggle('is-selected', !!drawerFirm && tr.getAttribute('data-firm-id') === drawerFirm); });
+        }
+
+        // ---- Side panel with the stall editor
+        function rowOf(firmId) { return $$('.cc-pt tbody tr').filter(function (tr) { return tr.getAttribute('data-firm-id') === firmId; })[0]; }
+        function stallEditor() { return $('[data-stall-editor]', drawer); }
+        function field(ed, name) { return ed.querySelector('[name=' + name + ']'); }
+        function stallStatus(ed, text, cls) {
+            var s = $('[data-stall-status]', ed);
+            s.textContent = text;
+            s.className = 'cc-status' + (cls ? ' is-' + cls : '');
+        }
+        function syncStall(ed) {
+            var off = field(ed, 'reason').value === 'not_stalled';
+            field(ed, 'revisit_date').disabled = off;
+            field(ed, 'next_step').disabled = off;
+        }
+        function fillDrawer(tr) {
+            var ed = stallEditor();
+            $('[data-drawer-firm]', drawer).textContent = tr.getAttribute('data-firm');
+            $('[data-drawer-next]', drawer).textContent = tr.getAttribute('data-next');
+            $('[data-drawer-stage]', drawer).textContent = tr.getAttribute('data-stage');
+            var last = tr.getAttribute('data-last'), rel = tr.getAttribute('data-last-rel');
+            $('[data-drawer-last]', drawer).textContent = rel ? last + ' (' + rel + ')' : last;
+            $('[data-drawer-calls-month]', drawer).textContent = tr.getAttribute('data-calls-month') || '0';
+            $('[data-drawer-calls-total]', drawer).textContent = tr.getAttribute('data-calls-total') || '0';
+            ed.setAttribute('data-firm-id', tr.getAttribute('data-firm-id'));
+            ed.style.display = tr.getAttribute('data-has-stall') ? '' : 'none';
+            if (document.activeElement && ed.contains(document.activeElement)) return;
+            field(ed, 'reason').value = tr.getAttribute('data-reason') || 'not_stalled';
+            field(ed, 'revisit_date').value = tr.getAttribute('data-revisit') || '';
+            field(ed, 'next_step').value = tr.getAttribute('data-stall-next') || '';
+            stallStatus(ed, tr.getAttribute('data-note') || '', tr.getAttribute('data-state') || '');
+            syncStall(ed);
+        }
+        function openDrawer(tr) {
+            drawerFirm = tr.getAttribute('data-firm-id');
+            var wasOpen = !drawer.hidden;
+            fillDrawer(tr);
+            drawer.hidden = false;
+            document.body.classList.add('cc-drawer-open');
+            markSelected();
+            if (!wasOpen || !drawer.contains(document.activeElement)) $('[data-drawer-firm]', drawer).focus();
+        }
+        function closeDrawer(returnFocus) {
+            var firm = drawerFirm;
+            drawerFirm = null;
+            drawer.hidden = true;
+            document.body.classList.remove('cc-drawer-open');
+            markSelected();
+            if (returnFocus && firm) {
+                var tr = rowOf(firm);
+                var b = tr && $('[data-open-prospect]', tr);
+                if (b && !tr.hidden) b.focus();
+            }
+        }
+        function refreshDrawer() {
+            if (!drawerFirm) return;
+            var tr = rowOf(drawerFirm);
+            if (!tr) closeDrawer(false); else fillDrawer(tr);
+            markSelected();
+        }
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape' && drawerFirm && !drawer.hidden) { closeDrawer(true); }
+        });
+
+        // ---- Email tab: reply segments and the read-only reply panel
+        function replyRows() { return $$('.cc-rt tbody tr'); }
+        function replyRow(id) { return replyRows().filter(function (tr) { return tr.getAttribute('data-reply-id') === id; })[0]; }
+        function replyView() {
+            var box = $('[data-reply-segments]');
+            return rseg || (box && box.getAttribute('data-default')) || 'people';
+        }
+        function applyReplySeg() {
+            var shown = 0;
+            var view = replyView();
+            replyRows().forEach(function (tr) {
+                var on = view === 'all' || tr.getAttribute(view === 'needs' ? 'data-needs' : 'data-people') === '1';
+                tr.hidden = !on;
+                tr.classList.toggle('is-selected', !!replyId && tr.getAttribute('data-reply-id') === replyId);
+                if (on) shown += 1;
+            });
+            $$('[data-rseg]').forEach(function (b) {
+                var on = b.getAttribute('data-rseg') === view;
+                b.classList.toggle('is-active', on);
+                b.setAttribute('aria-pressed', on ? 'true' : 'false');
+            });
+            var empty = $('[data-rseg-empty]');
+            if (empty) {
+                empty.hidden = shown > 0;
+                var text = $('[data-rseg-empty-text]');
+                if (text) text.textContent = view === 'needs' ? 'No reply needs a response' : 'No replies from a person';
+                var all = $('[data-rseg-show-all]');
+                if (all) all.hidden = view === 'all';
+            }
+        }
+        function fillReply(tr) {
+            $('[data-reply-person]', rdrawer).textContent = tr.getAttribute('data-person') || 'Not named';
+            var second = tr.getAttribute('data-second');
+            var secondEl = $('[data-reply-second]', rdrawer);
+            secondEl.hidden = !second;
+            secondEl.textContent = second ? 'Contact emailed: ' + second : '';
+            var contact = tr.getAttribute('data-contact'), email = tr.getAttribute('data-contact-email');
+            $('[data-reply-contact]', rdrawer).textContent = (contact || 'Not named') + (email ? ' (' + email + ')' : '');
+            $('[data-reply-needs]', rdrawer).textContent = tr.getAttribute('data-needs') === '1' ? 'Yes. No later message or reply draft is recorded.' : 'No';
+            var note = tr.getAttribute('data-note');
+            var noteEl = $('[data-reply-note]', rdrawer);
+            noteEl.hidden = !note;
+            noteEl.textContent = note || '';
+            $('[data-reply-firm]', rdrawer).textContent = tr.getAttribute('data-firm');
+            var when = tr.getAttribute('data-when'), rel = tr.getAttribute('data-rel');
+            $('[data-reply-when]', rdrawer).textContent = rel ? when + ' (' + rel + ')' : when;
+            $('[data-reply-channel]', rdrawer).textContent = tr.getAttribute('data-channel');
+            $('[data-reply-type]', rdrawer).textContent = tr.getAttribute('data-type');
+            $('[data-reply-judgement]', rdrawer).textContent = tr.getAttribute('data-judgement');
+            $('[data-reply-summary]', rdrawer).textContent = tr.getAttribute('data-summary');
+        }
+        function openReply(tr) {
+            var wasOpen = !rdrawer.hidden;
+            replyId = tr.getAttribute('data-reply-id');
+            fillReply(tr);
+            rdrawer.hidden = false;
+            document.body.classList.add('cc-drawer-open');
+            applyReplySeg();
+            if (!wasOpen || !rdrawer.contains(document.activeElement)) $('[data-reply-person]', rdrawer).focus();
+        }
+        function closeReply(returnFocus) {
+            var id = replyId;
+            replyId = null;
+            rdrawer.hidden = true;
+            document.body.classList.remove('cc-drawer-open');
+            applyReplySeg();
+            if (returnFocus && id) { var tr = replyRow(id); var b = tr && $('[data-open-reply]', tr); if (b && !tr.hidden) b.focus(); }
+        }
+        function refreshReply() {
+            if (!replyId) return;
+            var tr = replyRow(replyId);
+            if (!tr) closeReply(false); else fillReply(tr);
+        }
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape' && replyId && rdrawer && !rdrawer.hidden) closeReply(true);
+        });
+
+        // ---- Autosave: the stall editor and the goal target fields
+        function sendStall(ed) {
+            var body = new FormData();
+            body.append('firm_id', ed.getAttribute('data-firm-id'));
+            ['reason', 'revisit_date', 'next_step'].forEach(function (n) { body.append(n, field(ed, n).value); });
+            var stamp = String(Date.now()) + Math.random();
+            ed.setAttribute('data-stamp', stamp);
+            stallStatus(ed, 'Saving', 'pending');
+            inflight += 1;
+            post(drawer.getAttribute('data-stall-url'), body)
+                .then(function (res) {
+                    if (ed.getAttribute('data-stamp') !== stamp) return;
+                    if (res.ok && res.body.ok) stallStatus(ed, 'Saved. Your Mac applies it within five minutes.', 'saved');
+                    else stallStatus(ed, (res.body && res.body.error) || 'This change was not saved.', 'error');
+                })
+                .catch(function () { if (ed.getAttribute('data-stamp') === stamp) stallStatus(ed, 'This change was not saved. Check your connection.', 'error'); })
+                .then(function () { inflight -= 1; });
+        }
+        function goalStatus(g, text, cls) {
+            var s = $('[data-goal-status]', g);
+            if (!s) return;
+            s.textContent = text;
+            s.className = 'cc-status' + (cls ? ' is-' + cls : '');
+        }
+        function sendGoal(g, measureEl) {
+            var body = new FormData();
+            body.append('goal_key', g.getAttribute('data-goal-key'));
+            body.append('measure', measureEl.getAttribute('data-measure'));
+            $$('input', measureEl).forEach(function (i) { body.append(i.name, i.value); });
+            var stamp = String(Date.now()) + Math.random();
+            g.setAttribute('data-stamp', stamp);
+            goalStatus(g, 'Saving', 'pending');
+            inflight += 1;
+            post($('[data-goal-url]').getAttribute('data-goal-url'), body)
+                .then(function (res) {
+                    if (g.getAttribute('data-stamp') !== stamp) return;
+                    if (res.ok && res.body.ok) {
+                        goalStatus(g, res.body.status === 'unchanged' ? 'No change' : 'Saved', 'saved');
+                        setTimeout(function () { if (g.getAttribute('data-stamp') === stamp) goalStatus(g, '', ''); }, 4000);
+                    } else goalStatus(g, (res.body && res.body.error) || 'This change was not saved.', 'error');
+                })
+                .catch(function () { if (g.getAttribute('data-stamp') === stamp) goalStatus(g, 'This change was not saved. Check your connection.', 'error'); })
+                .then(function () { inflight -= 1; });
+        }
+        function closeTargetEdit(box) {
+            var wrap = box.closest('.cc-tgt');
+            var inputs = $$('input', box);
+            var view = $('[data-goal-target]', wrap);
+            var vals = inputs.map(function (i) { return i.value.trim(); }).filter(Boolean);
+            if (vals.length) {
+                var prefix = /^(below|under)\b/.test(view.textContent) ? view.textContent.split(' ')[0] + ' ' : '';
+                view.textContent = prefix + vals.join(' to ');
+            }
+            box.hidden = true;
+            view.hidden = false;
+            $('[data-edit-target]', wrap).hidden = false;
+        }
+        function testButtons(box, disabled) { $$('button[data-test-action]', box).forEach(function (b) { b.disabled = disabled; }); }
+        function testNote(box, text, cls) {
+            var note = $('[data-test-status-note]', box);
+            note.textContent = text;
+            note.className = 'cc-status' + (cls ? ' is-' + cls : '');
+        }
+        function pressTest(btn, reason) {
+            var box = btn.closest('[data-test-actions]');
+            var action = btn.getAttribute('data-test-action');
+            var body = new FormData();
+            body.append('test_key', box.getAttribute('data-test-key'));
+            body.append('action', action);
+            if (reason !== undefined) body.append('reason', reason);
+            testButtons(box, true);
+            testNote(box, 'Saving', 'pending');
+            inflight += 1;
+            post(btn.closest('[data-test-url]').getAttribute('data-test-url'), body)
+                .then(function (res) {
+                    if (res.ok && res.body.ok) {
+                        testNote(box, res.body.note, 'pending');
+                        if (action === 'drop') offerUndo(box);
+                        return;
+                    }
+                    testNote(box, (res.body && res.body.error) || 'This was not saved.', 'error');
+                    testButtons(box, false);
+                })
+                .catch(function () {
+                    testNote(box, 'This was not saved. Check your connection.', 'error');
+                    testButtons(box, false);
+                })
+                .then(function () { inflight -= 1; });
+        }
+        // ---- Drop: ask for a one-line reason on the card, send only when Drop test is pressed, then offer Undo for 10 seconds
+        function openDrop(btn) {
+            var box = btn.closest('[data-test-actions]');
+            var drop = $('[data-drop-box]', box);
+            drop.hidden = false;
+            btn.setAttribute('aria-expanded', 'true');
+            var input = $('[data-drop-reason]', drop);
+            input.focus();
+        }
+        function closeDrop(box) {
+            var drop = $('[data-drop-box]', box);
+            drop.hidden = true;
+            $('[data-drop-reason]', drop).value = '';
+            var b = $('[data-test-action=drop]', box);
+            b.setAttribute('aria-expanded', 'false');
+            b.focus();
+        }
+        function confirmDrop(box) {
+            var drop = $('[data-drop-box]', box);
+            var reason = $('[data-drop-reason]', drop).value.replace(/\s+/g, ' ').trim();
+            var btn = $('[data-test-action=drop]', box);
+            drop.hidden = true;
+            btn.setAttribute('aria-expanded', 'false');
+            pressTest(btn, reason);
+        }
+        function offerUndo(box) {
+            var undo = $('[data-undo]', box);
+            var count = $('[data-undo-count]', undo);
+            var left = 10;
+            undo.hidden = false;
+            count.textContent = left + ' s';
+            clearInterval(dropTimers.get(box));
+            var timer = setInterval(function () {
+                left -= 1;
+                count.textContent = left + ' s';
+                if (left <= 0) { clearInterval(timer); undo.hidden = true; }
+            }, 1000);
+            dropTimers.set(box, timer);
+        }
+        function undoDrop(box) {
+            var undo = $('[data-undo]', box);
+            clearInterval(dropTimers.get(box));
+            var body = new FormData();
+            body.append('test_key', box.getAttribute('data-test-key'));
+            body.append('action', 'undo');
+            $('[data-undo-button]', undo).disabled = true;
+            inflight += 1;
+            post(box.closest('[data-test-url]').getAttribute('data-test-url'), body)
+                .then(function (res) {
+                    undo.hidden = true;
+                    $('[data-undo-button]', undo).disabled = false;
+                    if (res.ok && res.body.ok) { testNote(box, 'Drop undone. Nothing was sent to your Mac.', 'saved'); testButtons(box, false); }
+                    else testNote(box, (res.body && res.body.error) || 'The drop was not undone.', 'error');
+                })
+                .catch(function () { undo.hidden = true; $('[data-undo-button]', undo).disabled = false; testNote(box, 'The drop was not undone. Check your connection.', 'error'); })
+                .then(function () { inflight -= 1; });
+        }
+
+        document.addEventListener('click', function (e) {
+            var t = e.target;
+            if (!t.closest) return;
+            var btn = t.closest('[data-test-action]');
+            if (btn && !btn.disabled) {
+                if (btn.getAttribute('data-test-action') === 'drop') openDrop(btn); else pressTest(btn);
+                return;
+            }
+            var dc = t.closest('[data-drop-confirm]');
+            if (dc) { confirmDrop(dc.closest('[data-test-actions]')); return; }
+            var dx = t.closest('[data-drop-cancel]');
+            if (dx) { closeDrop(dx.closest('[data-test-actions]')); return; }
+            var ub = t.closest('[data-undo-button]');
+            if (ub) { undoDrop(ub.closest('[data-test-actions]')); return; }
+            var more = t.closest('[data-reason-more]');
+            if (more) {
+                var r = more.parentNode.querySelector('[data-reason-text]');
+                var open = r.classList.toggle('is-open');
+                more.setAttribute('aria-expanded', open ? 'true' : 'false');
+                more.textContent = open ? 'Less' : 'More';
+                return;
+            }
+            var rs = t.closest('[data-rseg]');
+            if (rs) { rseg = rs.getAttribute('data-rseg'); applyReplySeg(); return; }
+            if (t.closest('[data-rseg-show-all]')) { rseg = 'all'; applyReplySeg(); return; }
+            if (t.closest('[data-reply-close]')) { closeReply(true); return; }
+            var rr = t.closest('.cc-rt tbody tr');
+            if (rr) { openReply(rr); return; }
+            var seg = t.closest('[data-seg]');
+            if (seg) { segment = seg.getAttribute('data-seg'); applySegment(); return; }
+            if (t.closest('[data-seg-show-all]')) { segment = 'all'; applySegment(); return; }
+            if (t.closest('[data-drawer-close]')) { closeDrawer(true); return; }
+            var pencil = t.closest('[data-edit-target]');
+            if (pencil) {
+                var wrap = pencil.closest('.cc-tgt');
+                var box = $('.cc-tgt-edit', wrap);
+                $('[data-goal-target]', wrap).hidden = true;
+                pencil.hidden = true;
+                box.hidden = false;
+                var first = $('input', box);
+                first.focus();
+                first.select();
+                return;
+            }
+            var tr = t.closest('.cc-pt tbody tr');
+            if (tr) openDrawer(tr);
+        });
+        document.addEventListener('keydown', function (e) {
+            var di = e.target.closest && e.target.closest('[data-drop-reason]');
+            if (di) {
+                var dbox = di.closest('[data-test-actions]');
+                if (e.key === 'Enter') { e.preventDefault(); confirmDrop(dbox); }
+                if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeDrop(dbox); }
+                return;
+            }
+            var input = e.target.closest && e.target.closest('.cc-tgt-edit input');
+            if (!input) return;
+            if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
+            if (e.key === 'Escape') {
+                e.stopPropagation();
+                $$('input', input.closest('.cc-tgt-edit')).forEach(function (i) { i.value = i.getAttribute('data-orig'); });
+                input.blur();
+            }
+        }, true);
+        document.addEventListener('focusout', function (e) {
+            var box = e.target.closest && e.target.closest('.cc-tgt-edit');
+            if (!box) return;
+            setTimeout(function () { if (!box.contains(document.activeElement)) closeTargetEdit(box); }, 0);
+        });
+        document.addEventListener('change', function (e) {
+            var t = e.target;
+            var g = t.closest && t.closest('[data-goal-editor]');
+            if (g && t.closest('[data-measure]')) { sendGoal(g, t.closest('[data-measure]')); return; }
+            var ed = t.closest && t.closest('[data-stall-editor]');
+            if (!ed) return;
+            clearTimeout(timers.get(ed));
+            syncStall(ed);
+            sendStall(ed);
+        });
+        document.addEventListener('input', function (e) {
+            var ed = e.target.closest && e.target.closest('[data-stall-editor]');
+            if (!ed || e.target.name !== 'next_step') return;
+            clearTimeout(timers.get(ed));
+            stallStatus(ed, 'Typing', '');
+            timers.set(ed, setTimeout(function () { sendStall(ed); }, 800));
+        });
+
+        // ---- The live poll: keep what you opened
+        function detailKey(d, i) {
+            if (d.getAttribute('data-key')) return d.getAttribute('data-key');
+            var li = d.closest('[data-goal]');
+            if (li) return 'goal:' + li.getAttribute('data-goal');
+            var al = d.closest('[data-severity]');
+            if (al) return 'alert:' + (al.querySelector('.cc-alert-head') || {textContent: i}).textContent;
+            return 'd' + i;
+        }
+        function busy() {
+            var a = document.activeElement;
+            return inflight > 0 || $('[data-drop-box]:not([hidden])') || $('[data-undo]:not([hidden])')
+                || (a && a.closest && (a.closest('[data-stall-editor]') || a.closest('.cc-tgt-edit')));
+        }
+        document.body.addEventListener('htmx:beforeSwap', function (e) {
+            if (!e.detail.target || e.detail.target.id !== 'control-body') return;
+            if (busy()) { e.detail.shouldSwap = false; return; }
+            openKeys = [];
+            $$('#control-body details').forEach(function (d, i) { if (d.open) openKeys.push(detailKey(d, i)); });
+            var wrap = $('[data-pt-wrap]');
+            tableScroll = wrap ? wrap.scrollTop : 0;
+        });
+        document.body.addEventListener('htmx:afterSettle', function () {
+            if (openKeys) {
+                $$('#control-body details').forEach(function (d, i) { if (openKeys.indexOf(detailKey(d, i)) !== -1) d.open = true; });
+                openKeys = null;
+            }
+            var wrap = $('[data-pt-wrap]');
+            if (wrap) wrap.scrollTop = tableScroll;
+            applySegment();
+            refreshDrawer();
+            applyReplySeg();
+            refreshReply();
+            tick();
+            describe();
+        });
+
+        tick();
+        setInterval(tick, 30000);
+        describe();
+        applySegment();
+        applyReplySeg();
+    })();
+</script>

@@ -1,4 +1,4 @@
-"""The LinkedIn posts pages (the board, and the item page with its chat and Schedule button), the Tweets page, and the Show board."""
+"""The LinkedIn posts pages (the board, and the item page with its chat and Schedule button), the Tweets page, the Show board, and the Control center."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from apps.members.decorators import membership_permissions, require_permission
 from apps.members.models import WorkspaceMembership
 from apps.workspaces.models import Workspace
 
-from . import chat, edits, essays, ideas, posting_days, results, services, show, tweets
+from . import chat, control, edits, essays, ideas, posting_days, results, services, show, tweets
 from .models import IdeaOutput, ReviewItem, RevisionRequest, ShowCard, Tweet, content_type_label
 from .services import ReviewError
 
@@ -862,3 +862,101 @@ def show_move(request, workspace_id, card_id):
         "review/partials/show_card.html", {"workspace": workspace, "view": show.card_view(card)}, request=request
     )
     return JsonResponse({"ok": True, "card_id": str(card.id), "stage": card.stage, "card_html": html})
+
+
+# ---------------------------------------------------------------------------
+# Control center: the Mac's snapshot of marketing and sales, and the hub's own content counts. The owner changes stalls, goal targets, and tests here.
+# ---------------------------------------------------------------------------
+
+
+@login_required
+@require_permission("create_posts")
+@require_GET
+def control_page(request, workspace_id):
+    workspace = _workspace(request, workspace_id)
+    return render(request, "review/control.html", {**control.page_context(workspace), "tab": "overview"})
+
+
+@login_required
+@require_permission("create_posts")
+@require_GET
+def control_email_page(request, workspace_id):
+    """The Email tab of the Control center. It is read-only: nothing here sends, resumes, or approves."""
+    workspace = _workspace(request, workspace_id)
+    return render(request, "review/control.html", {**control.page_context(workspace), "tab": "email"})
+
+
+@login_required
+@require_permission("create_posts")
+@require_POST
+def control_stall(request, workspace_id):
+    """The inline editor on a prospect row saves here. The change waits as a request until the Mac applies it."""
+    workspace = _workspace(request, workspace_id)
+    try:
+        req = control.create_stall_request(workspace, request.user, request.POST)
+    except ReviewError as exc:
+        return JsonResponse({"ok": False, "error": str(exc)}, status=exc.status)
+    return JsonResponse(
+        {
+            "ok": True,
+            "id": str(req.id),
+            "status": req.status,
+            "note": "Saving to your Mac" if req.status == "pending" else "Saved",
+        }
+    )
+
+
+@login_required
+@require_permission("create_posts")
+@require_POST
+def control_goal_target(request, workspace_id):
+    """The Change target control on a goal row saves here. The change waits as a request until the Mac applies it."""
+    workspace = _workspace(request, workspace_id)
+    try:
+        req = control.create_goal_target_request(workspace, request.user, request.POST)
+    except ReviewError as exc:
+        return JsonResponse({"ok": False, "error": str(exc)}, status=exc.status)
+    if req is None:
+        return JsonResponse({"ok": True, "id": None, "status": "unchanged", "note": "No change"})
+    return JsonResponse({"ok": True, "id": str(req.id), "status": req.status, "note": "Saving to your Mac"})
+
+
+@login_required
+@require_permission("create_posts")
+@require_POST
+def control_test(request, workspace_id):
+    """Approve, Drop, and Keep on a test save here. The press waits as a request until the Mac applies it. Undo cancels a Drop that still waits."""
+    workspace = _workspace(request, workspace_id)
+    if request.POST.get("action") == "undo":
+        try:
+            control.cancel_test_drop(workspace, request.POST)
+        except ReviewError as exc:
+            return JsonResponse({"ok": False, "error": str(exc)}, status=exc.status)
+        return JsonResponse({"ok": True, "id": None, "status": "cancelled", "note": "Drop undone"})
+    try:
+        req = control.create_test_request(workspace, request.user, request.POST)
+    except ReviewError as exc:
+        return JsonResponse({"ok": False, "error": str(exc)}, status=exc.status)
+    return JsonResponse({"ok": True, "id": str(req.id), "status": req.status, "note": "Saving to your Mac"})
+
+
+@login_required
+@require_permission("create_posts")
+@require_GET
+def control_live(request, workspace_id):
+    """HTMX poll target for the Control center. Answers 204 until a snapshot arrives, the snapshot turns stale, or Content changes."""
+    workspace = _workspace(request, workspace_id)
+    if request.GET.get("since") == control.state_token(workspace):
+        return HttpResponse(status=204)
+    return render(request, "review/partials/control_body.html", {**control.page_context(workspace), "tab": "overview"})
+
+
+@login_required
+@require_permission("create_posts")
+@require_GET
+def control_email_live(request, workspace_id):
+    """HTMX poll target for the Email tab. It answers 204 until the snapshot changes, and swaps only the Email tab."""
+    workspace = _workspace(request, workspace_id)
+    if request.GET.get("since") == control.state_token(workspace):
+        return HttpResponse(status=204)
+    return render(request, "review/partials/control_body.html", {**control.page_context(workspace), "tab": "email"})

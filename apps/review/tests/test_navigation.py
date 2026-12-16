@@ -33,6 +33,7 @@ from apps.workspaces.models import Workspace
 
 NAV = re.compile(r'data-nav="([a-z-]+)"')
 PLANNED_ORDER = [
+    "control",
     "scheduled",
     "founder-thoughts",
     "essays",
