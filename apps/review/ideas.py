@@ -346,13 +346,28 @@ def _piece_of(idea, fmt: str):
     return essay, piece
 
 
-def unit_status(idea, fmt: str) -> str | None:
-    """The status of the idea's work in one type, or ``None`` when it has none. An output comes first."""
+_FINISH_RANK = {OUT.FAILED: 0, OUT.QUEUED: 0, OUT.WRITING: 1, OUT.WRITTEN: 2}
+
+
+def unit_statuses(idea, fmt: str) -> list[str]:
+    """The status of each piece of work the idea has in one type: its own output, and the introduction piece of
+    its essay. A type can have both, for example a tweet that became an essay, which has a tweet that introduces it."""
+    found = []
     out = _output_of(idea, fmt)
     if out is not None:
-        return out.status
+        found.append(out.status)
     essay, piece = _piece_of(idea, fmt)
-    return piece_status(essay, piece) if essay is not None else None
+    status = piece_status(essay, piece) if essay is not None else None
+    if status is not None:
+        found.append(status)
+    return found
+
+
+def unit_status(idea, fmt: str) -> str | None:
+    """The status of the idea's work in one type, or ``None`` when it has none. With two pieces of work, the least
+    finished one decides: failed or queued, then writing, then written."""
+    found = unit_statuses(idea, fmt)
+    return min(found, key=_FINISH_RANK.__getitem__) if found else None
 
 
 def has_work(idea) -> bool:
@@ -835,8 +850,7 @@ def cancel_queued(idea, formats=None) -> int:
             cancelled += 1
         fresh = Idea.objects.prefetch_related("outputs", "essays__piece_jobs").get(id=idea.id)
         for fmt in formats:
-            if _output_of(fresh, fmt) is None:
-                cancelled += _cancel_piece(fresh, fmt)
+            cancelled += _cancel_piece(fresh, fmt)
     return cancelled
 
 
@@ -1219,7 +1233,7 @@ def retry(idea, fmt: str, user, page_path: str = "") -> list[IdeaOutput]:
     if failed is None:
         fresh = Idea.objects.prefetch_related("outputs", "essays__piece_jobs").get(id=idea.id)
         essay, piece = _piece_of(fresh, fmt)
-        if essay is not None and _output_of(fresh, fmt) is None and piece_status(essay, piece) == OUT.FAILED:
+        if essay is not None and piece_status(essay, piece) == OUT.FAILED:
             from . import essays
 
             essays.retry_piece(essay, piece, user)
@@ -1331,7 +1345,7 @@ def produce_options(idea, *, via_essay: bool = False) -> list[dict]:
     for f in FORMATS:
         if via_essay:
             essay, piece = _piece_of(idea, f)
-            if essay is None or _output_of(idea, f) is not None or piece_status(essay, piece) is not None:
+            if essay is None or piece_status(essay, piece) is not None:
                 continue
             out.append({"key": f, "label": f"Produce {_PRODUCE_WORDS[f]}", "enabled": True, "note": "", "piece": piece})
             continue
@@ -1600,13 +1614,13 @@ def _output_link(out: IdeaOutput, workspace_id) -> str:
     return ""
 
 
-def _piece_line(idea, essay: Essay, fmt: str) -> dict | None:
+def _piece_line(idea, essay: Essay, fmt: str, apart: bool = False) -> dict | None:
     """The card's line for an essay's introduction piece, when the type has no output of its own."""
     piece = PIECE_OF[fmt]
     status = piece_status(essay, piece)
     if status is None:
         return None
-    label = FORMAT_LABELS[fmt]
+    label = FORMAT_LABELS[fmt] + (" that introduces the essay" if apart else "")
     view = {"format": fmt, "label": label, "status": status, "piece": piece}
     if status == OUT.WRITTEN:
         post_id, tweet_id = essay.intro_post_id, essay.intro_tweet_id
@@ -1679,9 +1693,10 @@ def card_view(idea, pipeline: str | None = None) -> dict:
         else:
             view.update(text="Queued. Your Mac starts it within a minute when it's on.")
         outputs.append(view)
-    if not outputs and pipeline in PIECE_OF:
+    if pipeline in PIECE_OF:
+        # The essay's introduction piece is a second line when the idea also has its own output of this type.
         essay = _live_essay(idea)
-        line = _piece_line(idea, essay, pipeline) if essay is not None else None
+        line = _piece_line(idea, essay, pipeline, apart=bool(outputs)) if essay is not None else None
         if line is not None:
             outputs.append(line)
     # A card in Written offers the types not yet produced: from an essay, its introduction pieces.

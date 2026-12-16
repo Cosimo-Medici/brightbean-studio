@@ -138,14 +138,70 @@ class TestProduce:
         owner_client.post(_essay_url(workspace, essay, "piece"), {"piece": "tweet"})
         assert EssayPieceJob.objects.filter(essay=essay, piece="tweet").count() == 1
 
-    def test_a_post_the_idea_already_has_is_never_replaced_by_the_essay_piece(
+    def test_a_tweet_becomes_an_essay_and_the_essay_gets_a_second_tweet_beside_the_first(
+        self, api, owner_client, workspace, linkedin
+    ):
+        from apps.review.models import Tweet
+
+        from .test_essays import PH
+        from .test_shared_argument import _write_tweet
+
+        idea_id = _ideas(api, "2026-12-08-am", [_daily(1)], "daily")[0]["id"]
+        _move(owner_client, workspace, idea_id, "Write these")
+        _write_tweet(api, _claim(api, kinds=["write"]), written_from="research")
+        first = Tweet.objects.get()
+        first_text = first.text
+        assert _produce(owner_client, workspace, idea_id, "essay").status_code == 200
+        essay, _, _ = _write_essay(api, linkedin, workspace, idea_id, bare=True)
+        # Produce a tweet from the essay although the idea has its own tweet.
+        page = owner_client.get(_essay_url(workspace, essay)).content.decode()
+        assert "Produce tweet" in page
+        r = owner_client.post(_essay_url(workspace, essay, "piece"), {"piece": "tweet"})
+        assert r.status_code == 302
+        job = EssayPieceJob.objects.get(essay=essay, piece="tweet")
+        assert job.status == "queued"
+        # The tweet board shows both lines on one card, and the column follows the least finished work.
+        idea = _fresh(idea_id)
+        assert ideas.board_column(idea, "tweet") == "Write these"
+        html = _board(owner_client, workspace, "tweet")
+        assert html.count("Open the tweet") == 1 and "Tweet that introduces the essay:" in html
+        # Discard there cancels only work that hasn't started: the first tweet stays.
+        _move_on(owner_client, workspace, idea_id, "Discarded", "tweet")
+        assert Tweet.objects.filter(id=first.id).exists()
+        assert not EssayPieceJob.objects.filter(essay=essay, piece="tweet", status="queued").exists()
+        # Produce it again and take it through to written.
+        owner_client.post(_essay_url(workspace, essay, "piece"), {"piece": "tweet"})
+        claimed = _claim(api, kinds=["piece"])
+        url = f"/api/v1/review/essays/{essay.id}/pieces/{claimed['job']['id']}/written"
+        written = _post_json(
+            api,
+            url,
+            {"claim_token": claimed["job"]["claim_token"], "tweet": {"text": f"The floor protects Amazon. {PH}"}},
+        )
+        assert written.status_code == 200, written.content
+        essay.refresh_from_db()
+        second = Tweet.objects.get(id=essay.intro_tweet_id)
+        assert second.id != first.id and Tweet.objects.count() == 2
+        first.refresh_from_db()
+        assert first.text == first_text
+        idea = _fresh(idea_id)
+        assert ideas.unit_statuses(idea, "tweet") == ["written", "written"]
+        assert ideas.board_column(idea, "tweet") in ("Written", "Discarded")
+        html = _board(owner_client, workspace, "tweet")
+        assert html.count("Open the tweet") == 2
+        assert f"#tweet-{first.id}" in html and f"#tweet-{second.id}" in html
+
+    def test_a_post_the_idea_already_has_is_not_replaced_by_the_essay_post(
         self, api, owner_client, workspace, linkedin
     ):
         idea_id = _essay_idea(api, owner_client, workspace)
         IdeaOutput.objects.create(workspace=workspace, idea_id=idea_id, format="linkedin", status="written")
         essay, _, _ = _write_essay(api, linkedin, workspace, idea_id, bare=True)
-        r = owner_client.post(_essay_url(workspace, essay, "piece"), {"piece": "post"})
-        assert r.status_code == 302 and not EssayPieceJob.objects.filter(essay=essay, piece="post").exists()
+        assert owner_client.post(_essay_url(workspace, essay, "piece"), {"piece": "post"}).status_code == 302
+        assert EssayPieceJob.objects.filter(essay=essay, piece="post").count() == 1
+        assert IdeaOutput.objects.get(idea_id=idea_id, format="linkedin").status == "written"
+        assert ideas.unit_statuses(_fresh(idea_id), "linkedin") == ["written", "queued"]
+        assert ideas.board_column(_fresh(idea_id), "linkedin") == "Write these"
 
 
 @pytest.mark.django_db
@@ -267,3 +323,40 @@ def test_an_essay_row_exists_only_for_its_own_idea(api, owner_client, workspace,
     _write_essay(api, linkedin, workspace, idea_id)
     assert Essay.objects.filter(idea_id=idea_id).count() == 1
     assert not WorkspaceChatRequest.objects.filter(idea_id=idea_id, status="queued").exists()
+
+
+@pytest.mark.django_db
+class TestTheMediaUploadKeepsItsGuards:
+    """``idea_upload_media`` needs a signed-in member with create_posts, and takes POST only (EXE-328)."""
+
+    def _file(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        from .test_essays import PNG
+
+        return SimpleUploadedFile("a.png", PNG, content_type="image/png")
+
+    def test_an_anonymous_post_a_viewer_and_a_get_are_refused_and_store_nothing(self, owner_client, workspace):
+        from django.test import Client
+        from django.utils import timezone
+
+        from apps.accounts.models import User
+        from apps.media_library.models import MediaAsset
+        from apps.members.models import OrgMembership, WorkspaceMembership
+
+        url = reverse("composer:idea_upload_media", kwargs={"workspace_id": workspace.id})
+        before = MediaAsset.objects.count()
+        anon = Client().post(url, {"file": self._file()})
+        assert anon.status_code in (301, 302, 401, 403) and "login" in anon.get("Location", "login")
+        viewer = User.objects.create_user(
+            email="viewer@example.com", password="x-pass-123", name="V", tos_accepted_at=timezone.now()
+        )
+        OrgMembership.objects.filter(user=viewer).delete()
+        OrgMembership.objects.create(user=viewer, organization=workspace.organization, org_role="member")
+        WorkspaceMembership.objects.filter(user=viewer).delete()
+        WorkspaceMembership.objects.create(user=viewer, workspace=workspace, workspace_role="viewer")
+        client = Client()
+        client.force_login(viewer)
+        assert client.post(url, {"file": self._file()}).status_code == 403
+        assert owner_client.get(url).status_code == 405
+        assert MediaAsset.objects.count() == before

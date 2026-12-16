@@ -538,25 +538,15 @@ def produce_options(essay: Essay) -> list[dict]:
     return [
         {"piece": piece, "label": f"Produce {PIECE_WORDS[piece]}"}
         for piece in PIECES
-        if piece_state(essay, piece) is None and not _produced_apart(essay, piece)
+        if piece_state(essay, piece) is None
     ]
-
-
-def _produced_apart(essay: Essay, piece: str) -> bool:
-    """True when the idea already has a LinkedIn output or a tweet output of its own: Produce leaves it as it is."""
-    from . import ideas
-
-    if essay.idea_id is None:
-        return False
-    return IdeaOutput.objects.filter(idea_id=essay.idea_id, format=ideas.FORMAT_OF_PIECE[piece]).exists()
 
 
 def retry_piece(essay: Essay, piece: str, user=None) -> EssayPieceJob:
     """Queue writing one introduction piece: "Produce LinkedIn post", "Produce tweet", or Try again after a failure.
 
     The Mac reuses the saved essay and cartoon. A piece never requested is queued as it is for the first time. A
-    second press while one is queued returns the same job. A piece already written, or an idea that already has
-    a post or a tweet of its own, stays as it is (EXE-328).
+    second press while one is queued returns the same job. A piece already written stays as it is. An idea's own post or tweet is never replaced or changed (EXE-328).
     """
     if piece not in PIECES:
         raise ReviewError('Name the piece as "post" or "tweet".')
@@ -566,12 +556,6 @@ def retry_piece(essay: Essay, piece: str, user=None) -> EssayPieceJob:
             raise ReviewError("This essay is discarded.", status=409)
         if piece_written_already(essay, piece):
             raise ReviewError(f"The {PIECE_WORDS[piece]} that introduces this essay is written.", status=409)
-        if _produced_apart(essay, piece):
-            raise ReviewError(
-                f"This idea already has its own {PIECE_WORDS[piece]}. Producing one from the essay leaves it as it is, "
-                "so none is added.",
-                status=409,
-            )
         job = open_piece_job(essay, piece)
         if job is None:
             job = EssayPieceJob.objects.create(

@@ -27,8 +27,6 @@
                     <span class="autosave-status" data-autosave-status role="status" aria-live="polite"></span>
                     <button type="button" class="review-btn danger" data-discard
                             hx-post="{% url 'review:tweet_action' workspace_id=workspace.id tweet_id=t.id action='discard' %}" hx-target="#tweet-{{ t.id }}" hx-swap="outerHTML">Discard</button>
-                    {% with tid=t.id|stringformat:"s" %}{% url 'review:tweets' workspace_id=workspace.id as produce_back_url %}
-                    {% include "review/partials/idea_produce.html" with mode="buttons" back=produce_back_url|add:"#tweet-"|add:tid %}{% endwith %}
                     {# A tweet that introduces an essay with no address yet: its state and Schedule on a row of their own, so the panel opens rightward (EXE-282 phase 7). #}
                     {% if essay_held %}<div class="tweet-hold flex w-full flex-wrap items-center gap-3">
                     <span class="text-sm font-semibold text-stone-700" data-held>{% if intro_scheduled %}Scheduled: waits for the essay's address{% else %}Not scheduled{% endif %}</span>
@@ -83,7 +81,7 @@
                 </div>
             </form>
             {% with tid=t.id|stringformat:"s" %}{% url 'review:tweets' workspace_id=workspace.id as produce_back_url %}
-            {% include "review/partials/idea_produce.html" with mode="forms" back=produce_back_url|add:"#tweet-"|add:tid %}{% endwith %}
+            {% include "review/partials/idea_produce.html" with mode="row" back=produce_back_url|add:"#tweet-"|add:tid %}{% endwith %}
             {% if has_image %}
             <figure class="tweet-picture{% if not t.image_on %} off{% endif %}" data-picture>
                 <img src="{% url 'review:tweet_image' workspace_id=workspace.id tweet_id=t.id %}?v={{ image_version }}" alt="{{ image_alt }}" loading="lazy">
@@ -106,7 +104,7 @@
                         hx-post="{% url 'review:tweet_action' workspace_id=workspace.id tweet_id=t.id action='restore' %}" hx-target="#tweet-{{ t.id }}" hx-swap="outerHTML">Bring back</button>{% endif %}
                 {% elif t.status == "failed" %}<p class="tweet-note error">Not posted. {{ t.failure_reason }}</p>
                 {% endif %}
-                {% if t.status != "discarded" %}<div class="mt-2 flex flex-wrap gap-2">{% with tid=t.id|stringformat:"s" %}{% url 'review:tweets' workspace_id=workspace.id as produce_back_url %}{% include "review/partials/idea_produce.html" with mode="inline" back=produce_back_url|add:"#tweet-"|add:tid %}{% endwith %}</div>{% endif %}
+                {% if t.status != "discarded" %}{% with tid=t.id|stringformat:"s" %}{% url 'review:tweets' workspace_id=workspace.id as produce_back_url %}{% include "review/partials/idea_produce.html" with mode="row" back=produce_back_url|add:"#tweet-"|add:tid %}{% endwith %}{% endif %}
                 {% if t.status == "approved" and can_review %}<button type="button" class="mt-2 review-btn danger" data-discard
                         hx-post="{% url 'review:tweet_action' workspace_id=workspace.id tweet_id=t.id action='discard' %}" hx-target="#tweet-{{ t.id }}" hx-swap="outerHTML">Stop and discard</button>{% endif %}
             </div>

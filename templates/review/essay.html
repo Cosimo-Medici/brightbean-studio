@@ -24,7 +24,8 @@
             </div>
 
             {# The Schedule panel: the next open Wednesday, or a day and time. Change time and Unschedule once scheduled. #}
-            <div id="review-actions" class="ml-auto flex flex-wrap items-center justify-end gap-3" data-essay-actions>
+            <div id="review-actions" class="ml-auto flex flex-col items-end gap-1" data-essay-actions>
+                <div class="flex flex-wrap items-center justify-end gap-3" data-primary-actions>
                 {% if can_review and state == "review" %}
                 {% url 'review:essay_action' workspace_id=workspace.id essay_id=e.id action='schedule' as schedule_url %}
                 {% include "review/partials/schedule_panel.html" with label="Schedule" action_url=schedule_url %}
@@ -45,14 +46,22 @@
                 {% elif state == "published" %}
                 <p class="text-sm font-semibold text-stone-700" data-published>Published{% if e.substack_url %} at <a class="review-link text-sm" href="{{ e.substack_url }}" target="_blank" rel="noopener noreferrer">its Substack page</a>{% endif %}{% if e.medium_url %} and <a class="review-link text-sm" href="{{ e.medium_url }}" target="_blank" rel="noopener noreferrer">its Medium page</a>{% endif %}.</p>
                 {% endif %}
-                {# Also produce: the LinkedIn post and the tweet that introduce the essay. They stay after scheduling and publishing. #}
-                {% for opt in produce %}
-                <form method="post" action="{% url 'review:essay_action' workspace_id=workspace.id essay_id=e.id action='piece' %}" data-produce="{{ opt.piece }}">
-                    {% csrf_token %}
-                    <input type="hidden" name="piece" value="{{ opt.piece }}">
-                    <button type="submit" class="review-btn" data-produce-button>{{ opt.label }}</button>
-                </form>
-                {% endfor %}
+                </div>
+                {# Also produce: the LinkedIn post and the tweet that introduce the essay, on a row of their own below Schedule. They stay after scheduling and publishing. #}
+                {% if produce and can_review %}
+                <div class="idea-produce-row mt-3 flex flex-col gap-1" data-produce-row>
+                    <span class="text-[11px] font-semibold uppercase tracking-wide text-stone-500">Also produce</span>
+                    <div class="flex flex-wrap items-center gap-2">
+                        {% for opt in produce %}
+                        <form method="post" action="{% url 'review:essay_action' workspace_id=workspace.id essay_id=e.id action='piece' %}" class="inline-flex" data-produce="{{ opt.piece }}">
+                            {% csrf_token %}
+                            <input type="hidden" name="piece" value="{{ opt.piece }}">
+                            <button type="submit" class="review-btn" data-produce-button>{{ opt.label }}</button>
+                        </form>
+                        {% endfor %}
+                    </div>
+                </div>
+                {% endif %}
             </div>
         </div>
 

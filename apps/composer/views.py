@@ -631,6 +631,9 @@ def ideas_board_page(request, workspace_id, pipeline):
     return render(request, "composer/create_landing.html", context)
 
 
+@login_required
+@require_permission("create_posts")
+@require_POST
 def idea_upload_media(request, workspace_id):
     """Upload media for Idea modals and return an asset id for reliable save binding."""
     workspace = _get_workspace(request, workspace_id)
