@@ -61,10 +61,11 @@ class TestTheEssayArrivesWithAPieceMissing:
         row = page.split("data-intro-missing")[1].split("</li>")[0]
         assert "Tweet:" in row and f"not written. {REASON}" in row and "data-piece-retry" in row
         assert "Open the LinkedIn post" in page
-        # The Written card on the Ideas board shows the same line with Try again.
-        board = html_lib.unescape(_board(owner_client, workspace))
-        card = board.split('data-format="essay-tweet"')[1].split("</li>")[0]
-        assert "Tweet:" in card and f"not written. {REASON}" in card and "data-piece-retry" in card
+        # The tweet board shows the same line with Try again, and says the idea comes from the essay.
+        board = html_lib.unescape(_board(owner_client, workspace, "tweet"))
+        assert "From the essay" in board
+        card = board.split('data-format="tweet"')[1].split("</li>")[0]
+        assert "Tweet:" in card and f"Not written: {REASON}" in card and "data-piece-retry" in card
         # The chat's essay list names the missing piece.
         listed = api.get("/api/v1/review/essays").json()["essays"]
         assert [e["missing_pieces"] for e in listed if e["id"] == str(essay.id)] == [{"tweet": REASON}]
@@ -102,11 +103,12 @@ class TestTheEssayArrivesWithAPieceMissing:
         body["missing"] = [{"piece": "cartoon", "reason": "x"}]
         r = _post_json(api, f"/api/v1/review/outputs/{job['output']['id']}/essay", body)
         assert r.status_code == 422 and '"post" or "tweet"' in r.json()["detail"]
-        # Without the missing field, a missing tweet is refused as before.
+        # Without the missing field, a tweet that isn't sent was never requested: the essay is accepted (EXE-328).
         body.pop("missing")
         r = _post_json(api, f"/api/v1/review/outputs/{job['output']['id']}/essay", body)
-        assert r.status_code == 422
-        assert not Essay.objects.exists()
+        assert r.status_code == 200, r.content
+        essay = Essay.objects.get()
+        assert (essay.intro_post_id, essay.intro_tweet_id, essay.missing_pieces) == (None, None, None)
 
 
 @pytest.mark.django_db

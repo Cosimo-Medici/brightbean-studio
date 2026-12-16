@@ -15,6 +15,7 @@ import importlib
 
 import pytest
 from django.apps import apps as django_apps
+from django.http import HttpResponse
 from django.urls import reverse
 from django.utils import timezone
 
@@ -93,16 +94,33 @@ def _move(owner_client, workspace, idea_id, column):
 
 
 def _formats(owner_client, workspace, idea_id, formats):
-    url = reverse("composer:idea_formats", kwargs={"workspace_id": workspace.id, "idea_id": idea_id})
-    return owner_client.post(url, {"formats": formats}, HTTP_HX_REQUEST="true")
+    """Give the idea the pipeline of the one type named, through the editor's Type select (EXE-328)."""
+    assert len(formats) == 1, "A drag on a board picks one type. Name more through the chat."
+    url = reverse("composer:idea_edit", kwargs={"workspace_id": workspace.id, "idea_id": idea_id})
+    idea = Idea.objects.get(id=idea_id)
+    response = owner_client.post(url, {"title": idea.title, "type": formats[0]}, HTTP_HX_REQUEST="true")
+    assert response.status_code == 204, response.content
+    return HttpResponse(status=200)
+
+
+def _chat_move(owner_client, api, workspace, idea_id, message, formats=None, column="Write these"):
+    """The chat's pick: "write 3 as a tweet and a post" names the types (EXE-328)."""
+    request_id = _chat_request(owner_client, api, workspace, message)
+    body = {"request_id": request_id, "column": column, **({"formats": formats} if formats else {})}
+    r = _post_json(api, f"/api/v1/review/chat/ideas/{idea_id}/move", body)
+    assert r.status_code == 200, r.content
+    return r.json()
 
 
 def _column(idea_id):
     return Idea.objects.select_related("group").get(id=idea_id).group.name
 
 
-def _board(owner_client, workspace):
-    return owner_client.get(reverse("composer:idea_board", kwargs={"workspace_id": workspace.id})).content.decode()
+def _board(owner_client, workspace, pipeline=None):
+    """One type's board, or all three boards one after another when no type is named (EXE-328)."""
+    pipelines = [pipeline] if pipeline else list(ideas.PIPELINES)
+    url = reverse("composer:idea_board", kwargs={"workspace_id": workspace.id})
+    return "\n".join(owner_client.get(url, {"pipeline": p}).content.decode() for p in pipelines)
 
 
 def _claim(api, **body):
@@ -140,42 +158,53 @@ class TestOneRecordShape:
         assert first.expires_on == dt.date(2026, 12, 10)
         # The record keeps what both writers need.
         assert first.research["reasoning"].startswith("Two buyers") and first.research["surprise_url"].endswith("10q")
-        assert daily[1]["formats"] == ["linkedin", "tweet"] and daily[1]["origin"] == "daily"
+        # Two suggested formats, so the daily default decides the home pipeline: a tweet.
+        assert daily[1]["formats"] == ["tweet"] and daily[1]["pipeline"] == "tweet" and daily[1]["origin"] == "daily"
         # A daily idea with no kind gets no kind line or tag.
         assert "Kind:" not in cards[0].description and cards[0].tags == ["Nvidia"]
 
-    def test_the_daily_message_is_one_line_per_idea_with_the_formats_in_words(self, api, workspace):
-        _ideas(api, "2026-12-08-am", [_daily(1), _daily(2, suggested_formats=["linkedin", "tweet"])], "daily")
+    def test_the_daily_message_is_one_line_per_idea_with_its_type(self, api, workspace):
+        _ideas(
+            api,
+            "2026-12-08-am",
+            [_daily(1), _daily(2, suggested_formats=["linkedin"]), _daily(3, pipeline="essay")],
+            "daily",
+        )
         body = WorkspaceChatMessage.objects.get(workspace=workspace).body
         lines = body.split("\n")
-        assert lines[0] == "2 ideas from the morning research on 8 December, at the top of Ideas:"
-        assert lines[1] == "1. Nvidia story 1 (fits a tweet)"
-        assert lines[2] == "2. Nvidia story 2 (fits a post and a tweet)"
-        assert len(lines) == 4
+        assert lines[0] == "3 ideas from the morning research on 8 December, at the top of their Ideas boards:"
+        assert lines[1] == "1. Nvidia story 1 (Tweet)"
+        assert lines[2] == "2. Nvidia story 2 (LinkedIn post)"
+        assert lines[3] == "3. Nvidia story 3 (Essay)"
+        assert "write 2" in lines[4] and "Write these on its board" in lines[4]
+        assert len(lines) == 5
 
-    def test_the_sunday_message_says_the_suggested_formats_in_words(self, api, workspace):
+    def test_the_sunday_message_names_each_ideas_type_and_numbers_them(self, api, workspace):
         _ideas(
             api,
             "2026-12-07",
-            [_weekly(1, suggested_formats=["essay", "linkedin", "tweet"], formats_reason="Several linked parts.")],
+            [_weekly(1, suggested_formats=["essay"]), _weekly(2, suggested_formats=["essay", "linkedin", "tweet"])],
             "weekly",
         )
         body = WorkspaceChatMessage.objects.get(workspace=workspace).body
-        assert "\nFits an essay, a post, and a tweet.\n" in body or body.split("\n\n")[1].endswith(
-            "Fits an essay, a post, and a tweet."
-        )
-        row = ReviewIdea.objects.get(workspace=workspace)
-        # An essay suggestion is stored, and not selected until essays arrive.
-        assert row.suggested_formats == ["essay", "linkedin", "tweet"] and row.formats == ["linkedin", "tweet"]
+        assert body.startswith("2 ideas for the week of 2026-12-07 are at the top of their Ideas boards.")
+        assert "1. Anthropic story 1, December 2026 (Essay)" in body
+        assert "2. Anthropic story 2, December 2026 (LinkedIn post)" in body
+        assert "Fits" not in body and "tick" not in body.lower()
+        rows = {r.number: r for r in ReviewIdea.objects.filter(workspace=workspace)}
+        # The suggestion is stored as the research gave it. It no longer decides what a pick writes.
+        assert rows[2].suggested_formats == ["essay", "linkedin", "tweet"] and rows[2].pipeline == "linkedin"
+        assert rows[1].pipeline == "essay"
 
     def test_an_older_mac_with_no_formats_gets_a_sunday_linkedin_idea_and_an_unknown_format_is_refused(
         self, api, workspace
     ):
         old = _ideas(api, "2026-12-07", [_weekly(1)])
-        assert (old[0]["origin"], old[0]["suggested_formats"], old[0]["formats"]) == (
+        assert (old[0]["origin"], old[0]["suggested_formats"], old[0]["formats"], old[0]["pipeline"]) == (
             "weekly",
             ["linkedin"],
             ["linkedin"],
+            "linkedin",
         )
         bad = _post_json(
             api, "/api/v1/review/ideas", {"batch": "2026-12-14", "ideas": [_weekly(2, suggested_formats=["video"])]}
@@ -200,124 +229,139 @@ class TestOneRecordShape:
 
 
 @pytest.mark.django_db
-class TestToggles:
-    def test_a_toggle_saves_without_a_reload_and_the_card_shows_it(self, api, owner_client, workspace):
-        idea_id = _ideas(api, "2026-12-07", [_weekly(1)])[0]["id"]
-        r = _formats(owner_client, workspace, idea_id, ["linkedin", "tweet"])
-        assert r.status_code == 200
-        html = r.content.decode()
-        assert html.startswith('<div class="idea-card') and 'value="tweet"' in html
-        assert ReviewIdea.objects.get(idea_id=idea_id).formats == ["linkedin", "tweet"]
-        # The essay toggle is there and unticked (phase 7).
-        essay_input = html.split('value="essay"')[1].split(">")[0]
-        assert "disabled" not in essay_input and "checked" not in essay_input
-
-    def test_the_suggestion_and_its_reason_show_on_the_card(self, api, owner_client, workspace):
+class TestTheCardAndItsType:
+    def test_a_card_has_no_format_toggles_suggestion_or_lock_note(self, api, owner_client, workspace):
         _ideas(api, "2026-12-08-am", [_daily(1, suggested_formats=["linkedin", "tweet"])], "daily")
-        html = _board(owner_client, workspace)
-        assert "Research suggests a post and a tweet." in html and "One sharp fact and a short take." in html
-        assert "Daily research" in html
+        html = _board(owner_client, workspace, "tweet")
+        assert "Daily research" in html and "Nvidia story 1" in html
+        for gone in (
+            "Write as",
+            "Research suggests",
+            "idea-formats",
+            'name="formats"',
+            "introduce the essay",
+            "Tick a format",
+        ):
+            assert gone not in html
 
-    def test_a_card_the_owner_typed_gets_formats_the_first_time_they_change(self, owner_client, workspace):
+    def test_the_type_select_moves_an_unwritten_idea_to_another_board(self, api, owner_client, workspace):
+        idea_id = _ideas(api, "2026-12-07", [_weekly(1)])[0]["id"]
+        assert "Anthropic story 1" in _board(owner_client, workspace, "linkedin")
+        assert "Anthropic story 1" not in _board(owner_client, workspace, "tweet")
+        url = reverse("composer:idea_edit", kwargs={"workspace_id": workspace.id, "idea_id": idea_id})
+        r = owner_client.post(
+            url, {"title": "Anthropic story 1", "type": "tweet", "pipeline": "linkedin"}, HTTP_ACCEPT="application/json"
+        )
+        assert r.status_code == 200 and r.json()["removed"] is True and r.json()["group_id"] == ""
+        assert ideas.pipeline_of(Idea.objects.get(id=idea_id)) == "tweet"
+        assert "Anthropic story 1" in _board(owner_client, workspace, "tweet")
+        assert "Anthropic story 1" not in _board(owner_client, workspace, "linkedin")
+
+    def test_the_editor_offers_the_type_only_for_an_idea_with_no_work(self, api, owner_client, workspace):
+        idea_id = _ideas(api, "2026-12-07", [_weekly(1)])[0]["id"]
+        assert 'data-home="linkedin"' in _board(owner_client, workspace, "linkedin")
+        _move(owner_client, workspace, idea_id, "Write these")
+        url = reverse("composer:idea_edit", kwargs={"workspace_id": workspace.id, "idea_id": idea_id})
+        r = owner_client.post(url, {"title": "x", "type": "tweet"}, HTTP_HX_REQUEST="true")
+        assert r.status_code == 409 and "keeps its type" in r.content.decode()
+        assert ideas.pipeline_of(Idea.objects.get(id=idea_id)) == "linkedin"
+
+    def test_a_card_the_owner_typed_belongs_to_the_board_it_was_made_on(self, owner_client, workspace):
+        url = reverse("composer:idea_create", kwargs={"workspace_id": workspace.id})
+        group = ideas.ensure_columns(workspace)["Ideas"]
+        r = owner_client.post(
+            url,
+            {"title": "Buffett's last letter", "group": str(group.id), "pipeline": "tweet"},
+            HTTP_ACCEPT="application/json",
+        )
+        assert r.status_code == 200 and r.json()["group_id"] == str(group.id)
+        idea = Idea.objects.get(title="Buffett's last letter")
+        row = ReviewIdea.objects.get(idea=idea)
+        assert (row.origin, row.pipeline, row.formats) == ("owner", "tweet", ["tweet"])
+        assert "Buffett&#x27;s last letter" in _board(owner_client, workspace, "tweet") or "Buffett" in _board(
+            owner_client, workspace, "tweet"
+        )
+        assert "Buffett" not in _board(owner_client, workspace, "linkedin")
+
+    def test_a_card_the_owner_typed_gets_a_row_the_first_time_its_type_changes(self, owner_client, workspace):
         group = ideas.ensure_columns(workspace)["Ideas"]
         idea = Idea.objects.create(workspace=workspace, group=group, title="Buffett's last letter")
+        assert ideas.pipeline_of(idea) == "linkedin"
         assert _formats(owner_client, workspace, idea.id, ["tweet"]).status_code == 200
         row = ReviewIdea.objects.get(idea=idea)
-        assert (row.origin, row.formats, row.source_id) == ("owner", ["tweet"], f"card:{idea.id}")
+        assert (row.origin, row.formats, row.pipeline, row.source_id) == (
+            "owner",
+            ["tweet"],
+            "tweet",
+            f"card:{idea.id}",
+        )
 
 
 @pytest.mark.django_db
-class TestNoFormatBlock:
-    def test_a_card_with_no_format_stays_in_ideas_and_says_why(self, api, owner_client, workspace):
-        idea_id = _ideas(api, "2026-12-07", [_weekly(1)])[0]["id"]
-        _formats(owner_client, workspace, idea_id, [])
-        r = _move(owner_client, workspace, idea_id, "Write these")
-        assert r.status_code == 200
-        body = r.json()
-        assert body["blocked"] == ideas.NO_FORMAT
-        assert _column(idea_id) == "Ideas"
-        assert body["group_id"] == str(IdeaGroup.objects.get(workspace=workspace, name="Ideas").id)
-        assert ideas.NO_FORMAT in body["card_html"] and 'data-no-format="true"' in body["card_html"]
-        assert not WorkspaceChatRequest.objects.filter(workspace=workspace).exists()
-        assert not IdeaOutput.objects.filter(workspace=workspace).exists()
+class TestADragWritesTheBoardsType:
+    def test_a_drag_queues_only_the_boards_type_and_a_second_drop_queues_nothing(self, api, owner_client, workspace):
+        idea_id = _ideas(api, "2026-12-07", [_weekly(1, suggested_formats=["linkedin", "tweet"])])[0]["id"]
+        assert _move(owner_client, workspace, idea_id, "Write these").json()["blocked"] == ""
+        assert [o.format for o in IdeaOutput.objects.filter(idea_id=idea_id)] == ["linkedin"]
+        _move(owner_client, workspace, idea_id, "Write these")
+        assert IdeaOutput.objects.filter(idea_id=idea_id).count() == 1
+        assert WorkspaceChatRequest.objects.filter(workspace=workspace).count() == 1
 
-    def test_the_chat_cant_write_a_card_with_no_format(self, api, owner_client, workspace):
-        idea_id = _ideas(api, "2026-12-07", [_weekly(1)])[0]["id"]
-        _formats(owner_client, workspace, idea_id, [])
-        request_id = _chat_request(owner_client, api, workspace, "write 1")
-        r = _post_json(
-            api, f"/api/v1/review/chat/ideas/{idea_id}/move", {"request_id": request_id, "column": "Write these"}
-        )
-        assert r.status_code == 409 and ideas.NO_FORMAT in r.content.decode()
-        assert _column(idea_id) == "Ideas"
+    def test_a_tweet_idea_dragged_to_write_these_queues_a_tweet_job_the_older_mac_cant_miss(
+        self, api, owner_client, workspace
+    ):
+        idea_id = _ideas(api, "2026-12-08-am", [_daily(1)], "daily")[0]["id"]
+        _move(owner_client, workspace, idea_id, "Write these")
+        assert [(o.format, o.status) for o in IdeaOutput.objects.filter(idea_id=idea_id)] == [("tweet", "queued")]
+        assert not WorkspaceChatRequest.objects.filter(workspace=workspace).exists()
+        assert _claim(api, kinds=["tweet", "revision", "check"]) is None
+        job = _claim(api, kinds=["write"])
+        assert job["kind"] == "write" and job["output"]["format"] == "tweet" and job["output"]["claim_token"]
+        assert job["idea"]["id"] == idea_id and job["idea"]["pipeline"] == "tweet"
 
 
 @pytest.mark.django_db
 class TestOneJobPerFormat:
-    def test_a_drag_with_two_formats_queues_a_post_request_and_a_tweet_job(self, api, owner_client, workspace):
-        idea_id = _ideas(api, "2026-12-07", [_weekly(1, suggested_formats=["linkedin", "tweet"])])[0]["id"]
-        assert _move(owner_client, workspace, idea_id, "Write these").json()["blocked"] == ""
+    def test_a_chat_pick_of_two_types_queues_a_post_request_and_a_tweet_job(self, api, owner_client, workspace):
+        idea_id = _ideas(api, "2026-12-07", [_weekly(1)])[0]["id"]
+        res = _chat_move(owner_client, api, workspace, idea_id, "write 1 as a tweet and a post", ["tweet", "linkedin"])
+        assert sorted(o["format"] for o in res["outputs"]) == ["linkedin", "tweet"]
         outputs = {o.format: o for o in IdeaOutput.objects.filter(idea_id=idea_id)}
-        assert set(outputs) == {"linkedin", "tweet"}
         assert outputs["linkedin"].status == outputs["tweet"].status == "queued"
-        request = WorkspaceChatRequest.objects.get(workspace=workspace)
+        request = WorkspaceChatRequest.objects.get(workspace=workspace, idea_id=idea_id)
         assert outputs["linkedin"].request_id == request.id and outputs["tweet"].request_id is None
-        # A second drop queues nothing more.
-        _move(owner_client, workspace, idea_id, "Write these")
-        assert IdeaOutput.objects.filter(idea_id=idea_id).count() == 2
-        assert WorkspaceChatRequest.objects.filter(workspace=workspace).count() == 1
+        # The idea shows on both boards, in Write these on each.
+        for board in ("linkedin", "tweet"):
+            html = _board(owner_client, workspace, board)
+            assert "Anthropic story 1" in html
         # An older Mac asks for its four kinds and never receives the tweet job.
         assert _claim(api, kinds=["tweet", "revision", "check"]) is None
         job = _claim(api, kinds=["write"])
-        assert job["kind"] == "write" and job["output"]["format"] == "tweet" and job["output"]["claim_token"]
-        assert job["idea"]["id"] == idea_id and job["idea"]["research"]["angle"].startswith("Amazon gains")
+        assert job["output"]["format"] == "tweet" and job["idea"]["research"]["angle"].startswith("Amazon gains")
 
-    def test_the_chat_phrasings_queue_the_formats_they_name(self, api, owner_client, workspace):
-        rows = _ideas(
-            api,
-            "2026-12-07",
-            [_weekly(n, suggested_formats=["linkedin", "tweet"] if n == 4 else ["linkedin"]) for n in range(1, 8)],
-        )
+    def test_the_chat_phrasings_queue_the_types_they_name(self, api, owner_client, workspace):
+        rows = _ideas(api, "2026-12-07", [_weekly(n) for n in range(1, 8)])
         ids = {r["number"]: r["id"] for r in rows}
 
-        def chat_move(message, number, formats=None):
-            request_id = _chat_request(owner_client, api, workspace, message)
-            body = {"request_id": request_id, "column": "Write these", **({"formats": formats} if formats else {})}
-            r = _post_json(api, f"/api/v1/review/chat/ideas/{ids[number]}/move", body)
-            assert r.status_code == 200, r.content
-            return r.json()
-
-        # "write 1, 4, and 7": each card writes the formats ticked on it.
+        # "write 1, 4, and 7": with no type named, each idea writes its own.
         for n in (1, 4, 7):
-            res = chat_move("write 1, 4, and 7", n)
-            assert "outputs" in res
-        assert sorted(IdeaOutput.objects.filter(idea_id=ids[4]).values_list("format", flat=True)) == [
-            "linkedin",
-            "tweet",
-        ]
-        assert list(IdeaOutput.objects.filter(idea_id=ids[1]).values_list("format", flat=True)) == ["linkedin"]
+            res = _chat_move(owner_client, api, workspace, ids[n], "write 1, 4, and 7")
+            assert [o["format"] for o in res["outputs"]] == ["linkedin"]
         # "write 3 as a tweet and a post"
-        res = chat_move("write 3 as a tweet and a post", 3, ["tweet", "linkedin"])
+        res = _chat_move(owner_client, api, workspace, ids[3], "write 3 as a tweet and a post", ["tweet", "linkedin"])
         assert sorted(o["format"] for o in res["outputs"]) == ["linkedin", "tweet"]
-        # "write 5 as a tweet only": no post request for it.
-        res = chat_move("write 5 as a tweet only", 5, ["tweet"])
-        assert [o["format"] for o in res["outputs"]] == ["tweet"]
+        # "write 5 as a tweet only": the idea's home becomes the tweet, and no post request is made.
+        res = _chat_move(owner_client, api, workspace, ids[5], "write 5 as a tweet only", ["tweet"])
+        assert [o["format"] for o in res["outputs"]] == ["tweet"] and res["idea"]["pipeline"] == "tweet"
         assert not WorkspaceChatRequest.objects.filter(idea_id=ids[5]).exists()
-        assert ReviewIdea.objects.get(idea_id=ids[5]).formats == ["tweet"]
         # A chat pick queues the post's request with the sender as its author and no extra bubble.
         post_request = WorkspaceChatRequest.objects.get(idea_id=ids[3])
         assert post_request.created_by.email == "owner@example.com"
         assert not WorkspaceChatMessage.objects.filter(request=post_request).exists()
-        # "write 6 as an essay" queues one essay job: its writer writes the post and the tweet that introduce it.
-        request_id = _chat_request(owner_client, api, workspace, "write 6 as an essay")
-        r = _post_json(
-            api,
-            f"/api/v1/review/chat/ideas/{ids[6]}/move",
-            {"request_id": request_id, "column": "Write these", "formats": ["essay"]},
-        )
-        assert r.status_code == 200
+        # "write 6 as an essay" queues the essay only. Its post and tweet are produced from the essay later.
+        res = _chat_move(owner_client, api, workspace, ids[6], "write 6 as an essay", ["essay"])
+        assert [o["format"] for o in res["outputs"]] == ["essay"] and res["idea"]["pipeline"] == "essay"
         assert list(IdeaOutput.objects.filter(idea_id=ids[6]).values_list("format", flat=True)) == ["essay"]
-        assert ReviewIdea.objects.get(idea_id=ids[6]).formats == ["essay", "linkedin", "tweet"]
 
 
 @pytest.mark.django_db
@@ -360,14 +404,18 @@ class TestColumns:
         )
         assert again.status_code == 200 and Tweet.objects.filter(workspace=workspace).count() == 1
 
-    def test_a_two_format_card_stays_in_writing_until_both_exist_and_then_links_both(
-        self, api, owner_client, workspace, linkedin
-    ):
-        idea_id = _ideas(api, "2026-12-07", [_weekly(1, suggested_formats=["linkedin", "tweet"])])[0]["id"]
-        _move(owner_client, workspace, idea_id, "Write these")
+    def test_each_type_has_its_own_column_and_its_own_link(self, api, owner_client, workspace, linkedin):
+        idea_id = _ideas(api, "2026-12-07", [_weekly(1)])[0]["id"]
+        _chat_move(owner_client, api, workspace, idea_id, "write 1 as a post and a tweet", ["linkedin", "tweet"])
+
+        def columns():
+            idea = Idea.objects.prefetch_related("outputs", "essays__piece_jobs").get(id=idea_id)
+            return {f: ideas.board_column(idea, f) for f in ideas.FORMATS}
+
+        assert columns() == {"essay": None, "linkedin": "Write these", "tweet": "Write these"}
         chat_job = _claim(api, kinds=["chat"])
         assert chat_job["request"]["idea"]["id"] == idea_id and chat_job["request"]["output"]["format"] == "linkedin"
-        assert _column(idea_id) == "Writing"
+        assert columns()["linkedin"] == "Writing" and columns()["tweet"] == "Write these"
         post = _submit(api, linkedin, source_id=f"chat:{chat_job['request']['id']}:1", ready=False)
         moved = _post_json(
             api,
@@ -376,19 +424,29 @@ class TestColumns:
         )
         assert moved.status_code == 200 and moved.json()["idea"]["column"] == "Writing"
         tweet_job = _claim(api, kinds=["write"])
+        assert columns() == {"essay": None, "linkedin": "Writing", "tweet": "Writing"}
         _post_json(
             api,
             f"/api/v1/review/outputs/{tweet_job['output']['id']}/tweet",
             {"claim_token": tweet_job["output"]["claim_token"], "tweet": _tweet_row()},
         )
-        # The tweet exists and the post is still in production: still Writing.
+        # The tweet is written and the post is still in production: each board says so, and the idea's own
+        # column follows its own type, the post.
+        assert columns() == {"essay": None, "linkedin": "Writing", "tweet": "Written"}
         assert _column(idea_id) == "Writing"
+        assert "Open the tweet" in _board(owner_client, workspace, "tweet")
+        assert "Open the tweet" not in _board(owner_client, workspace, "linkedin")
         _submit(api, linkedin, source_id=f"chat:{chat_job['request']['id']}:1", ready=True)
-        assert _column(idea_id) == "Written"
+        assert columns() == {"essay": None, "linkedin": "Written", "tweet": "Written"} and _column(idea_id) == "Written"
         assert Idea.objects.get(id=idea_id).post_id == post.id
-        html = _board(owner_client, workspace)
-        assert "Open the post" in html and "Open the tweet" in html
-        assert reverse("review:item", kwargs={"workspace_id": workspace.id, "post_id": post.id}) in html
+        link = reverse("review:item", kwargs={"workspace_id": workspace.id, "post_id": post.id})
+        assert "Open the post" in _board(owner_client, workspace, "linkedin")
+        assert link in _board(owner_client, workspace, "linkedin") and link not in _board(
+            owner_client, workspace, "tweet"
+        )
+        # Each board names where the idea comes from only when it isn't the idea's own type.
+        assert "From the LinkedIn post" in _board(owner_client, workspace, "tweet")
+        assert "From the LinkedIn post" not in _board(owner_client, workspace, "linkedin")
 
 
 @pytest.mark.django_db
@@ -396,8 +454,8 @@ class TestFailureAndRetry:
     def test_a_failed_tweet_shows_its_reason_with_try_again_and_the_post_carries_on(
         self, api, owner_client, workspace, linkedin
     ):
-        idea_id = _ideas(api, "2026-12-07", [_weekly(1, suggested_formats=["linkedin", "tweet"])])[0]["id"]
-        _move(owner_client, workspace, idea_id, "Write these")
+        idea_id = _ideas(api, "2026-12-07", [_weekly(1)])[0]["id"]
+        _chat_move(owner_client, api, workspace, idea_id, "write 1 as a post and a tweet", ["linkedin", "tweet"])
         job = _claim(api, kinds=["write"])
         reason = "No tweet was written. The filing gives a different figure."
         r = _post_json(
@@ -406,8 +464,9 @@ class TestFailureAndRetry:
             {"claim_token": job["output"]["claim_token"], "reason": reason},
         )
         assert r.status_code == 200 and r.json()["output"]["status"] == "failed"
-        html = _board(owner_client, workspace)
+        html = _board(owner_client, workspace, "tweet")
         assert f"Not written: {reason}" in html and "Try again" in html
+        assert f"Not written: {reason}" not in _board(owner_client, workspace, "linkedin")
         assert WorkspaceChatMessage.objects.filter(body__contains="wasn't written: No tweet was written").exists()
         # The LinkedIn post isn't stopped: its request is still queued, and the Mac claims it.
         chat_job = _claim(api, kinds=["chat"])
@@ -467,7 +526,7 @@ class TestFailureAndRetry:
 @pytest.mark.django_db
 class TestDiscardAndExpiry:
     def test_a_discarded_idea_is_never_written(self, api, owner_client, workspace):
-        idea_id = _ideas(api, "2026-12-07", [_weekly(1, suggested_formats=["linkedin", "tweet"])])[0]["id"]
+        idea_id = _ideas(api, "2026-12-07", [_weekly(1)])[0]["id"]
         _move(owner_client, workspace, idea_id, "Write these")
         _move(owner_client, workspace, idea_id, "Discarded")
         assert not IdeaOutput.objects.filter(idea_id=idea_id).exists()

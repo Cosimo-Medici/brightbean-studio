@@ -437,7 +437,7 @@ def test_the_left_navigation_links_the_tweets_page_with_the_waiting_count(api, o
     import re
 
     _send(api, [_row(1), _row(2)])
-    link = reverse("review:tweets", kwargs={"workspace_id": workspace.id})
+    link = reverse("composer:ideas_tweets", kwargs={"workspace_id": workspace.id})
     page = owner_client.get(reverse("calendar:calendar", kwargs={"workspace_id": workspace.id})).content.decode()
     item = re.search(
         rf'<a href="{re.escape(link)}" data-nav="tweets" class="mb-1 sidebar-nav-item\s*">(.*?)</a>', page, re.S
