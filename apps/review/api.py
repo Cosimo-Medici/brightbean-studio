@@ -71,7 +71,20 @@ from apps.api.middleware import log_audit_entry
 from apps.api.routers.posts import _resolve_account
 from apps.composer.models import Idea, Post
 
-from . import chat, edits, essay_arguments, essay_publishing, essays, ideas, jobs, results, services, show, tweets
+from . import (
+    chat,
+    edits,
+    essay_arguments,
+    essay_publishing,
+    essays,
+    ideas,
+    jobs,
+    results,
+    services,
+    show,
+    thoughts,
+    tweets,
+)
 from .models import ReviewItem, RevisionRequest, WorkspaceChatRequest
 from .services import ItemContent, PlatformVersionInput, ReviewError
 
@@ -341,6 +354,8 @@ def submit(request, payload: SubmitItemIn):
     except ReviewError as exc:
         _raise(exc)
     ideas.post_submitted(post, written_from=payload.written_from)
+    # EXE-329. The edited video of a Founder Thought's script comes in under the source ID "thought-video:<script id>".
+    thoughts.video_submitted(request.api_key.workspace, post, payload.source_id)
     status = 201 if created else 200
     log_audit_entry(request, action="review.item.submit", target_id=post.id, status_code=status)
     return status, {"created": created, "version": version.version_number, "item": item_payload(post)}
@@ -637,6 +652,8 @@ def chat_calendar(request, days_back: int = 7, days_ahead: int = 60):
     data["tweets"] = tweets.chat_listing(request.api_key.workspace)
     # The essays, with those still being written, so "what essays are waiting" has an answer (phase 7).
     data["essays"] = essays.chat_listing(request.api_key.workspace)
+    # The Founder Thoughts' video scripts, with their recording and video state (EXE-329).
+    data["thoughts"] = thoughts.chat_listing(request.api_key.workspace)
     log_audit_entry(request, action="review.chat.calendar", target_id=None, status_code=200)
     return data
 
@@ -810,7 +827,12 @@ def ideas_submit(request, payload: IdeaBatchIn):
 def ideas_list(request):
     enforce_http_rate_limits(request, is_write=False)
     _require_any(request, "submit_content", "claim_revisions")
-    return {"ideas": ideas.listing(request.api_key.workspace), "formats": ideas.format_info()}
+    return {
+        "ideas": ideas.listing(request.api_key.workspace),
+        "formats": ideas.format_info(),
+        # The pipelines an idea can have (EXE-329): ``thought`` is written as a post, a tweet, and a video script.
+        "pipelines": ideas.pipeline_info(),
+    }
 
 
 @router.post(
@@ -853,6 +875,148 @@ def outputs_tweet(request, output_id: uuid.UUID, payload: OutputTweetIn):
     return _output_outcome(
         request, "tweet", ideas.tweet_written, output_id, payload.claim_token, payload.tweet, payload.written_from
     )
+
+
+# ---------------------------------------------------------------------------
+# Founder Thoughts: the video script, its changes, and its recording (EXE-329)
+# ---------------------------------------------------------------------------
+
+
+class OutputScriptIn(Schema):
+    claim_token: uuid.UUID
+    # {title, hook, body, on_screen?, estimated_seconds?, sources?, context?}. ``body`` is the complete words he reads.
+    script: dict
+    # What the Mac wrote it from: "argument" (the idea's shared argument file) or "research" (its research record).
+    written_from: str | None = None
+
+
+class ScriptChangedIn(Schema):
+    claim_token: uuid.UUID
+    body: str
+    title: str | None = None
+    hook: str | None = None
+    # What GPT changed, in its words.
+    reply: str
+
+
+class ChatScriptChangeIn(ChatActionIn):
+    body: str
+
+
+def _get_script(request, script_id):
+    from .models import ThoughtScript
+
+    script = (
+        ThoughtScript.objects.select_related("workspace", "idea", "recording")
+        .filter(id=script_id, workspace_id=request.api_key.workspace_id)
+        .first()
+    )
+    if script is None:
+        raise Http404()
+    return script
+
+
+def _script_body(script) -> dict:
+    from .models import ThoughtScript
+
+    return {"script": thoughts.payload(ThoughtScript.objects.get(id=script.id))}
+
+
+@router.post(
+    "/outputs/{output_id}/script", response=dict, summary="Add the video script written from a Founder Thought"
+)
+def outputs_script(request, output_id: uuid.UUID, payload: OutputScriptIn):
+    body = _output_outcome(
+        request, "script", thoughts.script_written, output_id, payload.claim_token, payload.script, payload.written_from
+    )
+    script = thoughts.script_of(Idea.objects.get(id=body["idea"]["id"]))
+    if script is not None:
+        body["script"] = thoughts.payload(script)
+    return body
+
+
+@router.post("/thought-scripts/{script_id}/changed", response=dict, summary="Send the script GPT changed")
+def thought_scripts_changed(request, script_id: uuid.UUID, payload: ScriptChangedIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    try:
+        script = thoughts.changed(
+            request.api_key.workspace,
+            script_id,
+            payload.claim_token,
+            title=payload.title,
+            hook=payload.hook,
+            body=payload.body,
+            reply=payload.reply,
+        )
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.scripts.changed", target_id=script.id, status_code=200)
+    return _script_body(script)
+
+
+@router.post(
+    "/thought-scripts/{script_id}/change-failed", response=dict, summary="Report that a change to a script wasn't made"
+)
+def thought_scripts_change_failed(request, script_id: uuid.UUID, payload: FailIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    try:
+        script = thoughts.change_failed(request.api_key.workspace, script_id, payload.claim_token, payload.reason)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.scripts.change_failed", target_id=script.id, status_code=200)
+    return _script_body(script)
+
+
+@router.get("/thought-scripts/{script_id}/recording", summary="Download the owner's recording of a script")
+def thought_scripts_recording(request, script_id: uuid.UUID):
+    """The recording file, streamed. The Mac downloads it when it claims a ``video`` job."""
+    from django.http import FileResponse
+
+    enforce_http_rate_limits(request, is_write=False)
+    _require_any(request, "claim_revisions")
+    script = _get_script(request, script_id)
+    asset = script.recording
+    if asset is None or not asset.file:
+        raise HttpError(404, "This script has no recording.")
+    try:
+        handle = asset.file.open("rb")
+    except OSError as exc:
+        raise HttpError(404, "The recording file isn't in storage.") from exc
+    log_audit_entry(request, action="review.scripts.recording", target_id=script.id, status_code=200)
+    response = FileResponse(handle, content_type=asset.mime_type or "application/octet-stream")
+    response["Content-Disposition"] = f'attachment; filename="{asset.filename or "recording"}"'
+    response["Content-Length"] = str(asset.file_size) if asset.file_size else response.get("Content-Length", "")
+    return response
+
+
+@router.post(
+    "/thought-scripts/{script_id}/video-failed", response=dict, summary="Report that a recording wasn't edited"
+)
+def thought_scripts_video_failed(request, script_id: uuid.UUID, payload: FailIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    try:
+        script = thoughts.video_failed(request.api_key.workspace, script_id, payload.claim_token, payload.reason)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.scripts.video_failed", target_id=script.id, status_code=200)
+    return _script_body(script)
+
+
+@router.post("/chat/thought-scripts/{script_id}/change", response=dict, summary="Send a change to a script to GPT")
+def chat_script_change(request, script_id: uuid.UUID, payload: ChatScriptChangeIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    _, user, _ = _acting(request, payload.request_id)
+    script = _get_script(request, script_id)
+    try:
+        script = thoughts.request_change(script, payload.body, user)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.chat.script_change", target_id=script.id, status_code=200)
+    return {**_script_body(script), "outcome": "GPT makes the change on your Mac. The script waits for you after it."}
 
 
 @router.post("/ideas/{idea_id}/argument", response=dict, summary="Report an idea's shared research and argument")
@@ -1527,6 +1691,9 @@ class JobClaimIn(Schema):
     # The Mac's essay publishing settings (EXE-282 phase 8): substack_url, medium_account, config_file. Only a Mac
     # that names a Substack publication here gets a publish job. An empty substack_url keeps the manual handoff.
     essay_publish: dict | None = None
+    # True from a Mac that writes a Founder Thought's video script and edits its recording (EXE-329). Only such a
+    # Mac gets a script as a write job, and the kinds "script" and "video". An older Mac sends none.
+    scripts: bool = False
 
 
 class CheckResultIn(Schema):
@@ -1544,7 +1711,9 @@ def jobs_claim(request, payload: JobClaimIn):
     body that kind's own claim call returns: ``chat`` carries ``request``, ``history``, and
     ``workspace``; ``tweet`` carries ``job``; ``revision`` carries ``revision``, ``item``,
     ``current_version``, ``thread``, and ``rules``; ``check`` carries ``check``; ``write`` carries
-    ``output`` (with its ``claim_token``) and ``idea`` (with its research); ``essay`` carries ``essay`` (with its
+    ``output`` (with its ``claim_token``) and ``idea`` (with its research); ``script`` carries ``script`` (with its
+    ``claim_token``), ``change``, and ``topic_folder``; ``video`` carries ``video`` (its ``id``, ``kind``
+    ``produce``, ``claim_token``, ``script``, ``recording``, and ``submit``); ``essay`` carries ``essay`` (with its
     ``claim_token`` and ``context``), ``change``, and ``topic_folder``; ``piece`` carries ``job`` (the piece
     and its ``claim_token``), ``essay`` (with its cartoon), ``idea``, and ``topic_folder``; ``argument`` carries
     ``action`` (``draft`` or ``revise``), ``argument`` (with its ``claim_token`` and present text), ``change``,
@@ -1572,6 +1741,7 @@ def jobs_claim(request, payload: JobClaimIn):
         shared_argument=payload.shared_argument,
         essays_enabled=payload.essays,
         essay_publish=payload.essay_publish,
+        scripts_enabled=payload.scripts,
     )
     if claimed is None:
         return {"job": None}
@@ -1593,6 +1763,10 @@ def jobs_claim(request, payload: JobClaimIn):
         body, target = essays.piece_job_body(value), value.id
     elif kind == "argument":
         body, target = essay_arguments.job_body(value), value.id
+    elif kind == "script":
+        body, target = thoughts.change_job_body(value), value.id
+    elif kind == "video":
+        body, target = thoughts.video_job_body(value), value.id
     else:
         body, target = {"check": edits.payload(value)}, value.id
     log_audit_entry(request, action=f"review.jobs.claim_{kind}", target_id=target, status_code=200)

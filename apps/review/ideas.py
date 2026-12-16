@@ -1,6 +1,6 @@
 """Ideas: one pipeline for each type of content, and the owner's pick (EXE-328).
 
-Essays, LinkedIn posts, and tweets each have an Ideas board of ``composer.Idea``
+Founder Thoughts, essays, LinkedIn posts, and tweets each have an Ideas board of ``composer.Idea``
 cards in ``composer.IdeaGroup`` columns. Every idea has one home pipeline
 (``ReviewIdea.pipeline``). Its home board shows the idea in the column the owner
 put it in, until it has work. This module gives five columns a job:
@@ -15,6 +15,11 @@ put it in, until it has work. This module gives five columns a job:
   **Write these** later. Its queued job for that type is cancelled, so a
   discarded idea is never written.
 * **Written** holds an idea once its type is written, with a link to it.
+
+A Founder Thought (EXE-329) is a fourth pipeline. Picking one queues three outputs at once, a LinkedIn post, a
+tweet, and a video script, all from one shared research and argument. Its card on its own board takes the column
+of its least finished piece. Its post and tweet show in the LinkedIn posts and Tweets Review tabs, and never on
+those types' Ideas boards.
 
 One idea can be on more than one board, because an essay can be written while
 its tweet is being written. On a board, the column comes from that board's own
@@ -89,9 +94,14 @@ MAX_BATCH = 20
 OUT = IdeaOutput.Status
 LINKEDIN, TWEET, ESSAY = "linkedin", "tweet", "essay"
 FORMATS = (ESSAY, LINKEDIN, TWEET)
+# EXE-329. The video script exists only for a Founder Thought, so it is not a format the research or the chat names.
+SCRIPT, THOUGHT = "script", "thought"
+ALL_FORMATS = (ESSAY, LINKEDIN, TWEET, SCRIPT)
+# The three pieces a pick of a Founder Thought queues, in the order its page shows them.
+THOUGHT_FORMATS = (LINKEDIN, TWEET, SCRIPT)
 # The formats the Mac writes. Essays arrived in phase 7 (8 December 2026).
 ENABLED_FORMATS = (ESSAY, LINKEDIN, TWEET)
-FORMAT_LABELS = {ESSAY: "Essay", LINKEDIN: "LinkedIn post", TWEET: "Tweet"}
+FORMAT_LABELS = {ESSAY: "Essay", LINKEDIN: "LinkedIn post", TWEET: "Tweet", SCRIPT: "Video script"}
 FORMAT_WORDS = {ESSAY: "an essay", LINKEDIN: "a post", TWEET: "a tweet"}
 ORIGINS = ("weekly", "daily")
 ORIGIN_LABELS = {"weekly": "Sunday research", "daily": "Daily research"}
@@ -112,18 +122,31 @@ def format_info() -> list[dict]:
     return [{"key": f, "label": FORMAT_LABELS[f], "enabled": f in ENABLED_FORMATS} for f in FORMATS]
 
 
-def clean_formats(value, where: str = "The formats") -> list[str]:
-    """A list of format keys in the board's order, without repeats. Anything else is refused."""
+def pipeline_info() -> list[dict]:
+    """Every pipeline as the Mac reads it, with the formats a pick of it writes."""
+    return [
+        {
+            "key": p,
+            "label": PIPELINE_LABELS[p],
+            "writes": list(THOUGHT_FORMATS) if p == THOUGHT else [p],
+        }
+        for p in PIPELINES
+    ]
+
+
+def clean_formats(value, where: str = "The formats", *, allow_script: bool = False) -> list[str]:
+    """A list of format keys in the board's order, without repeats. Anything else is refused.
+
+    ``script`` is accepted only from the code that queues a Founder Thought's pieces (*allow_script*)."""
+    known = ALL_FORMATS if allow_script else FORMATS
     if value is None:
         return []
     if isinstance(value, str) or not isinstance(value, (list, tuple)):
         raise ReviewError(f'{where} must be a list such as ["linkedin", "tweet"].')
-    unknown = sorted({str(v) for v in value} - set(FORMATS))
+    unknown = sorted({str(v) for v in value} - set(known))
     if unknown:
-        raise ReviewError(
-            f"{where} name an unknown format: {', '.join(unknown)}. The formats are {', '.join(FORMATS)}."
-        )
-    return [f for f in FORMATS if f in value]
+        raise ReviewError(f"{where} name an unknown format: {', '.join(unknown)}. The formats are {', '.join(known)}.")
+    return [f for f in known if f in value]
 
 
 def fits_words(formats) -> str:
@@ -158,12 +181,17 @@ def suggested_of(row: ReviewIdea | None) -> list[str]:
     return [f for f in FORMATS if f in row.suggested_formats]
 
 
-PIPELINES = FORMATS
+PIPELINES = (THOUGHT, *FORMATS)
 # Each type's Ideas board in words: "It's on the LinkedIn posts Ideas board".
-PIPELINE_BOARD_WORDS = {ESSAY: "Essays", LINKEDIN: "LinkedIn posts", TWEET: "Tweets"}
-PIPELINE_LABELS = {ESSAY: "Essay", LINKEDIN: "LinkedIn post", TWEET: "Tweet"}
+PIPELINE_BOARD_WORDS = {THOUGHT: "Founder Thoughts", ESSAY: "Essays", LINKEDIN: "LinkedIn posts", TWEET: "Tweets"}
+PIPELINE_LABELS = {THOUGHT: "Founder Thought", ESSAY: "Essay", LINKEDIN: "LinkedIn post", TWEET: "Tweet"}
 # The board that holds each pipeline's ideas, in words ("the LinkedIn posts board").
-SOURCE_WORDS = {ESSAY: "the essay", LINKEDIN: "the LinkedIn post", TWEET: "the tweet"}
+SOURCE_WORDS = {
+    THOUGHT: "the Founder Thought",
+    ESSAY: "the essay",
+    LINKEDIN: "the LinkedIn post",
+    TWEET: "the tweet",
+}
 # An essay's two introduction pieces, by the format they are on the boards.
 PIECE_OF = {LINKEDIN: "post", TWEET: "tweet"}
 FORMAT_OF_PIECE = {"post": LINKEDIN, "tweet": TWEET}
@@ -193,15 +221,15 @@ def default_pipeline(row: ReviewIdea | None) -> str:
 def pipeline_of(idea) -> str:
     """The idea's home pipeline. A row from before the pipelines uses ``default_pipeline``."""
     row = _row(idea)
-    if row is not None and row.pipeline in FORMATS:
+    if row is not None and row.pipeline in PIPELINES:
         return row.pipeline
     return default_pipeline(row)
 
 
 def clean_pipeline(value, where: str = "The pipeline") -> str:
     value = str(value or "").strip()
-    if value not in FORMATS:
-        raise ReviewError(f"{where} must be one of: {', '.join(FORMATS)}.")
+    if value not in PIPELINES:
+        raise ReviewError(f"{where} must be one of: {', '.join(PIPELINES)}.")
     return value
 
 
@@ -243,7 +271,7 @@ def set_pipeline(idea, pipeline) -> ReviewIdea:
 def _adopt_home(idea, formats) -> None:
     """A pick that names types without the idea's own: the idea's home becomes the first one named, when the home
     has no work yet. The idea then shows on the board of what it is being written as."""
-    if not formats or pipeline_of(idea) in formats:
+    if not formats or pipeline_of(idea) in formats or pipeline_of(idea) == THOUGHT:
         return
     if unit_status(idea, pipeline_of(idea)) is None:
         ensure_row(idea, formats[0])
@@ -349,9 +377,31 @@ def _piece_of(idea, fmt: str):
 _FINISH_RANK = {OUT.FAILED: 0, OUT.QUEUED: 0, OUT.WRITING: 1, OUT.WRITTEN: 2}
 
 
+def thought_status(idea) -> str | None:
+    """The status of a Founder Thought's work: its least finished piece (EXE-329), or ``None`` before it is picked.
+
+    A failed piece counts first, so the card waits in Write these with that piece's Try again. Then a piece being
+    written: the pieces still queued are waiting for the research and argument that piece runs, so the card is in
+    Writing. Then a queued piece. The card is written when every piece is.
+    """
+    found = {o.status for o in idea.outputs.all() if o.format in THOUGHT_FORMATS}
+    if idea.post_id and LINKEDIN not in {o.format for o in idea.outputs.all()}:
+        found.add(OUT.WRITTEN)
+    for status in (OUT.FAILED, OUT.WRITING, OUT.QUEUED):
+        if status in found:
+            return status
+    return OUT.WRITTEN if found else None
+
+
 def unit_statuses(idea, fmt: str) -> list[str]:
     """The status of each piece of work the idea has in one type: its own output, and the introduction piece of
-    its essay. A type can have both, for example a tweet that became an essay, which has a tweet that introduces it."""
+    its essay. A type can have both, for example a tweet that became an essay, which has a tweet that introduces it.
+
+    The Founder Thought type is the work of its three pieces taken together (``thought_status``), and only a
+    Founder Thought has it."""
+    if fmt == THOUGHT:
+        status = thought_status(idea) if pipeline_of(idea) == THOUGHT else None
+        return [status] if status else []
     found = []
     out = _output_of(idea, fmt)
     if out is not None:
@@ -367,11 +417,13 @@ def unit_status(idea, fmt: str) -> str | None:
     """The status of the idea's work in one type, or ``None`` when it has none. With two pieces of work, the least
     finished one decides: failed or queued, then writing, then written."""
     found = unit_statuses(idea, fmt)
+    if fmt == THOUGHT:
+        return found[0] if found else None
     return min(found, key=_FINISH_RANK.__getitem__) if found else None
 
 
 def has_work(idea) -> bool:
-    return any(unit_status(idea, f) is not None for f in FORMATS)
+    return any(unit_status(idea, f) is not None for f in PIPELINES)
 
 
 def board_column(idea, fmt: str) -> str | None:
@@ -384,6 +436,9 @@ def board_column(idea, fmt: str) -> str | None:
     Writing while its argument is drafted and approved.
     """
     home = pipeline_of(idea)
+    if home == THOUGHT and fmt in (LINKEDIN, TWEET):
+        # A Founder Thought's post and tweet are reviewed in their own Review tabs, never on those Ideas boards.
+        return None
     status = unit_status(idea, fmt)
     placed = column_of(idea)
     if fmt == home and (status is None or placed in (IDEAS, DISCARDED)):
@@ -602,6 +657,12 @@ def digest(batch: str, rows: list[Idea], origin: str = "weekly") -> str:
     def type_of(idea) -> str:
         return PIPELINE_LABELS[pipeline_of(idea)]
 
+    thoughts = any(pipeline_of(i) == THOUGHT for i in rows)
+    thought_line = (
+        ' A Founder Thought writes a LinkedIn post, a tweet, and a video script together, so "write 2" queues all three.'
+        if thoughts
+        else ""
+    )
     if origin == "daily":
         lines = [
             f"{len(rows)} {'idea' if len(rows) == 1 else 'ideas'} from {_batch_label(batch)}, at the top of "
@@ -611,7 +672,7 @@ def digest(batch: str, rows: list[Idea], origin: str = "weekly") -> str:
             lines.append(f"{n}. {idea.title} ({type_of(idea)})")
         lines.append(
             'Tell me which to write, for example "write 2", or drag the card to Write these on its board. '
-            'Name other types to write them too, for example "write 2 as a tweet and a post".'
+            'Name other types to write them too, for example "write 2 as a tweet and a post".' + thought_line
         )
         return "\n".join(lines)
     lines = [f"{len(rows)} ideas for the week of {batch} are at the top of their Ideas boards."]
@@ -626,7 +687,7 @@ def digest(batch: str, rows: list[Idea], origin: str = "weekly") -> str:
     lines.append(
         'Tell me which to write, for example "write 1, 4, and 7", or drag those cards to Write these on their '
         "boards. Each pick writes the idea's own type. Name other types to write them too, for example \"write 3 as "
-        'a tweet and a post". The others stay in Ideas until you write or discard them.'
+        'a tweet and a post". The others stay in Ideas until you write or discard them.' + thought_line
     )
     return "\n\n".join(lines)
 
@@ -762,6 +823,16 @@ def _write_request(idea, user, page_path: str, *, announce: bool) -> WorkspaceCh
     )
 
 
+def _expand(formats) -> list[str]:
+    """A Founder Thought stands for its three pieces. Any other format stands for itself."""
+    out = []
+    for f in formats:
+        for g in THOUGHT_FORMATS if f == THOUGHT else (f,):
+            if g not in out:
+                out.append(g)
+    return out
+
+
 def start_writing(
     idea, user, page_path: str = "", *, announce: bool = True, shared: bool = False, only=None, formats=None
 ) -> list[IdeaOutput]:
@@ -789,7 +860,8 @@ def start_writing(
     queued = []
     with transaction.atomic():
         idea = Idea.objects.select_for_update(of=("self",)).select_related("group", "workspace").get(id=idea.id)
-        chosen = clean_formats(formats) if formats else [pipeline_of(idea)]
+        raw = list(formats) if formats else [pipeline_of(idea)]
+        chosen = _expand([THOUGHT] if THOUGHT in raw else clean_formats(raw, allow_script=True))
         uses = shared or len(chosen) > 1
         targets = [f for f in chosen if only is None or f in only]
         for fmt in targets:
@@ -834,6 +906,9 @@ def cancel_queued(idea, formats=None) -> int:
     """
     cancelled = 0
     formats = list(formats) if formats is not None else [pipeline_of(idea)]
+    # A Founder Thought's pieces are its own work. They are not an essay's introduction pieces.
+    piece_formats = [f for f in formats if f in PIECE_OF] if pipeline_of(idea) != THOUGHT else []
+    formats = _expand(formats)
     with transaction.atomic():
         for out in IdeaOutput.objects.select_for_update().filter(
             idea_id=idea.id, format__in=formats, status__in=(OUT.QUEUED, OUT.FAILED)
@@ -849,7 +924,7 @@ def cancel_queued(idea, formats=None) -> int:
             out.delete()
             cancelled += 1
         fresh = Idea.objects.prefetch_related("outputs", "essays__piece_jobs").get(id=idea.id)
-        for fmt in formats:
+        for fmt in piece_formats:
             cancelled += _cancel_piece(fresh, fmt)
     return cancelled
 
@@ -962,6 +1037,9 @@ def move(idea, column: str, *, post: Post | None = None, user=None, formats=None
     """
     columns = ensure_columns(idea.workspace)
     named = clean_formats(formats) if formats is not None else []
+    if pipeline_of(idea) == THOUGHT:
+        # A Founder Thought is always written as its three pieces.
+        named = []
     if post is not None:
         return link_post(idea, post)
     if column not in MOVE_TO:
@@ -1084,11 +1162,12 @@ def held(workspace):
 
 def _set_aside(idea, fmt: str) -> bool:
     """True when the owner set the idea aside as *fmt*: it is its home type, and the card is in Ideas or Discarded."""
-    return pipeline_of(idea) == fmt and column_of(idea) in (IDEAS, DISCARDED)
+    home = pipeline_of(idea)
+    return (home == fmt or (home == THOUGHT and fmt in THOUGHT_FORMATS)) and column_of(idea) in (IDEAS, DISCARDED)
 
 
 def claim_write(
-    workspace, claim_seconds=None, *, shared_argument: bool = False, essays: bool = False
+    workspace, claim_seconds=None, *, shared_argument: bool = False, essays: bool = False, scripts: bool = False
 ) -> IdeaOutput | None:
     """Claim the oldest queued format the Mac writes as a job of its own (a tweet), or one whose claim ran out.
 
@@ -1103,10 +1182,15 @@ def claim_write(
     owner approved its argument (``essay_arguments``): the write job carries
     the approved text as the essay's only brief. An essay gets the longest
     claim: the writing, the cartoon, and the pieces take hours.
+
+    Only a Mac that sends *scripts* gets a Founder Thought's video script (EXE-329), so a Mac without that update
+    never receives one. The script waits for the shared argument like a tweet does.
     """
     seconds = max(5 * 60, min(int(claim_seconds or WRITE_CLAIM_SECONDS), MAX_WRITE_CLAIM_SECONDS))
     now = timezone.now()
     formats = [f for f in ENABLED_FORMATS if f != LINKEDIN and (essays or f != ESSAY)]
+    if scripts:
+        formats.append(SCRIPT)
     with transaction.atomic():
         candidates = (
             IdeaOutput.objects.select_for_update(skip_locked=True, of=("self",))
@@ -1166,7 +1250,7 @@ def tweet_written(workspace, output_id, claim_token, row: dict, written_from: st
         if out.status == OUT.WRITTEN:
             return out
         idea = out.idea
-        if column_of(idea) == DISCARDED and pipeline_of(idea) == TWEET:
+        if column_of(idea) == DISCARDED and pipeline_of(idea) in (TWEET, THOUGHT):
             out.delete()
             raise ReviewError(
                 "The idea was discarded while its tweet was written, so the tweet wasn't added.", status=409
@@ -1260,12 +1344,12 @@ def retry(idea, fmt: str, user, page_path: str = "") -> list[IdeaOutput]:
 # ---------------------------------------------------------------------------
 
 
-_FORMAT_NOUNS = {ESSAY: "essay", LINKEDIN: "LinkedIn post", TWEET: "tweet"}
+_FORMAT_NOUNS = {ESSAY: "essay", LINKEDIN: "LinkedIn post", TWEET: "tweet", SCRIPT: "video script"}
 
 
 def _format_list(formats) -> str:
     """The formats in words: "the LinkedIn post and the tweet"."""
-    words = [f"the {_FORMAT_NOUNS[f]}" for f in FORMATS if f in formats]
+    words = [f"the {_FORMAT_NOUNS[f]}" for f in ALL_FORMATS if f in formats]
     return " and ".join(words) if len(words) < 3 else f"{', '.join(words[:-1])}, and {words[-1]}"
 
 
@@ -1418,13 +1502,20 @@ def idea_of_post(post) -> Idea | None:
     return Idea.objects.filter(post=post).first()
 
 
+def thought_url(idea) -> str:
+    """The page of a Founder Thought's three pieces, or an empty string for an idea of any other type."""
+    if idea is None or pipeline_of(idea) != THOUGHT:
+        return ""
+    return reverse("review:thought", kwargs={"workspace_id": idea.workspace_id, "idea_id": idea.id})
+
+
 def idea_of_tweet(tweet) -> Idea | None:
     """The idea a tweet was written from, or ``None`` for a tweet from before the single ideas queue."""
     out = IdeaOutput.objects.filter(tweet=tweet).select_related("idea").first()
     return out.idea if out else None
 
 
-_SIBLING_WORDS = {LINKEDIN: "post", TWEET: "tweet", ESSAY: "essay"}
+_SIBLING_WORDS = {LINKEDIN: "post", TWEET: "tweet", ESSAY: "essay", SCRIPT: "video script"}
 
 
 def board_url(workspace_id, pipeline: str) -> str:
@@ -1432,7 +1523,12 @@ def board_url(workspace_id, pipeline: str) -> str:
     return reverse(BOARD_URL_NAMES[pipeline], kwargs={"workspace_id": workspace_id})
 
 
-BOARD_URL_NAMES = {ESSAY: "composer:ideas_essays", LINKEDIN: "composer:ideas_linkedin", TWEET: "composer:ideas_tweets"}
+BOARD_URL_NAMES = {
+    THOUGHT: "composer:ideas_thoughts",
+    ESSAY: "composer:ideas_essays",
+    LINKEDIN: "composer:ideas_linkedin",
+    TWEET: "composer:ideas_tweets",
+}
 
 
 def related_view(idea, current: str, *, written: bool = True) -> dict | None:
@@ -1469,10 +1565,16 @@ def related_view(idea, current: str, *, written: bool = True) -> dict | None:
             view["text"] = f"The {word} is queued."
         siblings.append(view)
     also = produce_options(idea) if written else []
+    thought = pipeline_of(idea) == THOUGHT
     return {
         "idea": idea,
         "idea_id": str(idea.id),
         "board_url": board_url(idea.workspace_id, pipeline_of(idea)),
+        # EXE-329. A post or a tweet of a Founder Thought is labeled, and links to the page of all three pieces.
+        "is_thought": thought,
+        "thought_url": reverse("review:thought", kwargs={"workspace_id": idea.workspace_id, "idea_id": idea.id})
+        if thought
+        else "",
         "written_links": [s for s in siblings if s["link"]],
         "others": [s for s in siblings if not s["link"]],
         "also": also,
@@ -1487,7 +1589,7 @@ def related_view(idea, current: str, *, written: bool = True) -> dict | None:
 
 
 def _outputs(idea) -> list[IdeaOutput]:
-    return sorted(idea.outputs.all(), key=lambda o: FORMATS.index(o.format) if o.format in FORMATS else 9)
+    return sorted(idea.outputs.all(), key=lambda o: ALL_FORMATS.index(o.format) if o.format in ALL_FORMATS else 9)
 
 
 def output_payload(out: IdeaOutput) -> dict:
@@ -1555,10 +1657,12 @@ def payload(idea) -> dict:
         "formats_reason": (row.formats_reason or None) if row else None,
         # The types the idea is written as: its own pipeline, and any other type with an output.
         "pipeline": pipeline_of(idea),
-        "formats": [f for f in FORMATS if f == pipeline_of(idea) or any(o.format == f for o in idea.outputs.all())],
+        "formats": list(THOUGHT_FORMATS)
+        if pipeline_of(idea) == THOUGHT
+        else [f for f in FORMATS if f == pipeline_of(idea) or any(o.format == f for o in idea.outputs.all())],
         "outputs": [output_payload(o) for o in _outputs(idea)],
         # The column the idea shows in on each type's board (EXE-328). A type with no card is left out.
-        "columns": {f: c for f in FORMATS if (c := board_column(idea, f)) is not None},
+        "columns": {f: c for f in PIPELINES if (c := board_column(idea, f)) is not None},
         # The idea's shared research and argument on the Mac, as the Mac last reported it (phase 6).
         "topic_folder": (row.topic_folder or None) if row else None,
         "argument_status": (row.argument_status or None) if row else None,
@@ -1596,12 +1700,22 @@ _WORKING_TEXT = {
     LINKEDIN: "Your Mac is writing this post. The chat says when it's ready to review. Nothing is scheduled.",
     TWEET: "Your Mac is writing this tweet. The chat says when it's on the Tweets page.",
     ESSAY: "Argument approved, essay being written. The chat says when it's ready to review.",
+    SCRIPT: "Your Mac is writing this video script. It's ready to read and film on the Founder Thought's page.",
 }
 _CHECKING_TEXT = (
     "Your Mac is checking the sources and the argument first. Every format of this idea is written from them."
 )
 _HELD_TEXT = "Waits for the sources and the argument. Your Mac writes it after they pass."
-_OPEN_TEXT = {LINKEDIN: "Open the post", TWEET: "Open the tweet", ESSAY: "Open the essay"}
+_OPEN_TEXT = {
+    LINKEDIN: "Open the post",
+    TWEET: "Open the tweet",
+    ESSAY: "Open the essay",
+    SCRIPT: "Open the script",
+}
+_SCRIPT_WAITS = (
+    "Queued. Your Mac writes it within a minute when it has the Founder Thoughts update. "
+    "Until it has the update, the script waits."
+)
 
 
 def _output_link(out: IdeaOutput, workspace_id) -> str:
@@ -1611,6 +1725,8 @@ def _output_link(out: IdeaOutput, workspace_id) -> str:
         return reverse("review:tweets", kwargs={"workspace_id": workspace_id}) + f"#tweet-{out.tweet_id}"
     if out.format == ESSAY and out.essay_id:
         return reverse("review:essay", kwargs={"workspace_id": workspace_id, "essay_id": out.essay_id})
+    if out.format == SCRIPT:
+        return reverse("review:thought", kwargs={"workspace_id": workspace_id, "idea_id": out.idea_id})
     return ""
 
 
@@ -1652,7 +1768,9 @@ def card_view(idea, pipeline: str | None = None) -> dict:
     home = pipeline_of(idea)
     column = board_column(idea, pipeline) or column_of(idea)
     outputs = []
-    found = [o for o in _outputs(idea) if o.format == pipeline]
+    found = [o for o in _outputs(idea) if o.format == pipeline or (pipeline == THOUGHT and o.format in THOUGHT_FORMATS)]
+    if pipeline == THOUGHT and idea.post_id and not any(o.format == LINKEDIN for o in found):
+        found = [IdeaOutput(idea=idea, format=LINKEDIN, post_id=idea.post_id, status=OUT.WRITTEN), *found]
     if not found and pipeline == LINKEDIN and idea.post_id:
         # A card linked to a post before outputs existed.
         found = [IdeaOutput(idea=idea, format=LINKEDIN, post_id=idea.post_id, status=OUT.WRITTEN)]
@@ -1690,6 +1808,8 @@ def card_view(idea, pipeline: str | None = None) -> dict:
             view.update(waiting=True, **line)
         elif out.uses_argument and out.format != LINKEDIN and post_busy and not _argument_passed(idea):
             view.update(text=_HELD_TEXT)
+        elif out.format == SCRIPT:
+            view.update(text=_SCRIPT_WAITS)
         else:
             view.update(text="Queued. Your Mac starts it within a minute when it's on.")
         outputs.append(view)
@@ -1710,7 +1830,7 @@ def card_view(idea, pipeline: str | None = None) -> dict:
         "source": f"From {SOURCE_WORDS[home]}" if pipeline != home else "",
         # The editor's Type select moves an idea that has no work yet to another pipeline.
         "retype": unwritten and pipeline == home,
-        "types": [{"key": f, "label": PIPELINE_LABELS[f], "selected": f == home} for f in FORMATS],
+        "types": [{"key": f, "label": PIPELINE_LABELS[f], "selected": f == home} for f in PIPELINES],
         "outputs": outputs,
         "also": also,
         "also_note": also_note(idea) if also else "",
