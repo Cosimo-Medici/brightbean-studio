@@ -473,6 +473,17 @@ KIND_LABELS = {"followed": "A story readers follow", "overlooked": "A story almo
 
 def card_text(topic: dict) -> str:
     """The card's text: the take first, because the card shows the first two lines."""
+    if topic.get("content_lane") == "founder":
+        source = str(topic.get("surprise_url") or "")
+        lines = [
+            _line("Founder idea", str(topic.get("founder_format") or "").replace("-", " ")),
+            _line("The point", topic.get("angle")),
+            _line("What happened", topic.get("surprise")),
+            _line("Why readers care", topic.get("why_it_matters")),
+            _line("Your notes", topic.get("owner_notes")),
+            _line("Source", source if source.startswith(("http://", "https://")) else "Eliot’s supplied account" if source == "eliot:notes" else ""),
+        ]
+        return "\n\n".join(line for line in lines if line)
     if topic.get("pipeline") == THOUGHT:
         story = topic.get("story") or {}
         lines = [
@@ -504,6 +515,8 @@ def _names(topic: dict) -> list[str]:
 
 
 def _tags(topic: dict) -> list[str]:
+    if topic.get("content_lane") == "founder":
+        return ["Founder"] + _names(topic)[:5]
     kind = {"followed": "Followed", "overlooked": "Overlooked"}.get(topic.get("kind"))
     return ([kind] if kind else []) + _names(topic)[: 6 - (1 if kind else 0)]
 
