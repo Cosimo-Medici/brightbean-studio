@@ -8,19 +8,21 @@ app_name = "composer"
 # reviewed on the LinkedIn posts and Tweets pages. What stays here: the Ideas
 # board, the media stream the review pages play from, and tag creation.
 urlpatterns = [
-    # Ideas page (the ideas board)
+    # Each type has its own Ideas board (EXE-328). The old Ideas address opens the LinkedIn board.
     path("create/", views.create_landing, name="create_landing"),
+    path("ideas/essays/", views.ideas_board_page, {"pipeline": "essay"}, name="ideas_essays"),
+    path("ideas/linkedin/", views.ideas_board_page, {"pipeline": "linkedin"}, name="ideas_linkedin"),
+    path("ideas/tweets/", views.ideas_board_page, {"pipeline": "tweet"}, name="ideas_tweets"),
     # Idea CRUD (HTMX endpoints)
     path("ideas/upload-media/", views.idea_upload_media, name="idea_upload_media"),
     path("ideas/create/", views.idea_create, name="idea_create"),
     path("ideas/<uuid:idea_id>/edit/", views.idea_edit, name="idea_edit"),
     path("ideas/<uuid:idea_id>/delete/", views.idea_delete, name="idea_delete"),
     path("ideas/<uuid:idea_id>/move/", views.idea_move, name="idea_move"),
-    # The formats ticked on a card, and "Try again" for a format that wasn't written (EXE-282)
-    path("ideas/<uuid:idea_id>/formats/", views.idea_formats, name="idea_formats"),
+    # "Try again" for a format that wasn't written (EXE-282)
     path("ideas/<uuid:idea_id>/outputs/<str:fmt>/retry/", views.idea_output_retry, name="idea_output_retry"),
     path("ideas/<uuid:idea_id>/essay-pieces/<str:piece>/retry/", views.idea_piece_retry, name="idea_piece_retry"),
-    # "Also write as": a written idea in one more format (EXE-282 phase 6)
+    # "Also produce": a written idea as one more type (EXE-282 phase 6, EXE-328)
     path("ideas/<uuid:idea_id>/also/<str:fmt>/", views.idea_also, name="idea_also"),
     path("ideas/board/", views.idea_board, name="idea_board"),
     # Idea groups (Kanban columns)

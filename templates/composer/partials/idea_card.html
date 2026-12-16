@@ -2,11 +2,12 @@
      data-idea-id="{{ idea.id }}"
      data-tags="{{ idea.tags_payload_json|escape }}"
      data-media="{{ idea.media_payload_json|escape }}"
-     {% if idea.card.no_format %}data-no-format="true"{% endif %}
+     data-pipeline="{{ idea.card.pipeline }}"
+     data-home="{{ idea.home_pipeline }}"
      draggable="true"
      @dragstart="startDrag($event, '{{ idea.id }}')"
      @dragend="endDrag($event)"
-     @click="openEdit('{{ idea.id }}', '{{ idea.title|escapejs }}', '{{ idea.description|escapejs }}', $el.dataset.tags, '{{ group_id }}', $el.dataset.media)">
+     @click="openEdit('{{ idea.id }}', '{{ idea.title|escapejs }}', '{{ idea.description|escapejs }}', $el.dataset.tags, '{{ group_id }}', $el.dataset.media, $el.dataset.home, '{% if idea.card.retype %}true{% endif %}')">
     {% if idea.cover_media and idea.cover_media.file %}
     <div class="-mx-3 -mt-3 mb-2 rounded-t-lg overflow-hidden flex items-center justify-center h-[120px]">
         {% if idea.cover_media.media_type == 'video' %}
@@ -37,43 +38,8 @@
     {% if idea.description %}
     <p class="text-xs text-stone-500" style="display: -webkit-box; -webkit-line-clamp: 7; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line;">{{ idea.description|truncatechars:340 }}</p>
     {% endif %}
-    {% if idea.card.editable %}
-    {# The formats a move to Write these writes. A change saves at once, with no page reload. #}
-    <form class="idea-formats mt-2" method="post" @click.stop
-          action="{% url 'composer:idea_formats' workspace_id=idea.workspace_id idea_id=idea.id %}"
-          hx-post="{% url 'composer:idea_formats' workspace_id=idea.workspace_id idea_id=idea.id %}"
-          hx-trigger="change" hx-target="closest .idea-card" hx-swap="outerHTML">
-        {% csrf_token %}
-        <fieldset>
-            <legend class="text-[11px] font-semibold text-stone-600 mb-1">Write as</legend>
-            <div class="flex flex-wrap gap-1.5">
-                {% for toggle in idea.card.toggles %}
-                <label class="idea-format inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-medium {% if toggle.locked %}border-orange-200 bg-orange-50 text-orange-700 cursor-not-allowed{% elif toggle.checked %}border-orange-300 bg-orange-50 text-orange-800 cursor-pointer{% else %}border-stone-200 text-stone-600 cursor-pointer{% endif %}"
-                       {% if toggle.locked %}title="{{ idea.card.lock_note }}"{% endif %}>
-                    <input type="checkbox" {% if not toggle.locked %}name="formats"{% endif %} value="{{ toggle.key }}" class="h-3 w-3 accent-orange-600"
-                           data-format="{{ toggle.key }}"
-                           {% if toggle.checked %}checked{% endif %}
-                           {% if toggle.locked %}disabled data-locked aria-describedby="idea-format-note-{{ idea.id }}"{% endif %}>
-                    {% if toggle.locked %}<input type="hidden" name="formats" value="{{ toggle.key }}">{% endif %}
-                    {{ toggle.label }}
-                </label>
-                {% endfor %}
-            </div>
-            {% if idea.card.lock_note %}
-            <p id="idea-format-note-{{ idea.id }}" class="idea-format-note mt-1 text-[10px] text-stone-500" data-lock-note>{{ idea.card.lock_note }}.</p>
-            {% endif %}
-        </fieldset>
-        <noscript><button type="submit" class="mt-1 text-[11px] font-semibold text-orange-700">Save the formats</button></noscript>
-    </form>
-    {% if idea.card.suggestion %}
-    <details class="idea-suggestion mt-1 text-[11px] text-stone-500" @click.stop>
-        <summary class="cursor-pointer">{{ idea.card.suggestion }}{% if idea.card.reason %} Why{% endif %}</summary>
-        {% if idea.card.reason %}<p class="mt-1">{{ idea.card.reason }}</p>{% endif %}
-    </details>
-    {% endif %}
-    {% if idea.card.no_format %}
-    <p class="idea-no-format mt-1 text-[11px] font-semibold text-red-700" role="status">{{ idea.card.no_format }}</p>
-    {% endif %}
+    {% if idea.card.source %}
+    <p class="idea-source mt-1 text-[11px] font-semibold text-stone-600" data-source>{{ idea.card.source }}</p>
     {% endif %}
     {% if idea.card.outputs %}
     <ul class="idea-outputs mt-2 space-y-1.5">
@@ -88,6 +54,7 @@
                   hx-post="{% url 'composer:idea_output_retry' workspace_id=idea.workspace_id idea_id=idea.id fmt=out.format %}"
                   hx-target="closest .idea-card" hx-swap="outerHTML">
                 {% csrf_token %}
+                <input type="hidden" name="pipeline" value="{{ idea.card.pipeline }}">
                 <button type="submit" class="ml-1 font-semibold text-orange-700 hover:underline">Try again</button>
             </form>
             {% endif %}
@@ -98,6 +65,7 @@
                   hx-post="{% url 'composer:idea_piece_retry' workspace_id=idea.workspace_id idea_id=idea.id piece=out.piece %}"
                   hx-target="closest .idea-card" hx-swap="outerHTML">
                 {% csrf_token %}
+                <input type="hidden" name="pipeline" value="{{ idea.card.pipeline }}">
                 <button type="submit" class="ml-1 font-semibold text-orange-700 hover:underline" data-piece-retry>Try again</button>
             </form>
             {% endif %}
@@ -106,29 +74,30 @@
     </ul>
     {% endif %}
     {% if idea.card.also %}
-    {# "Also write as": the formats not yet written, from the same research and argument (EXE-282 phase 6). #}
-    <details class="idea-card-also mt-2 text-[11px]" data-also @click.stop>
-        <summary class="cursor-pointer font-semibold text-orange-700">Also write as</summary>
-        <p class="mt-1 text-stone-500" data-also-note>{{ idea.card.also_note }}</p>
-        <div class="mt-1.5 flex flex-wrap gap-1.5">
-            {% for opt in idea.card.also %}
-            {% if opt.enabled %}
-            <form class="inline" method="post"
-                  action="{% url 'composer:idea_also' workspace_id=idea.workspace_id idea_id=idea.id fmt=opt.key %}"
-                  hx-post="{% url 'composer:idea_also' workspace_id=idea.workspace_id idea_id=idea.id fmt=opt.key %}"
-                  hx-target="closest .idea-card" hx-swap="outerHTML">
-                {% csrf_token %}
-                <button type="submit" class="px-2 py-0.5 rounded-full border border-orange-300 bg-orange-50 font-medium text-orange-800 hover:bg-orange-100" data-also-format="{{ opt.key }}">{{ opt.label }}</button>
-            </form>
-            {% else %}
-            <button type="button" disabled class="px-2 py-0.5 rounded-full border border-stone-200 font-medium text-stone-400 cursor-not-allowed" data-also-format="{{ opt.key }}" aria-describedby="idea-also-note-{{ idea.id }}-{{ opt.key }}">{{ opt.label }}</button>
-            {% endif %}
-            {% endfor %}
-        </div>
-        {% for opt in idea.card.also %}{% if not opt.enabled %}
-        <p id="idea-also-note-{{ idea.id }}-{{ opt.key }}" class="mt-1 text-[10px] text-stone-400">{{ opt.label }}: {{ opt.note }}.</p>
-        {% endif %}{% endfor %}
-    </details>
+    {# Also produce: one button for each type not yet produced (EXE-328). From an essay, it writes a piece that introduces it. #}
+    <div class="idea-card-also mt-2 flex flex-wrap gap-1.5 text-[11px]" data-also @click.stop>
+        {% for opt in idea.card.also %}
+        {% if opt.piece %}
+        <form class="inline" method="post"
+              action="{% url 'composer:idea_piece_retry' workspace_id=idea.workspace_id idea_id=idea.id piece=opt.piece %}"
+              hx-post="{% url 'composer:idea_piece_retry' workspace_id=idea.workspace_id idea_id=idea.id piece=opt.piece %}"
+              hx-target="closest .idea-card" hx-swap="outerHTML">
+            {% csrf_token %}
+            <input type="hidden" name="pipeline" value="{{ idea.card.pipeline }}">
+            <button type="submit" class="px-2 py-0.5 rounded-full border border-orange-300 bg-orange-50 font-medium text-orange-800 hover:bg-orange-100" data-also-format="{{ opt.key }}" title="{{ idea.card.also_note }}">{{ opt.label }}</button>
+        </form>
+        {% else %}
+        <form class="inline" method="post"
+              action="{% url 'composer:idea_also' workspace_id=idea.workspace_id idea_id=idea.id fmt=opt.key %}"
+              hx-post="{% url 'composer:idea_also' workspace_id=idea.workspace_id idea_id=idea.id fmt=opt.key %}"
+              hx-target="closest .idea-card" hx-swap="outerHTML">
+            {% csrf_token %}
+            <input type="hidden" name="pipeline" value="{{ idea.card.pipeline }}">
+            <button type="submit" class="px-2 py-0.5 rounded-full border border-orange-300 bg-orange-50 font-medium text-orange-800 hover:bg-orange-100" data-also-format="{{ opt.key }}" title="{{ idea.card.also_note }}">{{ opt.label }}</button>
+        </form>
+        {% endif %}
+        {% endfor %}
+    </div>
     {% endif %}
     {% if idea.tags %}
     <div class="flex flex-wrap gap-1 mt-2">

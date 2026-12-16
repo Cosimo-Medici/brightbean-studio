@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% load static %}
 
-{% block title %}Ideas - {{ workspace.name }} - Cosimo Publishing{% endblock %}
+{% block title %}{{ pipeline_label }} ideas - {{ workspace.name }} - Cosimo Publishing{% endblock %}
 
 {% comment %}Header is rendered inside the content block to avoid overlap with the -m-6 layout{% endcomment %}
 
@@ -379,18 +379,8 @@
 {% block content %}
 <div x-data="kanbanBoard()" class="-m-6">
 
-    <!-- Page header -->
-    <div class="w-full min-h-[60px] inline-flex flex-row justify-between items-center px-6 pt-6 pb-0 mb-6">
-        <h1 class="text-2xl font-semibold text-stone-900" style="letter-spacing: -0.01em;">Ideas</h1>
-
-        <!-- The one add-idea button on the page. The chat also adds ideas. -->
-        <button data-add-idea
-                @click="showCreateModal = true; createSelectedGroup = _defaultGroupId"
-                class="inline-flex items-center gap-1.5 px-4 py-1.5 text-sm font-semibold text-orange-600 bg-orange-50 border border-orange-200 rounded-full hover:bg-orange-100 hover:border-orange-300 active:bg-orange-100 transition-all duration-150 cursor-pointer">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
-            Add idea
-        </button>
-    </div>
+    <!-- Page header: the type's name, its Ideas and Review tabs, and the one New idea button on the page. The chat also adds ideas. -->
+    {% include "review/partials/header.html" with page=pipeline_page tab="ideas" new_idea=True %}
 
     <!-- Toolbar -->
     <div class="px-6 pb-0 flex items-center gap-4 border-b border-stone-200">
@@ -400,7 +390,7 @@
             {% if active_tag %}
             <div class="tag-chip">
                 {{ active_tag }}
-                <a href="{% url 'composer:create_landing' workspace_id=workspace.id %}">
+                <a href="{{ board_url }}">
                     <button type="button">&times;</button>
                 </a>
             </div>
@@ -425,7 +415,7 @@
                     <!-- Tag list -->
                     <div class="overflow-y-auto flex-1">
                         <template x-for="tag in allTags.filter(t => !tagFilterSearch || t.toLowerCase().includes(tagFilterSearch.toLowerCase()))" :key="tag">
-                            <a :href="'{% url 'composer:create_landing' workspace_id=workspace.id %}?tag=' + encodeURIComponent(tag)"
+                            <a :href="'{{ board_url }}?tag=' + encodeURIComponent(tag)"
                                class="block px-3 py-1.5 text-sm text-stone-700 hover:bg-stone-50 rounded-md mx-1"
                                :class="tag === '{{ active_tag|escapejs }}' && 'font-semibold text-stone-900 bg-stone-50'"
                                x-text="tag">
@@ -499,6 +489,7 @@
                   @submit.prevent="submitCreateIdea($event)">
                 {% csrf_token %}
                 <!-- Hidden fields -->
+                <input type="hidden" name="pipeline" value="{{ pipeline }}">
                 <input type="hidden" name="group" :value="createSelectedGroup">
                 <input type="hidden" name="tags" :value="createSelectedTags.join(',')">
                 <input type="hidden" name="media_asset_ids" :value="createMediaAssetIdsCsv()">
@@ -506,7 +497,7 @@
 
                 <!-- Header -->
                 <div class="idea-modal-header">
-                    <h2 class="text-lg font-semibold" style="color: var(--text-primary);">Create Idea</h2>
+                    <h2 class="text-lg font-semibold" style="color: var(--text-primary);">New {{ pipeline_noun }} idea</h2>
                     <div class="flex items-center gap-2">
                         <!-- Column selector dropdown -->
                         <div class="relative" @click.away="createGroupDropdownOpen = false">
@@ -688,6 +679,7 @@
                   @submit.prevent="submitEditIdea($event)">
                 {% csrf_token %}
                 <!-- Hidden fields -->
+                <input type="hidden" name="pipeline" value="{{ pipeline }}">
                 <input type="hidden" name="group" :value="editSelectedGroup">
                 <input type="hidden" name="tags" :value="editSelectedTags.join(',')">
                 <input type="hidden" name="media_asset_ids" :value="editMediaAssetIdsCsv()">
@@ -716,6 +708,17 @@
                                 {% endfor %}
                             </div>
                         </div>
+
+                        <!-- Type: moves an idea that isn't written yet to another pipeline -->
+                        <label x-show="editCanRetype" x-cloak class="idea-pill-btn" style="cursor: pointer;">
+                            <span>Type</span>
+                            <select name="type" x-model="editType" :disabled="!editCanRetype" data-idea-type
+                                    class="bg-transparent text-sm font-semibold outline-none cursor-pointer">
+                                <option value="essay">Essay</option>
+                                <option value="linkedin">LinkedIn post</option>
+                                <option value="tweet">Tweet</option>
+                            </select>
+                        </label>
 
                         <!-- Tags dropdown -->
                         <div class="relative" @click.away="editTagDropdownOpen = false">
@@ -823,6 +826,7 @@
                 <!-- Footer -->
                 <div class="idea-modal-footer" @click="editGroupDropdownOpen = false; editTagDropdownOpen = false">
                     <button type="button"
+                            x-show="editCanDelete" x-cloak
                             @click="showDeleteIdeaConfirm = true"
                             class="btn-danger-tint px-4 py-2 text-sm font-medium rounded-full cursor-pointer"
                             style="color: var(--danger, #ef4444); margin-right: auto; background: transparent;">
@@ -994,6 +998,10 @@ function kanbanBoard() {
         emojiPickerOpen: false,
         _mediaDragOver: false,
         editingIdea: null,
+        pipeline: '{{ pipeline }}',
+        editType: '',
+        editCanRetype: false,
+        editCanDelete: true,
         editSelectedGroup: '',
         editSelectedTags: [],
         editGroupDropdownOpen: false,
@@ -1344,7 +1352,8 @@ function kanbanBoard() {
             if (!payload || !payload.idea_id) return false;
             var settings = options || {};
             var matchesFilter = this._ideaMatchesActiveTag(payload.tags || []);
-            if (!matchesFilter) {
+            // The card isn't on this board any more: its type changed, or its work belongs to another board.
+            if (payload.removed || !matchesFilter) {
                 this._removeCardById(payload.idea_id);
                 this._updateColumnCounts();
                 return true;
@@ -1414,9 +1423,9 @@ function kanbanBoard() {
         },
 
         refreshBoardHard() {
-            var url = '{% url "composer:idea_board" workspace_id=workspace.id %}';
+            var url = '{% url "composer:idea_board" workspace_id=workspace.id %}?pipeline=' + encodeURIComponent(this.pipeline);
             if (this.activeTag) {
-                url += '?tag=' + encodeURIComponent(this.activeTag);
+                url += '&tag=' + encodeURIComponent(this.activeTag);
             }
             return fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
                 .then(function(response) {
@@ -1673,15 +1682,7 @@ function kanbanBoard() {
             var ideaId = event.dataTransfer.getData('text/plain');
             if (!ideaId) return;
 
-            // A card with no format ticked can't go to Write these. It stays put, and it says why (EXE-282).
             var card = this._findCardById(ideaId);
-            var target = dropZone.closest('.kanban-column');
-            var targetLabel = target ? (target.querySelector('.group-label')?.textContent || '').trim() : '';
-            if (card && card.dataset.noFormat === 'true' && targetLabel === 'Write these') {
-                card.classList.remove('dragging');
-                card.querySelector('.idea-no-format')?.scrollIntoView({ block: 'nearest' });
-                return;
-            }
 
             // Optimistic UI: move the card in the DOM immediately
             if (card) {
@@ -1702,7 +1703,7 @@ function kanbanBoard() {
                     'Accept': 'application/json',
                     'X-CSRFToken': csrfToken,
                 },
-                body: 'group=' + encodeURIComponent(groupId) + '&position=0'
+                body: 'group=' + encodeURIComponent(groupId) + '&position=0&pipeline=' + encodeURIComponent(this.pipeline)
             }).then((response) => (response.ok ? response.json() : null))
               .then((payload) => {
                   if (!payload || !payload.card_html) return;
@@ -1710,7 +1711,7 @@ function kanbanBoard() {
                   // A refused move puts the card back where the hub kept it.
                   var current = this._findCardById(payload.idea_id);
                   var column = current && current.closest('.kanban-column');
-                  if (payload.blocked || (column && (column.dataset.groupId || '') === payload.group_id)) {
+                  if (payload.removed || payload.blocked || (column && (column.dataset.groupId || '') === payload.group_id)) {
                       this._upsertIdeaCard(payload, { prepend: true });
                   }
               })
@@ -1725,7 +1726,7 @@ function kanbanBoard() {
             });
         },
 
-        openEdit(ideaId, title, description, tagsJson, groupId, mediaJson) {
+        openEdit(ideaId, title, description, tagsJson, groupId, mediaJson, home, canRetype) {
             var parsedMedia = [];
             if (mediaJson) {
                 try {
@@ -1747,6 +1748,10 @@ function kanbanBoard() {
 
             this.editingIdea = { id: ideaId, title: title, description: description, tags: parsedTags };
             this.editSelectedGroup = groupId || this._defaultGroupId;
+            this.editType = home || this.pipeline;
+            this.editCanRetype = canRetype === 'true';
+            // An idea belongs to one type. Delete it from its own board, so no other type's work goes with it.
+            this.editCanDelete = !home || home === this.pipeline;
             this.editSelectedTags = parsedTags.slice();
             this.editGroupDropdownOpen = false;
             this.editTagDropdownOpen = false;

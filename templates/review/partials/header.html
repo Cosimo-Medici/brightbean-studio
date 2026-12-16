@@ -1,4 +1,31 @@
-{% comment %}Page heading for the LinkedIn posts pages (the board and one post), the Tweets page, and the Essays pages. Each is its own item in the left navigation.{% endcomment %}
-<div class="w-full min-h-[60px] inline-flex flex-row justify-between items-center px-6 pt-6 pb-0 mb-2 border-b border-stone-200">
-    <h1 class="text-2xl font-semibold text-stone-900 pb-4" style="letter-spacing: -0.01em;">{% if page == "tweets" %}Tweets{% elif page == "essays" %}Essays{% else %}LinkedIn posts{% endif %}</h1>
+{% comment %}Page heading for the three content types: LinkedIn posts, Tweets, and Essays. Each type has two tabs: its Ideas board and its Review pages. `page` is "essays", "tweets", or empty for LinkedIn posts. `tab` is "ideas" or empty for Review. `new_idea` adds the New idea button, for an Ideas board. The left navigation item for each type opens its Ideas tab.{% endcomment %}
+<div class="w-full min-h-[60px] flex flex-row justify-between items-end gap-4 px-6 pt-6 pb-0 mb-2 border-b border-stone-200">
+    <div class="flex items-end gap-6 min-w-0">
+        <h1 class="text-2xl font-semibold text-stone-900 pb-3" style="letter-spacing: -0.01em;">{% if page == "tweets" %}Tweets{% elif page == "essays" %}Essays{% else %}LinkedIn posts{% endif %}</h1>
+        <nav class="flex items-end gap-1" aria-label="{% if page == 'tweets' %}Tweets{% elif page == 'essays' %}Essays{% else %}LinkedIn posts{% endif %} pages" data-type-tabs>
+            {% if page == "tweets" %}
+            <a href="{% url 'composer:ideas_tweets' workspace_id=workspace.id %}" data-tab="ideas" class="type-tab{% if tab == 'ideas' %} active{% endif %}"{% if tab == 'ideas' %} aria-current="page"{% endif %}>Ideas</a>
+            <a href="{% url 'review:tweets' workspace_id=workspace.id %}" data-tab="review" class="type-tab{% if tab != 'ideas' %} active{% endif %}"{% if tab != 'ideas' %} aria-current="page"{% endif %}>Review</a>
+            {% elif page == "essays" %}
+            <a href="{% url 'composer:ideas_essays' workspace_id=workspace.id %}" data-tab="ideas" class="type-tab{% if tab == 'ideas' %} active{% endif %}"{% if tab == 'ideas' %} aria-current="page"{% endif %}>Ideas</a>
+            <a href="{% url 'review:essays' workspace_id=workspace.id %}" data-tab="review" class="type-tab{% if tab != 'ideas' %} active{% endif %}"{% if tab != 'ideas' %} aria-current="page"{% endif %}>Review</a>
+            {% else %}
+            <a href="{% url 'composer:ideas_linkedin' workspace_id=workspace.id %}" data-tab="ideas" class="type-tab{% if tab == 'ideas' %} active{% endif %}"{% if tab == 'ideas' %} aria-current="page"{% endif %}>Ideas</a>
+            <a href="{% url 'review:board' workspace_id=workspace.id %}" data-tab="review" class="type-tab{% if tab != 'ideas' %} active{% endif %}"{% if tab != 'ideas' %} aria-current="page"{% endif %}>Review</a>
+            {% endif %}
+        </nav>
+    </div>
+    {% if new_idea %}
+    <button data-add-idea type="button"
+            @click="showCreateModal = true; createSelectedGroup = _defaultGroupId"
+            class="mb-2 inline-flex items-center gap-1.5 px-4 py-1.5 text-sm font-semibold text-orange-600 bg-orange-50 border border-orange-200 rounded-full hover:bg-orange-100 hover:border-orange-300 active:bg-orange-100 transition-all duration-150 cursor-pointer">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+        New idea
+    </button>
+    {% endif %}
 </div>
+<style>
+    .type-tab { padding: 0 12px 10px; font-size: 14px; font-weight: 600; color: #78716c; border-bottom: 2px solid transparent; margin-bottom: -1px; text-decoration: none; }
+    .type-tab:hover { color: #1c1917; }
+    .type-tab.active { color: #c2410c; border-bottom-color: #ea580c; }
+</style>

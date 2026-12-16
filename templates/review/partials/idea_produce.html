@@ -1,0 +1,22 @@
+{% comment %}"Also produce": one button for each type of this idea not yet produced, such as "Produce tweet". A press starts
+writing at once, and the card appears on that type's Ideas board. `related` comes from apps/review/ideas.py related_view.
+`back` is the page to return to. `mode` is "inline" (the button is its own form), "buttons" (buttons that submit forms
+placed elsewhere with the `form` attribute, for a spot inside another form), or "forms" (those forms, hidden).{% endcomment %}
+{% if related.also_open and can_review %}
+{% for opt in related.also %}{% if opt.enabled %}
+{% if mode == "forms" %}
+<form method="post" id="produce-{{ related.idea_id }}-{{ opt.key }}" action="{% url 'composer:idea_also' workspace_id=workspace.id idea_id=related.idea_id fmt=opt.key %}" hidden>
+    {% csrf_token %}
+    <input type="hidden" name="next" value="{{ back }}">
+</form>
+{% elif mode == "buttons" %}
+<button type="submit" form="produce-{{ related.idea_id }}-{{ opt.key }}" class="review-btn" data-also-format="{{ opt.key }}" data-produce-button title="{{ related.also_note }}">{{ opt.label }}</button>
+{% else %}
+<form method="post" action="{% url 'composer:idea_also' workspace_id=workspace.id idea_id=related.idea_id fmt=opt.key %}" class="inline-flex" data-produce="{{ opt.key }}">
+    {% csrf_token %}
+    <input type="hidden" name="next" value="{{ back }}">
+    <button type="submit" class="review-btn" data-also-format="{{ opt.key }}" data-produce-button title="{{ related.also_note }}">{{ opt.label }}</button>
+</form>
+{% endif %}
+{% endif %}{% endfor %}
+{% endif %}
