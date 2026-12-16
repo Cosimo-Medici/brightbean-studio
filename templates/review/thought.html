@@ -36,7 +36,7 @@
             <h2 class="text-xl font-semibold text-stone-900" data-thought-title>{{ idea.title }}</h2>
             <span class="review-chip accent" data-thought-column>{{ column }}</span>
         </div>
-        <p class="mt-1 thought-note">One idea, three pieces, written from the same research. Nothing is scheduled or posted until you press Schedule on a piece. The post and the tweet never wait for the video.</p>
+        <p class="mt-1 thought-note">One fund story, told on camera and adapted for LinkedIn and a tweet. Nothing is scheduled or posted until you press Schedule on a piece. The post and the tweet never wait for the video.</p>
         {% if produce.also_open and can_review %}
         <div class="mt-3" data-produce-essay>
             {% for opt in produce.also %}{% if opt.enabled and opt.key == "essay" %}
@@ -50,9 +50,9 @@
         {% endif %}
 
         <div class="mt-5 flex flex-col gap-5">
+            {% include "review/partials/thought_script.html" %}
             {% include "review/partials/thought_post.html" %}
             {% include "review/partials/thought_tweet.html" %}
-            {% include "review/partials/thought_script.html" %}
         </div>
     </div>
 </div>

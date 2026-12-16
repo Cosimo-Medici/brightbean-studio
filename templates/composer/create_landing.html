@@ -466,6 +466,13 @@
         </div>
     </div>
 
+    {% if pipeline == "thought" %}
+    <div class="px-6 pt-5 text-sm text-stone-600 max-w-4xl" data-fund-stories-brief>
+        <p><strong class="text-stone-900">Fund stories, told by you.</strong> Funny, surprising moments from fund work: your conversations, the odd bits of the job, and where AI comes into it. Add a rough anecdote or a story link. The Sunday research finds more to fill the gaps.</p>
+        <p class="mt-2">Pick an idea to get a short, conversational video script, a LinkedIn post and a tweet. Aim for two or three stories a week. Keep the telling relaxed and matter of fact; the situation supplies the humour.</p>
+    </div>
+    {% endif %}
+
     <!-- Ideas board -->
     <div class="p-6">
         <div id="kanban-board">
@@ -585,8 +592,8 @@
 
                 <!-- Body -->
                 <div class="idea-modal-body" @click="createGroupDropdownOpen = false; createTagDropdownOpen = false">
-                    <input type="text" name="title" required class="idea-title-input" placeholder="Give your idea a title">
-                    <textarea name="description" class="idea-desc-input" placeholder="Let it flow... or"></textarea>
+                    <input type="text" name="title" required class="idea-title-input" placeholder="{% if pipeline == 'thought' %}What happened?{% else %}Give your idea a title{% endif %}">
+                    <textarea name="description" class="idea-desc-input" placeholder="{% if pipeline == 'thought' %}Who were you talking to? What happened, and what was the funny or surprising detail? Add any AI connection, or paste a story link. Rough notes are fine.{% else %}Let it flow... or{% endif %}"></textarea>
                     <input type="file" name="media" x-ref="ideaFileInput" accept="{{ media_input_accept }}" style="display:none" multiple
                            @change="_handleFileSelect($event)">
 
@@ -790,8 +797,8 @@
                 <div class="idea-modal-body" @click="editGroupDropdownOpen = false; editTagDropdownOpen = false">
                     <input type="text" name="title" required
                            :value="editingIdea?.title || ''"
-                           class="idea-title-input" placeholder="Give your idea a title">
-                    <textarea name="description" class="idea-desc-input" placeholder="Let it flow... or"
+                           class="idea-title-input" placeholder="{% if pipeline == 'thought' %}What happened?{% else %}Give your idea a title{% endif %}">
+                    <textarea name="description" class="idea-desc-input" placeholder="{% if pipeline == 'thought' %}Who were you talking to? What happened, and what was the funny or surprising detail? Add any AI connection, or paste a story link. Rough notes are fine.{% else %}Let it flow... or{% endif %}"
                               x-text="editingIdea?.description || ''"></textarea>
                     <input type="file" name="media" x-ref="editIdeaFileInput" accept="{{ media_input_accept }}" style="display:none" multiple
                            @change="_handleEditFileSelect($event)">
