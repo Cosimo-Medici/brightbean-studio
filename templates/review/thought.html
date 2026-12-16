@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}{{ idea.title|truncatechars:60 }} - Founder Thoughts - {{ workspace.name }} - Cosimo Publishing{% endblock %}
+
+{% block extra_head %}
+{% include "review/partials/styles.html" %}
+{% include "review/partials/tweet_styles.html" %}
+<style>
+    .thought-card { background: #fff; border: 1px solid #E7E5E4; border-radius: 12px; padding: 20px; }
+    .thought-card h3 { font-size: 15px; font-weight: 700; color: #1C1917; }
+    .thought-text { white-space: pre-wrap; font-size: 15px; line-height: 1.55; color: #1C1917; overflow-wrap: anywhere; }
+    .thought-note { font-size: 13px; color: #78716C; }
+    .thought-note.error { color: #B91C1C; }
+    .thought-working { animation: review-pulse 1.6s ease-in-out infinite; }
+    .thought-script-text {
+        width: 100%; min-height: 260px; field-sizing: content; resize: vertical; overflow: auto;
+        border: 1px solid #D6D3D1; border-radius: 10px; padding: 12px 14px;
+        font-size: 17px; line-height: 1.6; color: #1C1917; background: #fff;
+    }
+    .thought-script-text:focus { outline: 2px solid #FDBA74; outline-offset: 0; border-color: #FB923C; }
+    .thought-drop { border: 2px dashed #D6D3D1; border-radius: 12px; padding: 18px; text-align: center; background: #FAFAF9; }
+    .thought-drop.over { border-color: #FB923C; background: #FFF7ED; }
+    .thought-bar { height: 6px; border-radius: 9999px; background: #E7E5E4; overflow: hidden; }
+    .thought-bar > span { display: block; height: 100%; width: 0; background: #EA580C; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="-m-6">
+    {% include "review/partials/header.html" with page="thoughts" %}
+
+    <div class="px-6 pt-4 pb-10 max-w-5xl">
+        <a href="{% url 'review:thoughts' workspace_id=workspace.id %}" class="review-link">Back to the Founder Thoughts</a>
+        <div class="mt-1 flex flex-wrap items-center gap-2">
+            <h2 class="text-xl font-semibold text-stone-900" data-thought-title>{{ idea.title }}</h2>
+            <span class="review-chip accent" data-thought-column>{{ column }}</span>
+        </div>
+        <p class="mt-1 thought-note">One idea, three pieces, written from the same research. Nothing is scheduled or posted until you press Schedule on a piece. The post and the tweet never wait for the video.</p>
+        {% if produce.also_open and can_review %}
+        <div class="mt-3" data-produce-essay>
+            {% for opt in produce.also %}{% if opt.enabled and opt.key == "essay" %}
+            <form method="post" action="{% url 'composer:idea_also' workspace_id=workspace.id idea_id=idea.id fmt=opt.key %}" class="inline-flex" data-produce="{{ opt.key }}">
+                {% csrf_token %}
+                <input type="hidden" name="next" value="{{ here }}">
+                <button type="submit" class="review-btn" data-also-format="{{ opt.key }}" title="{{ produce.also_note }}">{{ opt.label }}</button>
+            </form>
+            {% endif %}{% endfor %}
+        </div>
+        {% endif %}
+
+        <div class="mt-5 flex flex-col gap-5">
+            {% include "review/partials/thought_post.html" %}
+            {% include "review/partials/thought_tweet.html" %}
+            {% include "review/partials/thought_script.html" %}
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/autosave.js' %}"></script>
+{% include "review/partials/tweet_scripts.html" %}
+<script nonce="{{ request.csp_nonce }}">
+(function () {
+    // The script's spoken length, as the words stand now: 150 words a minute.
+    function clock(s) { return Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2); }
+    function update(box) {
+        var out = document.getElementById('script-spoken');
+        if (!out) return;
+        var words = box.value.trim() ? box.value.trim().split(/\s+/).length : 0;
+        out.textContent = clock(Math.round(words * 60 / 150)) + ' spoken, ' + words.toLocaleString('en-US') + (words === 1 ? ' word' : ' words') + ' at 150 words a minute';
+    }
+    document.addEventListener('input', function (e) { if (e.target.matches('[data-script-text]')) update(e.target); });
+
+    // Upload the recording with a progress bar. The page reloads on its own states when it is done.
+    function upload(form, file) {
+        var bar = form.querySelector('[data-upload-bar]');
+        var status = form.querySelector('[data-upload-status]');
+        var data = new FormData();
+        data.append('csrfmiddlewaretoken', form.querySelector('[name=csrfmiddlewaretoken]').value);
+        data.append('recording', file);
+        var xhr = new XMLHttpRequest();
+        xhr.open('POST', form.action);
+        xhr.setRequestHeader('X-Requested-With', 'fetch');
+        xhr.upload.onprogress = function (ev) {
+            if (!ev.lengthComputable) return;
+            var pct = Math.round(ev.loaded / ev.total * 100);
+            bar.parentNode.hidden = false;
+            bar.style.width = pct + '%';
+            status.textContent = 'Uploading ' + pct + '%';
+        };
+        xhr.onload = function () {
+            var body = {};
+            try { body = JSON.parse(xhr.responseText); } catch (err) {}
+            if (xhr.status >= 200 && xhr.status < 300) {
+                status.textContent = 'Uploaded. Your Mac edits it next.';
+                window.location.reload();
+            } else {
+                status.textContent = body.error || 'The upload failed. Try again.';
+                status.classList.add('text-red-700');
+            }
+        };
+        xhr.onerror = function () { status.textContent = 'The upload failed. Check your connection and try again.'; status.classList.add('text-red-700'); };
+        xhr.send(data);
+        status.textContent = 'Uploading 0%';
+    }
+    document.addEventListener('change', function (e) {
+        if (e.target.matches('[data-recording-input]') && e.target.files.length) upload(e.target.closest('form'), e.target.files[0]);
+    });
+    ['dragover', 'dragleave', 'drop'].forEach(function (type) {
+        document.addEventListener(type, function (e) {
+            var zone = e.target.closest && e.target.closest('[data-drop]');
+            if (!zone) return;
+            e.preventDefault();
+            zone.classList.toggle('over', type === 'dragover');
+            if (type === 'drop' && e.dataTransfer.files.length) upload(zone.closest('form'), e.dataTransfer.files[0]);
+        });
+    });
+})();
+</script>
+{% endblock %}

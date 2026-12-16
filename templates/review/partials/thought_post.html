@@ -1,0 +1,23 @@
+{% comment %}The Founder Thought's LinkedIn post: its text, its state, and a link to its own page, which has the editor, the change chat, and Schedule. One implementation. Reloads itself while the post is written.{% endcomment %}
+{% with p=post_part %}
+<section id="thought-post" class="thought-card" aria-label="LinkedIn post" data-piece="linkedin" data-piece-status="{{ p.status }}"
+         {% if p.status == "queued" or p.status == "writing" or p.post and p.in_production %}hx-get="{% url 'review:thought_part' workspace_id=workspace.id idea_id=idea.id part='post' %}" hx-trigger="every 4s" hx-swap="outerHTML"{% endif %}>
+    <div class="flex flex-wrap items-center gap-2">
+        <h3>LinkedIn post</h3>
+        <span class="review-chip{% if p.status == 'written' and p.post and not p.in_production %} accent{% endif %}" data-piece-state>{% if p.post and not p.in_production %}{{ p.state }}{% else %}{{ p.label }}{% endif %}</span>
+        {% if p.post and not p.in_production %}<a class="review-link ml-auto" href="{{ p.url }}" data-open-post>Open the post to edit, ask for changes, or schedule it</a>{% endif %}
+    </div>
+    {% if p.post and not p.in_production %}
+    <p class="mt-3 thought-text" data-post-text>{{ p.text }}</p>
+    {% for line in p.scheduled_lines %}<p class="mt-2 thought-note" data-post-scheduled>{{ line }}</p>{% endfor %}
+    {% if not p.scheduled_lines %}<p class="mt-2 thought-note">Not scheduled. It posts only after you press Schedule on its page.</p>{% endif %}
+    {% elif p.status == "failed" %}
+    <p class="mt-3 thought-note error" data-piece-failure>Not written: {{ p.reason }}</p>
+    {% if can_review %}{% include "review/partials/thought_retry.html" with fmt="linkedin" %}{% endif %}
+    {% elif p.status == "none" %}
+    <p class="mt-3 thought-note">Not picked yet.</p>
+    {% else %}
+    <p class="mt-3 thought-note thought-working" data-piece-working>{% if p.status == "queued" %}Queued. Your Mac starts it within a minute when it's on.{% else %}Your Mac is writing this post. It appears here when it's ready to review.{% endif %}</p>
+    {% endif %}
+</section>
+{% endwith %}

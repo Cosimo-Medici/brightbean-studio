@@ -1,0 +1,29 @@
+{% comment %}The tweet card's styles. The Tweets page and a Founder Thought's page both include them.{% endcomment %}
+<style>
+    .tweet-card { background: #fff; border: 1px solid #E7E5E4; border-radius: 12px; padding: 20px; }
+    .tweet-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+    @media (min-width: 1000px) { .tweet-grid { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); } }
+    .tweet-text {
+        /* The box is as tall as its text with no script (field-sizing), scrolls if it ever isn't, and drags taller. */
+        width: 100%; min-height: 190px; field-sizing: content; resize: vertical; overflow: auto;
+        border: 1px solid #D6D3D1; border-radius: 10px; padding: 12px 14px;
+        font-size: 16px; line-height: 1.5; color: #1C1917; background: #fff;
+    }
+    .tweet-text:focus { outline: 2px solid #FDBA74; outline-offset: 0; border-color: #FB923C; }
+    .tweet-read { white-space: pre-wrap; font-size: 16px; line-height: 1.5; color: #1C1917; overflow-wrap: anywhere; }
+    .tweet-count { font-size: 12px; font-weight: 600; color: #78716C; }
+    .tweet-count.over { color: #B91C1C; }
+    .tweet-context { border-left: 1px solid #E7E5E4; padding-left: 24px; }
+    @media (max-width: 999px) { .tweet-context { border-left: 0; padding-left: 0; border-top: 1px solid #E7E5E4; padding-top: 16px; } }
+    .tweet-context h4 { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #78716C; margin: 14px 0 4px; }
+    .tweet-context h4:first-child { margin-top: 0; }
+    .tweet-context p, .tweet-context li { font-size: 14px; line-height: 1.5; color: #292524; overflow-wrap: anywhere; }
+    .tweet-context blockquote { margin: 6px 0 0; padding: 6px 12px; border-left: 3px solid #FDBA74; background: #FFFBF5; font-size: 13px; line-height: 1.5; color: #44403C; }
+    .tweet-note { font-size: 13px; color: #78716C; }
+    .tweet-picture { margin-top: 16px; }
+    .tweet-picture img { width: 100%; border: 1px solid #E7E5E4; border-radius: 8px; display: block; }
+    .tweet-picture.off img { opacity: 0.35; }
+    .tweet-picture figcaption { margin-top: 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: #78716C; }
+    .tweet-note.error { color: #B91C1C; }
+    .tweet-working { animation: review-pulse 1.6s ease-in-out infinite; }
+</style>

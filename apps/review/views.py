@@ -601,6 +601,8 @@ def _tweet_view(tweet: Tweet) -> dict:
         **_picker_values(tweet.scheduled_at if tweet.status == Tweet.Status.SCHEDULED else None),
         # The idea on the Ideas board this tweet was written from, when the owner picked one (EXE-282).
         "idea": idea,
+        # EXE-329. The page of all three pieces, when the tweet is one piece of a Founder Thought.
+        "thought_url": ideas.thought_url(idea),
         # The other formats of that idea, and "Also write as" (phase 6). None for a tweet with no idea.
         "related": ideas.related_view(idea, ideas.TWEET),
         # True when the tweet was written from the same research and argument as the idea's post.

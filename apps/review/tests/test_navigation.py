@@ -32,7 +32,7 @@ from apps.social_accounts.models import AnalyticsPlatformConfig, SocialAccount
 from apps.workspaces.models import Workspace
 
 NAV = re.compile(r'data-nav="([a-z-]+)"')
-PLANNED_ORDER = ["scheduled", "essays", "linkedin-posts", "tweets", "show", "social-inbox", "notifications"]
+PLANNED_ORDER = ["scheduled", "founder-thoughts", "essays", "linkedin-posts", "tweets", "show", "social-inbox", "notifications"]
 
 
 @pytest.fixture
@@ -196,6 +196,7 @@ class TestPagesFromTheNavigation:
     @pytest.mark.parametrize(
         ("pipeline", "title", "nav", "tab_nav"),
         [
+            ("thoughts", "Founder Thoughts", "founder-thoughts", "thoughts"),
             ("essays", "Essays", "essays", "essays"),
             ("linkedin", "LinkedIn posts", "linkedin-posts", ""),
             ("tweets", "Tweets", "tweets", "tweets"),

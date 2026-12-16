@@ -10,6 +10,7 @@ app_name = "composer"
 urlpatterns = [
     # Each type has its own Ideas board (EXE-328). The old Ideas address opens the LinkedIn board.
     path("create/", views.create_landing, name="create_landing"),
+    path("ideas/thoughts/", views.ideas_board_page, {"pipeline": "thought"}, name="ideas_thoughts"),
     path("ideas/essays/", views.ideas_board_page, {"pipeline": "essay"}, name="ideas_essays"),
     path("ideas/linkedin/", views.ideas_board_page, {"pipeline": "linkedin"}, name="ideas_linkedin"),
     path("ideas/tweets/", views.ideas_board_page, {"pipeline": "tweet"}, name="ideas_tweets"),

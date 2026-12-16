@@ -9,7 +9,8 @@
                 <span class="review-chip" data-state>{% if t.change_request %}Being rewritten{% else %}{{ t.get_status_display }}{% endif %}</span>
                 <span id="tweet-edited-{{ t.id }}" class="review-chip" data-edited{% if not edited or t.status == "posted" %} style="display:none"{% endif %}>Edited by you</span>
                 <span class="text-[11px] text-stone-500">Written {{ t.created_at|date:"D j M, g:i a" }}</span>
-                {% if idea %}<a class="text-[11px] font-semibold text-orange-700 hover:underline" data-tweet-idea href="{% url 'composer:ideas_tweets' workspace_id=workspace.id %}">From the idea "{{ idea.title }}"</a>{% endif %}
+                {% if thought_url %}<a class="review-chip accent" data-founder-thought href="{{ thought_url }}">Founder Thought</a>
+                {% elif idea %}<a class="text-[11px] font-semibold text-orange-700 hover:underline" data-tweet-idea href="{% url 'composer:ideas_tweets' workspace_id=workspace.id %}">From the idea "{{ idea.title }}"</a>{% endif %}
             </div>
             {% if introduces %}<p class="mb-3 text-sm text-stone-700" data-introduces>Introduces the essay: <a class="font-semibold text-orange-700 hover:underline" href="{{ introduces_url }}">{{ introduces.title }}</a></p>{% endif %}
             {% if related %}

@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import essay_views, views
+from . import essay_views, thought_views, views
 
 app_name = "review"
 
@@ -32,6 +32,16 @@ urlpatterns = [
     path("essays/<uuid:essay_id>/preview/", essay_views.essay_preview, name="essay_preview"),
     path("essays/<uuid:essay_id>/cartoon/", essay_views.essay_cartoon, name="essay_cartoon"),
     path("essays/<uuid:essay_id>/<str:action>/", essay_views.essay_action, name="essay_action"),
+    path("thoughts/", thought_views.thoughts_page, name="thoughts"),
+    path("thoughts/<uuid:idea_id>/", thought_views.thought_page, name="thought"),
+    path("thoughts/<uuid:idea_id>/part/<str:part>/", thought_views.thought_part, name="thought_part"),
+    path("thoughts/<uuid:idea_id>/teleprompter/", thought_views.thought_teleprompter, name="thought_teleprompter"),
+    path("thoughts/<uuid:idea_id>/recording/", thought_views.thought_recording, name="thought_recording"),
+    path(
+        "thoughts/<uuid:idea_id>/script/<str:action>/",
+        thought_views.thought_script_action,
+        name="thought_script_action",
+    ),
     path("show/", views.show_page, name="show"),
     path("show/board/", views.show_board, name="show_board"),
     path("show/cards/<uuid:card_id>/", views.show_card, name="show_card"),

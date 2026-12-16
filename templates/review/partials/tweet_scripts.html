@@ -1,0 +1,43 @@
+{% comment %}The tweet card's character count and its form guard. The Tweets page and a Founder Thought's page both include them.{% endcomment %}
+<script nonce="{{ request.csp_nonce }}">
+    // The character count as X counts it: every link is 23, and a character outside the Latin ranges is 2.
+    (function () {
+        function weighted(text) {
+            var n = 0;
+            var rest = text.replace(/https?:\/\/\S+/g, function () { n += 23; return ''; });
+            Array.from(rest).forEach(function (ch) {
+                var c = ch.codePointAt(0);
+                n += (c <= 0x10FF || (c >= 0x2000 && c <= 0x200D) || (c >= 0x2010 && c <= 0x201F) || (c >= 0x2032 && c <= 0x2037)) ? 1 : 2;
+            });
+            return n;
+        }
+        function count(box) {
+            // The box grows to show the whole tweet.
+            if (!(window.CSS && CSS.supports('field-sizing', 'content'))) {
+                box.style.height = 'auto';
+                box.style.height = (box.scrollHeight + 2) + 'px';
+            }
+            var card = box.closest('.tweet-card');
+            var out = card && card.querySelector('[data-count]');
+            if (!out) return;
+            var max = Number(box.dataset.max) || 280;
+            var n = weighted(box.value.trim());
+            out.textContent = n + ' of ' + max + ' characters';
+            out.classList.toggle('over', n > max);
+            card.querySelectorAll('[data-approve], [data-schedule-at]').forEach(function (button) {
+                button.disabled = n > max || n === 0;
+            });
+        }
+        // The card's buttons send every action, so the form itself never submits. The production script policy blocks
+        // inline handlers, so this is here and not on the form.
+        document.addEventListener('submit', function (e) { if (e.target.matches('[data-tweet-form]')) e.preventDefault(); });
+        document.addEventListener('input', function (e) { if (e.target.matches('[data-tweet-text]')) count(e.target); });
+        document.body.addEventListener('htmx:afterSwap', function () { document.querySelectorAll('[data-tweet-text]').forEach(count); });
+        var all = function () { document.querySelectorAll('[data-tweet-text]').forEach(count); };
+        all();
+        // The page's font loads after the first count and changes where lines wrap, so the boxes are sized again.
+        window.addEventListener('load', all);
+        window.addEventListener('resize', all);
+        if (document.fonts && document.fonts.ready) document.fonts.ready.then(all);
+    })();
+</script>

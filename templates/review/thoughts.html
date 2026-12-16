@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+
+{% block title %}Founder Thoughts - {{ workspace.name }} - Cosimo Publishing{% endblock %}
+
+{% block extra_head %}
+{% include "review/partials/styles.html" %}
+{% endblock %}
+
+{% block content %}
+<div class="-m-6">
+    {% include "review/partials/header.html" with page="thoughts" %}
+
+    <div class="px-6 pt-4 pb-10 max-w-6xl">
+        <p class="text-sm text-stone-600">A Founder Thought is written as a LinkedIn post, a tweet, and a script for a short video, all from one piece of research. Drag an idea to Write these on the <a class="review-link" href="{{ board_url }}">Founder Thoughts Ideas board</a>. Open a thought here to read all three pieces together, film the script, and schedule each piece. Nothing is scheduled or posted until you press Schedule on a piece, and the post and the tweet never wait for the video.</p>
+
+        {% if rows %}
+        <ul class="mt-4 flex flex-col gap-3" data-thoughts>
+            {% for r in rows %}
+            <li class="review-card" data-thought="{{ r.idea.id }}" data-column="{{ r.column }}">
+                <div class="flex flex-wrap items-center gap-2">
+                    <a class="font-semibold text-stone-900 hover:underline" href="{{ r.url }}">{{ r.idea.title }}</a>
+                    <span class="review-chip accent" data-thought-column>{{ r.column }}</span>
+                </div>
+                <ul class="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-sm text-stone-700">
+                    {% for p in r.pieces %}
+                    <li data-piece="{{ p.out.format|default:'' }}" data-piece-status="{{ p.status }}"><span class="font-semibold">{{ p.word }}:</span> {{ p.label }}</li>
+                    {% endfor %}
+                    {% if r.recording %}<li data-piece-recording><span class="font-semibold">Recording:</span> {{ r.recording }}</li>{% endif %}
+                </ul>
+            </li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <p class="mt-6 text-sm text-stone-500" data-no-thoughts>No Founder Thought has been picked yet. Drag an idea to Write these on the Ideas board to start one.</p>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

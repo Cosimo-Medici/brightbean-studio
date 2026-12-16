@@ -316,7 +316,7 @@ def _store_composer_upload(request, workspace, uploaded_file, *, images_only=Fal
 
 
 def _board_pipeline(request, default=None):
-    """The type whose board the request came from: ``essay``, ``linkedin``, or ``tweet``. A request that names
+    """The type whose board the request came from: ``thought``, ``essay``, ``linkedin``, or ``tweet``. A request that names
     none, or an unknown one, is the LinkedIn board's, as the old single Ideas page was (EXE-328)."""
     from apps.review import ideas as review_ideas
 
@@ -587,9 +587,9 @@ def _sync_idea_media_attachments(idea, workspace, ordered_asset_ids):
         idea.save(update_fields=["media_asset", "updated_at"])
 
 
-PIPELINE_PAGES = {"essay": "essays", "linkedin": "", "tweet": "tweets"}
-PIPELINE_NOUNS = {"essay": "essay", "linkedin": "LinkedIn post", "tweet": "tweet"}
-PIPELINE_LABELS = {"essay": "Essays", "linkedin": "LinkedIn posts", "tweet": "Tweets"}
+PIPELINE_PAGES = {"thought": "thoughts", "essay": "essays", "linkedin": "", "tweet": "tweets"}
+PIPELINE_NOUNS = {"thought": "Founder Thought", "essay": "essay", "linkedin": "LinkedIn post", "tweet": "tweet"}
+PIPELINE_LABELS = {"thought": "Founder Thoughts", "essay": "Essays", "linkedin": "LinkedIn posts", "tweet": "Tweets"}
 
 
 @login_required
@@ -608,7 +608,7 @@ def create_landing(request, workspace_id):
 @login_required
 @require_permission("create_posts")
 def ideas_board_page(request, workspace_id, pipeline):
-    """Render one type's Ideas board: Essays, LinkedIn posts, or Tweets (EXE-328)."""
+    """Render one type's Ideas board: Founder Thoughts, Essays, LinkedIn posts, or Tweets (EXE-328, EXE-329)."""
     from apps.review import ideas as review_ideas
 
     workspace = _get_workspace(request, workspace_id)

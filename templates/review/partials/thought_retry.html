@@ -1,0 +1,6 @@
+{% comment %}"Try again" for one piece that wasn't written. It writes only that piece, unless the shared argument failed, which queues every piece it failed. `fmt` is linkedin, tweet, or script.{% endcomment %}
+<form method="post" class="mt-2" action="{% url 'review:thought_script_action' workspace_id=workspace.id idea_id=idea.id action='retry' %}" data-piece-retry-form>
+    {% csrf_token %}
+    <input type="hidden" name="format" value="{{ fmt }}">
+    <button type="submit" class="review-btn" data-piece-retry="{{ fmt }}">Try again</button>
+</form>
