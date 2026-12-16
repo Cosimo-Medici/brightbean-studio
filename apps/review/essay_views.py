@@ -131,6 +131,10 @@ def _tweet_state(tweet: Tweet) -> str:
     return tweet.get_status_display()
 
 
+def essay_piece_written(essay: Essay, which: str) -> bool:
+    return bool(essay.intro_post_id if which == "post" else essay.intro_tweet_id)
+
+
 def _intro_rows(essay: Essay, now: dt.datetime) -> list[dict]:
     """The LinkedIn post and the tweet that introduce the essay, each with its link and its state.
 
@@ -176,9 +180,12 @@ def _intro_rows(essay: Essay, now: dt.datetime) -> list[dict]:
                 "early": bool(held and essays.intro_scheduled(essay, which) and essays.intro_early(essay, which)),
             }
         )
-    # A piece the Mac couldn't write: "Tweet: not written. <reason>", with Try again (EXE-282).
+    # A piece the owner asked for and the Mac is writing, or couldn't write: "Tweet: not written. <reason>", with
+    # Try again (EXE-282). A piece never asked for shows nothing here: Produce offers it (EXE-328).
     for which in essays.PIECES:
         line = essays.missing_line(essay, which)
+        if not line and essays.open_piece_job(essay, which) is not None and not essay_piece_written(essay, which):
+            line = "being written. Your Mac writes it from the essay's folder, and the chat says when it's ready."
         if line:
             rows.append(
                 {
@@ -250,6 +257,8 @@ def essay_context(request, workspace, essay: Essay) -> dict:
         if essay.status == Essay.Status.SCHEDULED and essay.scheduled_at
         else "",
         "intro": _intro_rows(essay, now),
+        # "Produce LinkedIn post" and "Produce tweet": the pieces never asked for. They stay after scheduling.
+        "produce": essays.produce_options(essay) if can_review and essay.status != Essay.Status.DISCARDED else [],
         "held": essays.held(essay),
         "handoff": handoff_view(essay) if st in ("ready", "published") else None,
         # Phase 8: Substack and Medium. The paste-ready view stays on the page in every other state, folded, as the
@@ -429,11 +438,13 @@ def essay_action(request, workspace_id, essay_id, action):
         elif action == "piece":
             # Try again on a piece the Mac couldn't write: the Mac writes only that piece (EXE-282).
             piece = request.POST.get("piece", "")
+            asked = bool(essays.missing_reason(essay, piece))
             essays.retry_piece(essay, piece, request.user)
             word = essays.PIECE_WORDS.get(piece, piece)
             messages.success(
                 request,
-                f"Your Mac writes the {word} again within a minute when it's on. It reuses the essay and its cartoon.",
+                f"Your Mac writes the {word} {'again ' if asked else ''}within a minute when it's on. "
+                "It reuses the essay and its cartoon, and nothing is scheduled.",
             )
         elif action == "medium":
             on = request.POST.get("on") == "1"

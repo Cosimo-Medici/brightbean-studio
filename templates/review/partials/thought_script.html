@@ -1,0 +1,70 @@
+{% comment %}The Founder Thought's video script: the words he reads (edited in place, saved by itself), its spoken length, the teleprompter, a change request, and the recording. Reloads itself only while there is no editor to protect: while the script is written, or while GPT changes it.{% endcomment %}
+{% with p=script_part s=script_part.script %}
+<section id="thought-script" class="thought-card" aria-label="Video script" data-piece="script" data-piece-status="{{ p.status }}"
+         {% if not s and p.status == "queued" or not s and p.status == "writing" or s.change_request %}hx-get="{% url 'review:thought_part' workspace_id=workspace.id idea_id=idea.id part='script' %}" hx-trigger="every 4s" hx-swap="outerHTML"{% endif %}>
+    <div class="flex flex-wrap items-center gap-2">
+        <h3>Video script</h3>
+        <span class="review-chip{% if s %} accent{% endif %}" data-piece-state>{% if s %}Ready to film{% else %}{{ p.label }}{% endif %}</span>
+        {% if s %}<span id="script-edited" class="review-chip" data-edited{% if not p.changed_by_owner %} style="display:none"{% endif %}>Edited by you</span>{% endif %}
+    </div>
+
+    {% if s %}
+    {% if s.title %}<p class="mt-2 text-sm font-semibold text-stone-800" data-script-title>{{ s.title }}</p>{% endif %}
+    {% if s.hook %}<p class="mt-1 thought-note" data-script-hook>Opening: {{ s.hook }}</p>{% endif %}
+
+    {% if p.editable %}
+    <form class="mt-3" data-autosave="script-{{ s.id }}" data-autosave-url="{% url 'review:thought_script_action' workspace_id=workspace.id idea_id=idea.id action='save' %}" method="post" action="{% url 'review:thought_script_action' workspace_id=workspace.id idea_id=idea.id action='save' %}">
+        {% csrf_token %}
+        <label class="sr-only" for="script-text">The words you read</label>
+        <textarea id="script-text" name="body" class="thought-script-text" data-script-text data-autosave-field data-autosave-required data-autosave-label="script">{{ s.body }}</textarea>
+        <div class="mt-2 flex flex-wrap items-center gap-3">
+            <span id="script-spoken" class="thought-note" data-spoken>{{ p.spoken }}</span>
+            <span class="ml-auto"></span>
+            <span class="autosave-status" data-autosave-status role="status" aria-live="polite"></span>
+        </div>
+    </form>
+    {% else %}
+    <p class="mt-3 thought-text" data-script-read>{{ s.body }}</p>
+    <p class="mt-2 thought-note" id="script-spoken" data-spoken>{{ p.spoken }}</p>
+    {% endif %}
+
+    <div class="mt-3 flex flex-wrap items-center gap-2">
+        <a class="review-btn primary" href="{{ p.teleprompter_url }}" data-teleprompter>Open the teleprompter</a>
+        <span class="thought-note">Large text that scrolls while you read. It works on a phone.</span>
+    </div>
+
+    {% if s.on_screen %}
+    <h4 class="mt-4 text-[11px] font-bold uppercase tracking-wide text-stone-500">Text on screen</h4>
+    <ul class="mt-1 list-disc pl-5 text-sm text-stone-700" data-on-screen>{% for n in s.on_screen %}<li>{{ n }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if s.sources %}
+    <h4 class="mt-4 text-[11px] font-bold uppercase tracking-wide text-stone-500">Sources</h4>
+    <ul class="mt-1 flex flex-col gap-1">{% for src in s.sources %}<li class="text-sm">{% if src.url %}<a class="review-link" href="{{ src.url }}" target="_blank" rel="noopener noreferrer">{{ src.label|default:src.url }}</a>{% else %}{{ src.label }}{% endif %}</li>{% endfor %}</ul>
+    {% endif %}
+
+    {% if s.change_request %}<p class="mt-3 thought-note thought-working" data-working>GPT is changing it: "{{ s.change_request }}". The new version appears here when it arrives.</p>{% endif %}
+    {% if s.change_reply and not s.change_request %}<p class="mt-3 text-sm text-stone-700" data-change-reply><span class="font-semibold">Last change:</span> {{ s.change_reply }}</p>{% endif %}
+    {% if s.change_note %}<p class="mt-3 thought-note error" data-change-note>The last change wasn't made: {{ s.change_note }}</p>{% endif %}
+    {% if p.can_review and not s.change_request %}
+    <form method="post" class="mt-3 flex items-end gap-2" action="{% url 'review:thought_script_action' workspace_id=workspace.id idea_id=idea.id action='change' %}">
+        {% csrf_token %}
+        <label class="sr-only" for="script-change">Ask for a change</label>
+        <input id="script-change" name="body" class="review-input" autocomplete="off" required placeholder="Ask for a change: shorter, open with the number, plainer words">
+        <button type="submit" class="review-btn" data-change>Send</button>
+    </form>
+    {% endif %}
+
+    {% include "review/partials/thought_recording.html" %}
+
+    {% elif p.status == "failed" %}
+    <p class="mt-3 thought-note error" data-piece-failure>Not written: {{ p.reason }}</p>
+    {% if p.can_review %}{% include "review/partials/thought_retry.html" with fmt="script" %}{% endif %}
+    {% elif p.status == "none" %}
+    <p class="mt-3 thought-note">Not picked yet.</p>
+    {% elif p.status == "queued" %}
+    <p class="mt-3 thought-note thought-working" data-piece-working data-script-waits>Queued. Your Mac writes the script within a minute when it has the Founder Thoughts update. Until it has the update, the script waits. The post and the tweet don't wait for it.</p>
+    {% else %}
+    <p class="mt-3 thought-note thought-working" data-piece-working>Your Mac is writing this script. It appears here when it's ready to read and film.</p>
+    {% endif %}
+</section>
+{% endwith %}

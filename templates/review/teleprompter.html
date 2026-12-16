@@ -1,0 +1,102 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Teleprompter - {{ script.title|truncatechars:60 }}</title>
+    <style nonce="{{ request.csp_nonce }}">
+        * { box-sizing: border-box; }
+        html, body { margin: 0; height: 100%; background: #fff; color: #1C1917; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+        body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+        .tp-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px calc(10px + env(safe-area-inset-top)) 12px; border-bottom: 1px solid #E7E5E4; background: #FAFAF9; }
+        .tp-bar a, .tp-bar button, .tp-bar select { min-height: 44px; padding: 0 16px; border-radius: 9999px; border: 1px solid #D6D3D1; background: #fff; color: #44403C; font-size: 16px; font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; cursor: pointer; }
+        .tp-bar .tp-go { background: #EA580C; border-color: #EA580C; color: #fff; min-width: 96px; justify-content: center; }
+        .tp-bar button[aria-pressed="true"] { background: #FFF7ED; border-color: #FB923C; color: #C2410C; }
+        .tp-bar label { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: #57534E; font-weight: 600; }
+        .tp-meta { font-size: 13px; color: #78716C; margin-left: auto; }
+        .tp-stage { position: relative; flex: 1; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+        .tp-stage::-webkit-scrollbar { display: none; }
+        .tp-text { padding: 36vh 6vw 60vh; font-size: var(--tp-size, 44px); line-height: 1.5; font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 1100px; margin: 0 auto; }
+        .tp-text.mirror { transform: scaleX(-1); }
+        .tp-line { position: absolute; left: 0; right: 0; top: 36vh; height: 0; border-top: 2px solid rgba(234, 88, 12, 0.35); pointer-events: none; }
+        @media (max-width: 600px) { .tp-text { --tp-size: 34px; } .tp-meta { width: 100%; margin-left: 0; } }
+    </style>
+</head>
+<body>
+    <div class="tp-bar" role="toolbar" aria-label="Teleprompter controls">
+        <a href="{{ thought_url }}" data-tp-back>Back</a>
+        <button type="button" class="tp-go" data-tp-go aria-label="Start">Start</button>
+        <label>Speed
+            <select data-tp-speed aria-label="Speed">
+                <option value="0.5">0.5x</option>
+                <option value="0.75">0.75x</option>
+                <option value="1" selected>1x</option>
+                <option value="1.25">1.25x</option>
+                <option value="1.5">1.5x</option>
+                <option value="2">2x</option>
+            </select>
+        </label>
+        <button type="button" data-tp-mirror aria-pressed="false">Mirror</button>
+        <button type="button" data-tp-smaller aria-label="Smaller text">A-</button>
+        <button type="button" data-tp-larger aria-label="Larger text">A+</button>
+        <button type="button" data-tp-top>Back to the top</button>
+        <span class="tp-meta" data-tp-meta>{{ spoken }}. 1x is 150 words a minute.</span>
+    </div>
+    <div class="tp-stage" data-tp-stage>
+        <div class="tp-line" aria-hidden="true"></div>
+        <div class="tp-text" data-tp-text>{{ script.body }}</div>
+    </div>
+    <script nonce="{{ request.csp_nonce }}">
+    (function () {
+        var stage = document.querySelector('[data-tp-stage]');
+        var text = document.querySelector('[data-tp-text]');
+        var go = document.querySelector('[data-tp-go]');
+        var speed = document.querySelector('[data-tp-speed]');
+        var mirror = document.querySelector('[data-tp-mirror]');
+        var seconds = {{ seconds }};
+        var running = false, last = 0, pos = 0, size = 44;
+        // 1x scrolls the whole script in the time it takes to say it at 150 words a minute.
+        function rate() {
+            var distance = Math.max(stage.scrollHeight - stage.clientHeight, 1);
+            return distance / Math.max(seconds, 5) * Number(speed.value);
+        }
+        function frame(now) {
+            if (!running) return;
+            var dt = Math.min((now - last) / 1000, 0.25);
+            last = now;
+            pos += rate() * dt;
+            stage.scrollTop = pos;
+            if (stage.scrollTop + stage.clientHeight >= stage.scrollHeight - 1) { stop(); return; }
+            requestAnimationFrame(frame);
+        }
+        function start() {
+            running = true; pos = stage.scrollTop; last = performance.now();
+            go.textContent = 'Pause'; go.setAttribute('aria-label', 'Pause');
+            requestAnimationFrame(frame);
+        }
+        function stop() {
+            running = false;
+            go.textContent = 'Start'; go.setAttribute('aria-label', 'Start');
+        }
+        function toggle() { running ? stop() : start(); }
+        go.addEventListener('click', toggle);
+        // A touch on the text also starts and pauses, so a phone on a stand needs one tap.
+        stage.addEventListener('click', toggle);
+        stage.addEventListener('wheel', function () { pos = stage.scrollTop; }, { passive: true });
+        stage.addEventListener('touchmove', function () { pos = stage.scrollTop; }, { passive: true });
+        mirror.addEventListener('click', function () {
+            var on = text.classList.toggle('mirror');
+            mirror.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        function setSize(n) { size = Math.max(20, Math.min(n, 120)); text.style.setProperty('--tp-size', size + 'px'); text.style.fontSize = size + 'px'; }
+        document.querySelector('[data-tp-larger]').addEventListener('click', function (e) { e.stopPropagation(); setSize(size + 6); });
+        document.querySelector('[data-tp-smaller]').addEventListener('click', function (e) { e.stopPropagation(); setSize(size - 6); });
+        document.querySelector('[data-tp-top]').addEventListener('click', function () { stage.scrollTop = 0; pos = 0; });
+        document.addEventListener('keydown', function (e) {
+            if (e.code === 'Space' && !/^(SELECT|BUTTON|A)$/.test(document.activeElement.tagName)) { e.preventDefault(); toggle(); }
+        });
+        if (window.innerWidth <= 600) setSize(34);
+    })();
+    </script>
+</body>
+</html>

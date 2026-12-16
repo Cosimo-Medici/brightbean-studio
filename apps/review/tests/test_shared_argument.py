@@ -23,7 +23,18 @@ from apps.composer.models import Idea
 from apps.review import ideas
 from apps.review.models import IdeaOutput, ReviewIdea, Tweet, WorkspaceChatMessage, WorkspaceChatRequest
 
-from .test_idea_formats import _board, _chat_request, _claim, _column, _daily, _ideas, _move, _tweet_row, _weekly
+from .test_idea_formats import (
+    _board,
+    _chat_move,
+    _chat_request,
+    _claim,
+    _column,
+    _daily,
+    _ideas,
+    _move,
+    _tweet_row,
+    _weekly,
+)
 from .test_review import (  # noqa: F401 - pytest fixtures are found by name
     _post_json,
     _submit,
@@ -47,7 +58,7 @@ def _report(api, idea_id, status, **body):
 
 def _two_format_pick(api, owner_client, workspace):
     idea_id = _ideas(api, "2026-12-07", [_weekly(1, suggested_formats=["linkedin", "tweet"])])[0]["id"]
-    _move(owner_client, workspace, idea_id, "Write these")
+    _chat_move(owner_client, api, workspace, idea_id, "write 1 as a post and a tweet", ["linkedin", "tweet"])
     return idea_id
 
 
@@ -192,9 +203,9 @@ class TestAlsoWriteAs:
         _write_tweet(api, _claim(api, kinds=["write"]), written_from="research")
         assert _column(idea_id) == "Written"
         html = _board(owner_client, workspace)
-        assert ">Also write as</summary>" in html and 'data-also-format="linkedin"' in html
-        assert 'data-also-format="tweet"' not in html
-        assert 'data-also-format="essay"' in html
+        assert "Produce LinkedIn post" in html and 'data-also-format="linkedin"' in html
+        assert 'data-also-format="tweet"' not in html and "Produce tweet" not in html
+        assert 'data-also-format="essay"' in html and "Also write as" not in html
         # A tweet-only idea has no shared file: the Mac runs the argument step first.
         assert "Your Mac checks the sources and the argument from the idea&#x27;s research first" in html
 
@@ -203,8 +214,12 @@ class TestAlsoWriteAs:
         out = IdeaOutput.objects.get(idea_id=idea_id, format="linkedin")
         assert (out.status, out.uses_argument) == ("queued", True)
         assert out.request_id and WorkspaceChatRequest.objects.get(id=out.request_id).idea_id == out.idea_id
-        assert _column(idea_id) == "Writing"
-        assert ReviewIdea.objects.get(idea_id=idea_id).formats == ["linkedin", "tweet"]
+        # The tweet stays Written on its own board, and the post is being written on its board.
+        assert _column(idea_id) == "Written"
+        assert ideas.payload(Idea.objects.prefetch_related("outputs", "essays__piece_jobs").get(id=idea_id))[
+            "columns"
+        ] == {"tweet": "Written", "linkedin": "Write these"}
+        assert ReviewIdea.objects.get(idea_id=idea_id).pipeline == "tweet"
         # A second press is refused: the post is being written.
         again = owner_client.post(_also_url(workspace, idea_id, "linkedin"), HTTP_HX_REQUEST="true")
         assert again.status_code == 409
@@ -212,7 +227,6 @@ class TestAlsoWriteAs:
         assert owner_client.post(_also_url(workspace, idea_id, "essay"), HTTP_HX_REQUEST="true").status_code == 200
         essay_out = IdeaOutput.objects.get(idea_id=idea_id, format="essay")
         assert (essay_out.status, essay_out.uses_argument) == ("queued", True) and essay_out.not_before is None
-        assert ReviewIdea.objects.get(idea_id=idea_id).formats == ["essay", "linkedin", "tweet"]
         assert IdeaOutput.objects.get(idea_id=idea_id, format="tweet").status == "written"
 
     def test_a_written_posts_page_offers_a_tweet_from_the_shared_argument(self, api, owner_client, workspace, linkedin):
@@ -221,8 +235,8 @@ class TestAlsoWriteAs:
         post = _written_post(api, owner_client, workspace, linkedin, idea_id)
         _report(api, idea_id, "passed", folder=FOLDER)
         html = _item_page(owner_client, workspace, post)
-        assert ">Also write as</summary>" in html and 'data-also-format="tweet"' in html
-        assert 'data-also-format="essay"' in html and "data-also-written" not in html
+        assert "Produce tweet" in html and 'data-also-format="tweet"' in html
+        assert 'data-also-format="essay"' in html and "Produce essay" in html and "data-also-written" not in html
         assert "from the research and argument behind this idea, so it states the same facts" in html
 
         page = reverse("review:item", kwargs={"workspace_id": workspace.id, "post_id": post.id})
@@ -234,7 +248,7 @@ class TestAlsoWriteAs:
         job = _claim(api, kinds=["write"], shared_argument=True)
         assert job["output"]["id"] == str(out.id) and job["idea"]["topic_folder"] == FOLDER
         html = _item_page(owner_client, workspace, post)
-        assert "The tweet is being written." in html and "Queued the tweet." in html
+        assert "The tweet is being written." in html and "Started the tweet." in html
         _write_tweet(api, job, written_from="argument")
         assert _column(idea_id) == "Written"
 
@@ -244,14 +258,14 @@ class TestAlsoWriteAs:
         _write_tweet(api, _claim(api, kinds=["write"]), written_from="research")
         tweet = Tweet.objects.get(workspace=workspace)
         page = _tweets_page(owner_client, workspace)
-        assert ">Also write as</summary>" in page and 'data-also-format="linkedin"' in page
+        assert "Produce LinkedIn post" in page and 'data-also-format="linkedin"' in page
         back = reverse("review:tweets", kwargs={"workspace_id": workspace.id}) + f"#tweet-{tweet.id}"
         assert f'value="{back}"' in page
 
         # A page on another site is never the way back: the answer goes to the board.
         r = owner_client.post(_also_url(workspace, idea_id, "linkedin"), {"next": "https://example.com/"})
         assert r.status_code == 302
-        assert r["Location"] == reverse("composer:create_landing", kwargs={"workspace_id": workspace.id})
+        assert r["Location"] == reverse("composer:ideas_tweets", kwargs={"workspace_id": workspace.id})
         post = _written_post(api, owner_client, workspace, linkedin, idea_id)
         assert _column(idea_id) == "Written"
         # The tweet's card links the post, and the post's page links the tweet.
@@ -299,7 +313,10 @@ class TestAlsoWriteAs:
         owner_client.post(_also_url(workspace, idea_id, "tweet"), {"next": page})
         # The older post now has its output, so the card counts it written, and the tweet is queued.
         assert IdeaOutput.objects.get(idea_id=idea_id, format="linkedin").status == "written"
-        assert _column(idea_id) == "Writing"
+        assert _column(idea_id) == "Written"
+        assert ideas.board_column(Idea.objects.prefetch_related("outputs", "essays").get(id=idea_id), "tweet") == (
+            "Write these"
+        )
         job = _claim(api, kinds=["write"], shared_argument=True)
         out = IdeaOutput.objects.get(id=job["output"]["id"])
         # The tweet's own job runs the argument step, which takes hours: the claim lasts four.

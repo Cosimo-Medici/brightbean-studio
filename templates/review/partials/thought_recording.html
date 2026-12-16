@@ -1,0 +1,51 @@
+{% comment %}The recording and the edited video. States: No recording, Editing, Ready to review, and Not edited with its reason and Try again. Reloads itself only while the Mac edits.{% endcomment %}
+{% with r=recording_part %}
+{% if r.script %}
+<div id="thought-recording" class="mt-5 border-t border-stone-200 pt-4" data-recording data-recording-state="{{ r.edit }}"
+     {% if r.working %}hx-get="{% url 'review:thought_part' workspace_id=workspace.id idea_id=idea.id part='recording' %}" hx-trigger="every 4s" hx-swap="outerHTML"{% endif %}>
+    <div class="flex flex-wrap items-center gap-2">
+        <h4 class="text-sm font-semibold text-stone-800">Recording and video</h4>
+        <span class="review-chip{% if r.edit == 'done' %} accent{% endif %}" data-recording-label>{{ r.edit_label }}</span>
+    </div>
+
+    {% if r.edit == "none" %}
+    <p class="mt-2 thought-note">Film the script, then add the recording. Your Mac edits it into a vertical video for TikTok, YouTube Shorts, and Instagram. The post and the tweet don't wait for it.</p>
+    {% elif r.working %}
+    <p class="mt-2 thought-note thought-working" data-editing>Your Mac is editing the recording into a vertical video. The page updates when it is ready to review. Nothing is scheduled.</p>
+    {% elif r.edit == "done" %}
+    <p class="mt-2 text-sm text-stone-700" data-video-ready>The video is ready to review. {{ r.video_state }}.</p>
+    {% for line in r.video_scheduled_lines %}<p class="thought-note" data-video-scheduled>{{ line }}</p>{% endfor %}
+    {% if r.video_platforms %}<p class="thought-note" data-video-platforms>For {{ r.video_platforms|join:", " }}.</p>{% endif %}
+    <a class="mt-2 review-btn primary" href="{{ r.video_url }}" data-video-link>Review the video and schedule it</a>
+    {% elif r.edit == "failed" %}
+    <p class="mt-2 thought-note error" data-edit-failure>Not edited: {{ r.script.edit_reason }}</p>
+    {% if r.can_review %}
+    <form method="post" class="mt-2" action="{% url 'review:thought_script_action' workspace_id=workspace.id idea_id=idea.id action='retry-edit' %}">
+        {% csrf_token %}
+        <button type="submit" class="review-btn" data-edit-retry>Try again</button>
+    </form>
+    {% endif %}
+    {% endif %}
+
+    {% if r.recording_url %}
+    <details class="mt-3"><summary class="review-link cursor-pointer">Watch your recording</summary>
+        <video class="mt-2 w-full max-w-sm rounded-lg bg-black" src="{{ r.recording_url }}" controls playsinline preload="metadata"></video>
+    </details>
+    {% endif %}
+
+    {% if r.can_review and not r.working %}
+    <form class="mt-3" method="post" enctype="multipart/form-data" action="{{ r.upload_url }}" data-recording-form>
+        {% csrf_token %}
+        <div class="thought-drop" data-drop>
+            <p class="text-sm font-semibold text-stone-800">{% if r.edit == "none" %}Add recording{% else %}Add a different recording{% endif %}</p>
+            <p class="thought-note mt-1">Choose a video from your computer or phone, or drop it here. Up to {{ r.max_upload_mb }} MB.</p>
+            <input type="file" name="recording" accept="video/*" class="mt-2 text-sm" data-recording-input aria-label="Add recording">
+            <noscript><button type="submit" class="review-btn mt-2">Upload</button></noscript>
+            <div class="thought-bar mt-3" hidden><span data-upload-bar></span></div>
+            <p class="thought-note mt-2" data-upload-status role="status" aria-live="polite"></p>
+        </div>
+    </form>
+    {% endif %}
+</div>
+{% endif %}
+{% endwith %}

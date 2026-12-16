@@ -19,7 +19,7 @@
                 <div class="mt-1 flex flex-wrap items-center gap-1.5">
                     <span class="review-chip{% if state == 'ready' %} accent{% endif %}" data-state-label>{{ state_label }}</span>
                     <span id="argument-edited" class="review-chip" data-edited{% if not edited %} style="display:none"{% endif %}>Edited by you</span>
-                    <a class="text-[11px] font-semibold text-orange-700 hover:underline" href="{% url 'composer:create_landing' workspace_id=workspace.id %}">From the idea "{{ idea.title }}"</a>
+                    <a class="text-[11px] font-semibold text-orange-700 hover:underline" href="{% url 'composer:ideas_essays' workspace_id=workspace.id %}">From the idea "{{ idea.title }}"</a>
                 </div>
             </div>
 

@@ -23,6 +23,10 @@ asks for in the argument's chat (8 December 2026). The essay itself is a
 ``write`` job only after he approves the argument. An older hub answers 422 to
 the kind ``argument``.
 
+A Mac that sends ``scripts`` gets a Founder Thought's video script as a ``write`` job (EXE-329), a change the owner
+asked for on a script as the kind ``script``, and a recording to edit as the kind ``video``. A Mac that doesn't send
+``scripts`` never gets any of the three, and an older hub answers 422 to the kinds ``script`` and ``video``.
+
 The kinds take turns. The worker sends the kind it received last, and the hub
 starts looking at the kind after it, so one busy kind can't hold the others
 back. Each kind's own claim keeps its order and its locks, so a job is claimed
@@ -31,9 +35,12 @@ once even when two claim calls run at the same time.
 
 from __future__ import annotations
 
-from . import chat, edits, essay_arguments, essay_publishing, essays, ideas, services, tweets
+from . import chat, edits, essay_arguments, essay_publishing, essays, ideas, services, thoughts, tweets
 
-KINDS = ("chat", "tweet", "revision", "check", "write", "essay", "publish", "piece", "argument")
+KINDS = ("chat", "tweet", "revision", "check", "write", "essay", "publish", "piece", "argument", "script", "video")
+# The kinds only a Mac that sends ``scripts: true`` receives (EXE-329). A Mac without that flag never gets one,
+# even when it asks for every kind.
+SCRIPT_KINDS = ("script", "video")
 
 
 def turn_order(after: str | None = None, kinds=None) -> list[str]:
@@ -59,15 +66,19 @@ def claim_next(
     shared_argument=False,
     essays_enabled=False,
     essay_publish=None,
+    scripts_enabled=False,
 ):
     """Claim the next job. Returns ``(kind, claimed)`` or ``None``.
 
     ``claimed`` is what that kind's own claim returns: a ``WorkspaceChatRequest``,
     a ``(job kind, Tweet)`` pair, a ``RevisionRequest``, an ``EditCheck``, an ``IdeaOutput``, an ``Essay``, or
     an ``EssayPublishJob``, an ``EssayPieceJob``, or an ``EssayArgument``. ``publish`` jobs go only to a Mac whose
-    ``essay_publish`` names a Substack publication.
+    ``essay_publish`` names a Substack publication. ``script`` and ``video`` give a ``ThoughtScript``, and only to a
+    Mac with *scripts_enabled*.
     """
     for kind in turn_order(after, kinds):
+        if kind in SCRIPT_KINDS and not scripts_enabled:
+            continue
         if kind == "chat":
             claimed = chat.claim_next(workspace, chat_claim_seconds)
         elif kind == "tweet":
@@ -82,8 +93,16 @@ def claim_next(
             )
         elif kind == "write":
             claimed = ideas.claim_write(
-                workspace, write_claim_seconds, shared_argument=shared_argument, essays=essays_enabled
+                workspace,
+                write_claim_seconds,
+                shared_argument=shared_argument,
+                essays=essays_enabled,
+                scripts=scripts_enabled,
             )
+        elif kind == "script":
+            claimed = thoughts.claim_change(workspace)
+        elif kind == "video":
+            claimed = thoughts.claim_video(workspace)
         elif kind == "essay":
             claimed = essays.claim_change(workspace)
         elif kind == "piece":

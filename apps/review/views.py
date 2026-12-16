@@ -231,7 +231,7 @@ def _item_context(request, workspace, post):
         "post_text": edits.post_text(post, pps),
         "can_edit": can_edit,
         "check": edits.post_state(post, pps=pps) if can_edit else None,
-        # The other formats of the idea this post was written from, and "Also write as" once the post is written.
+        # The other formats of the idea this post was written from, and "Produce" once the post is written.
         "related": ideas.related_view(ideas.idea_of_post(post), ideas.LINKEDIN, written=not ideas.in_production(post)),
         "here": request.get_full_path(),
         **_introduces(essays.essay_of_post(post), "post"),
@@ -601,6 +601,8 @@ def _tweet_view(tweet: Tweet) -> dict:
         **_picker_values(tweet.scheduled_at if tweet.status == Tweet.Status.SCHEDULED else None),
         # The idea on the Ideas board this tweet was written from, when the owner picked one (EXE-282).
         "idea": idea,
+        # EXE-329. The page of all three pieces, when the tweet is one piece of a Founder Thought.
+        "thought_url": ideas.thought_url(idea),
         # The other formats of that idea, and "Also write as" (phase 6). None for a tweet with no idea.
         "related": ideas.related_view(idea, ideas.TWEET),
         # True when the tweet was written from the same research and argument as the idea's post.

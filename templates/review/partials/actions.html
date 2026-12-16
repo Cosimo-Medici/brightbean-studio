@@ -1,5 +1,6 @@
 {% comment %}The Schedule button and its panel, or the item's state. Change time opens the same panel on a scheduled post.{% endcomment %}
-<div id="review-actions" class="ml-auto flex flex-wrap items-center justify-end gap-3"{% if oob %} hx-swap-oob="true"{% endif %}>
+<div id="review-actions" class="ml-auto flex flex-col items-end gap-1"{% if oob %} hx-swap-oob="true"{% endif %}>
+    <div class="flex flex-wrap items-center justify-end gap-3" data-primary-actions>
     {% if essay_held and can_review and approve_targets %}
     {# A post that introduces an essay with no address yet (EXE-282 phase 7). Schedule records his press and holds no slot. #}
     {% url 'review:schedule' workspace_id=workspace.id post_id=post.id as schedule_url %}
@@ -36,4 +37,7 @@
     </p>
     {% for r in result_lines %}<p class="text-xs text-stone-500 max-w-md text-right" data-results>Results: {{ r.text }}{% if r.read_at %} (as of {{ r.read_at|date:"j M, g:i a" }}){% endif %}.{% if r.reconnect %} Reconnect YouTube once to add watch time and retention.{% endif %}</p>{% endfor %}
     {% endif %}
+    </div>
+    {# Also produce: the types not yet produced. They stay after the post is scheduled or posted. #}
+    {% include "review/partials/idea_produce.html" with mode="row" back=here %}
 </div>

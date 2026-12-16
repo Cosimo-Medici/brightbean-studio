@@ -132,11 +132,14 @@ def _write_essay(
     body=None,
     title="Amazon wins the Anthropic chip deal either way",
     missing=None,
+    bare=False,
 ):
     """Do what the Mac does: claim the essay, upload the cartoon, submit the post, then send the essay and tweet.
 
     *missing* maps a piece the Mac couldn't write ("post" or "tweet") to its reason: that piece isn't sent."""
     missing = missing or {}
+    if bare:
+        missing = {"post": "", "tweet": ""}
     _release(idea_id)
     job = _claim(api, kinds=["write"], shared_argument=True, essays=True)
     assert job["output"]["format"] == "essay"
@@ -159,7 +162,7 @@ def _write_essay(
     }
     if "tweet" in missing:
         del payload["tweet"]
-    if missing:
+    if missing and not bare:
         payload["missing"] = [{"piece": k, "reason": v} for k, v in missing.items()]
     r = _post_json(api, f"/api/v1/review/outputs/{job['output']['id']}/essay", payload)
     assert r.status_code == 200, r.content
@@ -191,28 +194,22 @@ def _pick(at: dt.datetime) -> dict:
 
 @pytest.mark.django_db
 class TestTheToggle:
-    def test_essay_ticks_and_locks_the_post_and_the_tweet(self, api, owner_client, workspace):
+    def test_an_essay_idea_writes_only_the_essay(self, api, owner_client, workspace):
         idea_id = _ideas(api, "2026-12-07", [_weekly(1)])[0]["id"]
         r = _formats(owner_client, workspace, idea_id, ["essay"])
         assert r.status_code == 200
-        html = r.content.decode()
-        assert ReviewIdea.objects.get(idea_id=idea_id).formats == ["essay", "linkedin", "tweet"]
-        for fmt in ("linkedin", "tweet"):
-            box = html.split(f'value="{fmt}" class=')[1].split(">")[0]
-            assert "checked" in box and "disabled" in box and "data-locked" in box
-            # A disabled box isn't sent, so a hidden input keeps the format in the form.
-            assert f'<input type="hidden" name="formats" value="{fmt}">' in html
-        essay_box = html.split('value="essay" class=')[1].split(">")[0]
-        assert "checked" in essay_box and "disabled" not in essay_box
-        assert "The post and tweet introduce the essay." in html
-        # Unticking Essay sends the two locked formats, which become a standalone post and tweet.
-        _formats(owner_client, workspace, idea_id, ["linkedin", "tweet"])
-        assert ReviewIdea.objects.get(idea_id=idea_id).formats == ["linkedin", "tweet"]
-        assert "The post and tweet introduce the essay." not in _board(owner_client, workspace)
+        row = ReviewIdea.objects.get(idea_id=idea_id)
+        assert (row.pipeline, row.formats) == ("essay", ["essay"])
+        _move(owner_client, workspace, idea_id, "Write these")
+        assert list(IdeaOutput.objects.filter(idea_id=idea_id).values_list("format", flat=True)) == ["essay"]
+        html = _board(owner_client, workspace, "essay")
+        assert "introduce the essay" not in html and "The post and tweet" not in html
 
-    def test_a_research_suggestion_of_an_essay_is_not_ticked_for_the_owner(self, api, workspace):
+    def test_a_research_suggestion_of_an_essay_sets_the_pipeline_when_it_is_the_only_one(self, api, workspace):
         idea = _ideas(api, "2026-12-07", [_weekly(1, suggested_formats=["essay", "linkedin"])])[0]
         assert idea["suggested_formats"] == ["essay", "linkedin"] and idea["formats"] == ["linkedin"]
+        only = _ideas(api, "2026-12-14", [_weekly(2, suggested_formats=["essay"])])[0]
+        assert only["pipeline"] == "essay" and only["formats"] == ["essay"]
 
     def test_also_write_as_essay_keeps_the_written_pieces(self, api, owner_client, workspace, linkedin):
         from .test_shared_argument import _also_url, _written_post
@@ -224,11 +221,15 @@ class TestTheToggle:
         r = owner_client.post(_also_url(workspace, idea_id, "essay"), HTTP_HX_REQUEST="true")
         assert r.status_code == 200
         outs = {o.format: o for o in IdeaOutput.objects.filter(idea_id=idea_id)}
-        # Only the essay is queued: its writer writes its own post and tweet. The standalone post stays.
+        # Only the essay is queued, and it writes only the essay. The standalone post stays.
         assert set(outs) == {"linkedin", "essay"} and outs["linkedin"].post_id == post.id
         assert outs["essay"].status == "queued" and outs["essay"].not_before is None
         assert EssayArgument.objects.get(output=outs["essay"]).status == "drafting"
-        assert _column(idea_id) == "Writing"
+        # The post stays Written on its own board, and the essay is Writing on the essay board.
+        assert _column(idea_id) == "Written"
+        assert ideas.board_column(
+            ideas.Idea.objects.prefetch_related("outputs", "essays").get(id=idea_id), "essay"
+        ) == ("Writing")
 
 
 # ---------------------------------------------------------------------------
@@ -241,7 +242,7 @@ class TestWriting:
     def test_the_essay_waits_in_writing_for_its_argument(self, api, owner_client, workspace):
         idea_id = _essay_idea(api, owner_client, workspace)
         out = IdeaOutput.objects.get(idea_id=idea_id)
-        # One job: the essay. Its writer writes the post and the tweet that introduce it. No writing day.
+        # One job: the essay. It writes only the essay. No writing day.
         assert out.format == "essay" and list(IdeaOutput.objects.filter(idea_id=idea_id)) == [out]
         assert out.not_before is None
         assert EssayArgument.objects.get(output=out).status == "drafting"
@@ -455,7 +456,7 @@ class TestThePages:
         assert "Schedule for Wednesday," in html and "at 8:00 a.m." in html
         assert "A Bernstein analyst" in html and "https://example.com/10k" in html
         assert 'data-intro="post"' in html and 'data-intro="tweet"' in html
-        assert "Publishing the essay doesn't post them." in html and "data-intro-time" in html
+        assert "Publishing the essay doesn't post it." in html and "data-intro-time" in html
         # No inline handlers: the hosted hub blocks them.
         assert not re.search(r"\son[a-z]+=", html.split("data-essay-page")[1])
 

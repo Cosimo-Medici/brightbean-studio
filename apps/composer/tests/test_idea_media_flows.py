@@ -51,6 +51,11 @@ class IdeaMediaFlowsTests(TestCase):
             source="upload",
         )
 
+    def _ideas_column(self):
+        from apps.review import ideas as review_ideas
+
+        return review_ideas.ensure_columns(self.workspace)[review_ideas.IDEAS]
+
     def _edit_url(self, idea_id):
         return reverse("composer:idea_edit", kwargs={"workspace_id": self.workspace.id, "idea_id": idea_id})
 
@@ -264,7 +269,8 @@ class IdeaMediaFlowsTests(TestCase):
         payload = response.json()
         self.assertTrue(payload.get("ok"))
         self.assertIn("idea_id", payload)
-        self.assertEqual(payload.get("group_id"), str(self.group_a.id))
+        # A group that isn't one of the review columns shows in Ideas on the board (EXE-328).
+        self.assertEqual(payload.get("group_id"), str(self._ideas_column().id))
         self.assertIn('data-idea-id="', payload.get("card_html", ""))
 
     def test_edit_returns_json_payload_when_requested(self):
@@ -295,7 +301,7 @@ class IdeaMediaFlowsTests(TestCase):
         self.assertTrue(payload.get("ok"))
         self.assertEqual(payload.get("idea_id"), str(idea.id))
         self.assertEqual(payload.get("previous_group_id"), str(self.group_a.id))
-        self.assertEqual(payload.get("group_id"), str(self.group_b.id))
+        self.assertEqual(payload.get("group_id"), str(self._ideas_column().id))
         self.assertIn('data-idea-id="' + str(idea.id) + '"', payload.get("card_html", ""))
 
     def test_group_create_and_delete_return_json_when_requested(self):

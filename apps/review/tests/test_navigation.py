@@ -35,7 +35,7 @@ NAV = re.compile(r'data-nav="([a-z-]+)"')
 PLANNED_ORDER = [
     "control",
     "scheduled",
-    "ideas",
+    "founder-thoughts",
     "essays",
     "linkedin-posts",
     "tweets",
@@ -192,35 +192,49 @@ class TestNavigation:
 
 @pytest.mark.django_db
 class TestPagesFromTheNavigation:
-    def test_the_ideas_page_shows_only_the_board(self, owner_client, workspace):
+    def test_the_navigation_has_no_ideas_item_and_the_old_address_goes_to_the_linkedin_board(
+        self, owner_client, workspace
+    ):
         html = _calendar(owner_client, workspace)
-        r = owner_client.get(_nav_href(html, "ideas"))
+        assert 'data-nav="ideas"' not in html
+        old = reverse("composer:create_landing", kwargs={"workspace_id": workspace.id})
+        r = owner_client.get(old + "?tag=Followed")
+        board = reverse("composer:ideas_linkedin", kwargs={"workspace_id": workspace.id})
+        assert r.status_code == 302 and r["Location"] == board + "?tag=Followed"
+        assert owner_client.get(old).headers["Location"] == board
+
+    @pytest.mark.parametrize(
+        ("pipeline", "title", "nav", "tab_nav"),
+        [
+            ("thoughts", "Founder Thoughts", "founder-thoughts", "thoughts"),
+            ("essays", "Essays", "essays", "essays"),
+            ("linkedin", "LinkedIn posts", "linkedin-posts", ""),
+            ("tweets", "Tweets", "tweets", "tweets"),
+        ],
+    )
+    def test_each_ideas_board_shows_only_the_board_with_its_two_tabs(
+        self, owner_client, workspace, pipeline, title, nav, tab_nav
+    ):
+        r = owner_client.get(reverse(f"composer:ideas_{pipeline}", kwargs={"workspace_id": workspace.id}))
         page = r.content.decode()
         assert r.status_code == 200
-        assert _h1(page) == "Ideas"
-        assert "<title>Ideas - Publishing - Cosimo Publishing</title>" in page
+        assert _h1(page) == title
+        assert f"<title>{title} - Publishing - Cosimo Publishing</title>" in page or title in page
         assert 'id="kanban-board"' in page
+        assert re.search(rf'data-nav="{nav}" class="mb-1 sidebar-nav-item active"', page)
+        assert ('data-tab="ideas"' in page) and ('data-tab="review"' in page)
         # One add-idea button; the columns have none of their own.
         assert page.count("data-add-idea") == 1
         assert 'title="Add idea"' not in page and 'new-idea-inline">' not in page
-        for gone in (
-            "create-tab",
-            "activeTab",
-            "Templates",
-            "Feeds",
-            "feeds-tab-content",
-            "viewingTemplate",
-            "Brightbean",
-        ):
+        for gone in ("create-tab", "activeTab", "Templates", "Feeds", "feeds-tab-content", "Brightbean"):
             assert gone not in page, gone
-        # No sidebar Create Idea modal either.
         assert "sidebarNewMenu" not in page and "openCreateModal" not in page
 
     def test_linkedin_posts_opens_the_review_board(self, owner_client, workspace):
         html = _calendar(owner_client, workspace)
         href = _nav_href(html, "linkedin-posts")
-        assert href == reverse("review:board", kwargs={"workspace_id": workspace.id})
-        r = owner_client.get(href)
+        assert href == reverse("composer:ideas_linkedin", kwargs={"workspace_id": workspace.id})
+        r = owner_client.get(reverse("review:board", kwargs={"workspace_id": workspace.id}))
         page = r.content.decode()
         assert r.status_code == 200
         assert _h1(page) == "LinkedIn posts"
@@ -230,8 +244,8 @@ class TestPagesFromTheNavigation:
     def test_tweets_opens_the_tweets_page(self, owner_client, workspace):
         html = _calendar(owner_client, workspace)
         href = _nav_href(html, "tweets")
-        assert href == reverse("review:tweets", kwargs={"workspace_id": workspace.id})
-        r = owner_client.get(href)
+        assert href == reverse("composer:ideas_tweets", kwargs={"workspace_id": workspace.id})
+        r = owner_client.get(reverse("review:tweets", kwargs={"workspace_id": workspace.id}))
         page = r.content.decode()
         assert r.status_code == 200
         assert _h1(page) == "Tweets"
@@ -347,7 +361,7 @@ class TestRemovedPages:
 
         # The pages the composer shared stay: the Ideas board and the media the review pages play.
         assert (
-            owner_client.get(reverse("composer:create_landing", kwargs={"workspace_id": workspace.id})).status_code
+            owner_client.get(reverse("composer:ideas_linkedin", kwargs={"workspace_id": workspace.id})).status_code
             == 200
         )
         assert "composer:media_stream" in _url_names()

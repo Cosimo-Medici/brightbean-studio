@@ -73,11 +73,16 @@ class TestBatch:
         message = WorkspaceChatMessage.objects.get(workspace=workspace)
         assert message.role == "agent" and message.changed is True
         assert "3 ideas for the week of 2026-12-07" in message.body
-        # An older Mac sends no formats: each idea is a Sunday idea, suggested and selected as a LinkedIn post.
-        assert "\nFits a post.\n" in message.body
+        # An older Mac sends no formats: each idea is a Sunday idea in the LinkedIn pipeline, and the message says so.
+        assert "1. Anthropic story 1, December 2026 (LinkedIn post)\n" in message.body
         row = cards[0].review_idea
-        assert (row.origin, row.suggested_formats, row.formats) == ("weekly", ["linkedin"], ["linkedin"])
-        assert "2. Anthropic story 2, December 2026" in message.body
+        assert (row.origin, row.suggested_formats, row.formats, row.pipeline) == (
+            "weekly",
+            ["linkedin"],
+            ["linkedin"],
+            "linkedin",
+        )
+        assert "2. Anthropic story 2, December 2026 (LinkedIn post)" in message.body
 
     def test_a_repeat_submit_makes_no_second_card_and_keeps_a_card_the_owner_moved(self, api, owner_client, workspace):
         first = _batch(api)

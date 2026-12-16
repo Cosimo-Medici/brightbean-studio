@@ -1,0 +1,17 @@
+{% comment %}"Also produce": a row of its own with a small label and one button for each type of this idea not yet produced, such as
+"Produce tweet". Place it below the Discard and Schedule row. A press starts writing at once, and the card appears on that
+type's Ideas board. `related` comes from apps/review/ideas.py related_view. `back` is the page to return to.{% endcomment %}
+{% if related.also_open and can_review %}
+<div class="idea-produce-row mt-3 flex flex-col gap-1" data-produce-row>
+    <span class="text-[11px] font-semibold uppercase tracking-wide text-stone-500">Also produce</span>
+    <div class="flex flex-wrap items-center gap-2">
+    {% for opt in related.also %}{% if opt.enabled %}
+    <form method="post" action="{% url 'composer:idea_also' workspace_id=workspace.id idea_id=related.idea_id fmt=opt.key %}" class="inline-flex" data-produce="{{ opt.key }}">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{{ back }}">
+        <button type="submit" class="review-btn" data-also-format="{{ opt.key }}" data-produce-button title="{{ related.also_note }}">{{ opt.label }}</button>
+    </form>
+    {% endif %}{% endfor %}
+    </div>
+</div>
+{% endif %}

@@ -7,7 +7,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("review", "0019_show_title_plan"),
+        ("review", "0021_founder_thoughts"),
         ("workspaces", "0001_initial"),
     ]
 

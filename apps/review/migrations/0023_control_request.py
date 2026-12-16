@@ -9,7 +9,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("review", "0020_control_snapshot"),
+        ("review", "0022_control_snapshot"),
         ("workspaces", "0003_alter_workspace_primary_color_and_more"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]

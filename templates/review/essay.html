@@ -19,12 +19,13 @@
                     <span class="review-chip{% if state == 'ready' %} accent{% endif %}" data-state-label>{{ state_label }}</span>
                     <span id="essay-edited" class="review-chip" data-edited{% if not edited %} style="display:none"{% endif %}>Edited by you</span>
                     <span class="text-[11px] text-stone-500">Written {{ e.created_at|date:"D j M, g:i a" }}</span>
-                    {% if idea %}<a class="text-[11px] font-semibold text-orange-700 hover:underline" href="{% url 'composer:create_landing' workspace_id=workspace.id %}">From the idea "{{ idea.title }}"</a>{% endif %}
+                    {% if idea %}<a class="text-[11px] font-semibold text-orange-700 hover:underline" href="{% url 'composer:ideas_essays' workspace_id=workspace.id %}">From the idea "{{ idea.title }}"</a>{% endif %}
                 </div>
             </div>
 
             {# The Schedule panel: the next open Wednesday, or a day and time. Change time and Unschedule once scheduled. #}
-            <div id="review-actions" class="ml-auto flex flex-wrap items-center justify-end gap-3" data-essay-actions>
+            <div id="review-actions" class="ml-auto flex flex-col items-end gap-1" data-essay-actions>
+                <div class="flex flex-wrap items-center justify-end gap-3" data-primary-actions>
                 {% if can_review and state == "review" %}
                 {% url 'review:essay_action' workspace_id=workspace.id essay_id=e.id action='schedule' as schedule_url %}
                 {% include "review/partials/schedule_panel.html" with label="Schedule" action_url=schedule_url %}
@@ -44,6 +45,22 @@
                 <p class="text-sm font-semibold text-orange-800" data-ready>Its time has come. Copy it into Substack below, then save its address.</p>
                 {% elif state == "published" %}
                 <p class="text-sm font-semibold text-stone-700" data-published>Published{% if e.substack_url %} at <a class="review-link text-sm" href="{{ e.substack_url }}" target="_blank" rel="noopener noreferrer">its Substack page</a>{% endif %}{% if e.medium_url %} and <a class="review-link text-sm" href="{{ e.medium_url }}" target="_blank" rel="noopener noreferrer">its Medium page</a>{% endif %}.</p>
+                {% endif %}
+                </div>
+                {# Also produce: the LinkedIn post and the tweet that introduce the essay, on a row of their own below Schedule. They stay after scheduling and publishing. #}
+                {% if produce and can_review %}
+                <div class="idea-produce-row mt-3 flex flex-col gap-1" data-produce-row>
+                    <span class="text-[11px] font-semibold uppercase tracking-wide text-stone-500">Also produce</span>
+                    <div class="flex flex-wrap items-center gap-2">
+                        {% for opt in produce %}
+                        <form method="post" action="{% url 'review:essay_action' workspace_id=workspace.id essay_id=e.id action='piece' %}" class="inline-flex" data-produce="{{ opt.piece }}">
+                            {% csrf_token %}
+                            <input type="hidden" name="piece" value="{{ opt.piece }}">
+                            <button type="submit" class="review-btn" data-produce-button>{{ opt.label }}</button>
+                        </form>
+                        {% endfor %}
+                    </div>
+                </div>
                 {% endif %}
             </div>
         </div>
@@ -155,8 +172,8 @@
             </section>
 
             <section class="essay-card essay-side" aria-label="The introduction pieces and the sources">
-                <h4>The post and the tweet that introduce it</h4>
-                <p class="essay-note" data-intro-rule>Publishing the essay doesn't post them. Each one posts only after you press Schedule on its own page{% if held %}, and not before the essay has its address{% endif %}.</p>
+                <h4>The LinkedIn post and the tweet that introduce it</h4>
+                <p class="essay-note" data-intro-rule>Produce one when you want it. Publishing the essay doesn't post it. Each one posts only after you press Schedule on its own page{% if held %}, and not before the essay has its address{% endif %}.</p>
                 <ul class="mt-2 flex flex-col gap-3">
                     {% for r in intro %}
                     {% if r.missing %}
@@ -178,7 +195,7 @@
                     </li>
                     {% endif %}
                     {% empty %}
-                    <li class="essay-note">This essay came with no introduction pieces.</li>
+                    <li class="essay-note" data-no-intro>No LinkedIn post or tweet introduces this essay yet.</li>
                     {% endfor %}
                 </ul>
 

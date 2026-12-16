@@ -24,7 +24,7 @@ from apps.review import essay_arguments, essays
 from apps.review.models import EssayArgument, EssayArgumentVersion, IdeaOutput, WorkspaceChatMessage
 
 from .test_essays import _essay_idea, _essay_url, _page, _write_essay
-from .test_idea_formats import _board, _chat_request, _claim, _column, _formats, _ideas, _move, _weekly
+from .test_idea_formats import _board, _chat_move, _chat_request, _claim, _column, _ideas, _move, _weekly
 from .test_review import (  # noqa: F401 - pytest fixtures are found by name
     _post_json,
     api,
@@ -439,8 +439,7 @@ class TestAFailedDraft:
 class TestPostsAndTweetsAreUnaffected:
     def test_a_post_and_a_tweet_get_no_argument_and_write_as_before(self, api, owner_client, workspace):
         idea_id = _ideas(api, "2026-12-07", [_weekly(1)])[0]["id"]
-        assert _formats(owner_client, workspace, idea_id, ["linkedin", "tweet"]).status_code == 200
-        _move(owner_client, workspace, idea_id, "Write these")
+        _chat_move(owner_client, api, workspace, idea_id, "write 1 as a post and a tweet", ["linkedin", "tweet"])
         outs = {o.format: o for o in IdeaOutput.objects.filter(idea_id=idea_id)}
         assert set(outs) == {"linkedin", "tweet"} and not EssayArgument.objects.exists()
         assert _claim(api, kinds=["argument"]) is None

@@ -1,11 +1,12 @@
 """Long-form essays for Substack and Medium (EXE-282 phase 7).
 
-The owner ticks **Essay** on an idea, or picks "Also write as: Essay" on a written one. Since 8 December 2026 an
-essay is written in two stages (``essay_arguments``): GPT drafts its argument as soon as he picks it, he edits it or
-asks for changes, and he presses "Approve argument". Only then does the Mac claim the essay output with the kind
-``write`` (when its claim says ``essays``), on any day. GPT writes the essay from the approved argument in the
-style of his Medium essays, then the LinkedIn post and the tweet that introduce it, and the cartoon they share. The
-Mac submits the post to the Review board itself, then sends the essay and the tweet here (``written``).
+The owner drags an idea on the Essays Ideas board to Write these, or presses "Produce essay" on a written post or
+tweet. Since 8 December 2026 an essay is written in two stages (``essay_arguments``): GPT drafts its argument as
+soon as he picks it, he edits it or asks for changes, and he presses "Approve argument". Only then does the Mac
+claim the essay output with the kind ``write`` (when its claim says ``essays``), on any day. GPT writes the essay
+from the approved argument in the style of his Medium essays, with a cartoon, and sends it here (``written``). Since
+EXE-328 the essay job writes only the essay. The owner presses "Produce LinkedIn post" or "Produce tweet" on the
+essay to write a piece that introduces it, through the job kind ``piece``.
 
 The essay has its own page. A direct edit there saves at once and keeps the schedule; the hub runs the essay's
 checks that need no model (``check_text``). A change the owner asks for in the essay's chat goes to GPT on the Mac
@@ -354,14 +355,15 @@ def _one_line(value, what: str) -> str:
 
 
 def written(workspace, output_id, claim_token, data: dict, written_from: str | None = None) -> IdeaOutput:
-    """Put the essay the Mac wrote from an idea on the Essays page, with the tweet that introduces it.
+    """Put the essay the Mac wrote from an idea on the Essays page, with the pieces that introduce it, if any.
 
     *data* holds ``essay`` (``title``, ``subtitle``, ``body`` in Markdown, ``context``, ``cartoon_media_id``,
-    ``cartoon_alt``), ``intro_post_id`` (the LinkedIn post the Mac submitted to the Review board), and ``tweet``
-    (the tweet's ``text`` and ``context``). The post and the tweet each hold the placeholder where the essay's
-    address goes. ``missing`` lists a piece the Mac couldn't write, as ``{"piece": "tweet", "reason": "..."}``:
-    the essay is written without it, and the essay's page offers Try again. A repeat of the same call returns
-    the same output.
+    ``cartoon_alt``), and optionally ``intro_post_id`` (the LinkedIn post the Mac submitted to the Review board)
+    and ``tweet`` (the tweet's ``text`` and ``context``). An essay arrives with both pieces, one, or neither
+    (EXE-328): the owner produces a piece from the essay's page when he wants it. A piece the Mac was asked for
+    and couldn't write is listed in ``missing`` as ``{"piece": "tweet", "reason": "..."}``, and the essay's page
+    offers Try again. A piece that isn't sent and isn't listed was never requested, and isn't missing. A sent piece
+    holds the placeholder where the essay's address goes. A repeat of the same call returns the same output.
     """
     from apps.media_library.models import MediaAsset
 
@@ -382,7 +384,7 @@ def written(workspace, output_id, claim_token, data: dict, written_from: str | N
         if tweet_row:
             raise ReviewError("The tweet is listed as missing and sent too. Send one or the other.")
         tweet_row = None
-    else:
+    elif tweet_row:
         _check_tweet_row(tweet_row)
     if "post" in missing and data.get("intro_post_id"):
         raise ReviewError("The LinkedIn post is listed as missing and sent too. Send one or the other.")
@@ -393,7 +395,7 @@ def written(workspace, output_id, claim_token, data: dict, written_from: str | N
         if out.status == ideas.OUT.WRITTEN:
             return out
         idea = out.idea
-        if ideas.column_of(idea) == ideas.DISCARDED:
+        if ideas.column_of(idea) == ideas.DISCARDED and ideas.pipeline_of(idea) == ideas.ESSAY:
             out.delete()
             raise ReviewError("The idea was discarded while its essay was written, so the essay wasn't added.", 409)
         post = None
@@ -420,8 +422,9 @@ def written(workspace, output_id, claim_token, data: dict, written_from: str | N
         essay.cartoon = cartoon
         essay.cartoon_alt = " ".join(str(row.get("cartoon_alt") or "").split())
         essay.status = S.REVIEW
-        essay.intro_post = post
-        essay.intro_tweet = tweet
+        # A repeat write keeps the pieces the owner produced since, unless the Mac sent them again.
+        essay.intro_post = post or essay.intro_post
+        essay.intro_tweet = tweet or essay.intro_tweet
         essay.missing_pieces = missing or None
         essay.save()
         out.essay, out.status, out.failure_reason = essay, ideas.OUT.WRITTEN, ""
@@ -429,23 +432,28 @@ def written(workspace, output_id, claim_token, data: dict, written_from: str | N
         out.written_from = ideas._written_from(written_from)
         out.save(update_fields=["essay", "status", "failure_reason", "completed_at", "written_from", "updated_at"])
     ideas.settle(idea)
-    chat.agent_message(workspace, _written_message(title, missing), changed=True)
+    sent = [p for p, row_ in (("post", data.get("intro_post_id")), ("tweet", tweet_row)) if row_]
+    chat.agent_message(workspace, _written_message(title, missing, sent), changed=True)
     return out
 
 
-def _written_message(title: str, missing: dict) -> str:
-    if not missing:
-        return (
-            f'The essay "{title}" is ready to review on the Essays page, with the LinkedIn post and the tweet that '
-            "introduce it. Nothing is scheduled."
-        )
-    written = [w for p, w in (("post", "the LinkedIn post"), ("tweet", "the tweet")) if p not in missing]
+def _written_message(title: str, missing: dict, sent=PIECES) -> str:
     text = f'The essay "{title}" is ready to review on the Essays page'
-    text += f", with {written[0]} that introduces it." if written else "."
+    written = [w for p, w in (("post", "the LinkedIn post"), ("tweet", "the tweet")) if p in sent and p not in missing]
+    if len(written) == 2:
+        text += f", with {written[0]} and {written[1]} that introduce it."
+    elif written:
+        text += f", with {written[0]} that introduces it."
+    else:
+        text += "."
     for piece in PIECES:
         if piece in missing:
             text += " " + posting_days.sentence(f"The {PIECE_WORDS[piece]} wasn't written: {missing[piece]}")
-    return text + " Press Try again on the essay's page, or ask here to write it again. Nothing is scheduled."
+    if missing:
+        text += " Press Try again on the essay's page, or ask here to write it again."
+    else:
+        text += " Press Produce LinkedIn post or Produce tweet on its page to write one that introduces it."
+    return text + " Nothing is scheduled."
 
 
 def _missing_of(rows) -> dict:
@@ -502,7 +510,8 @@ def open_piece_job(essay: Essay, piece: str) -> EssayPieceJob | None:
 
 
 def missing_line(essay: Essay, piece: str) -> str:
-    """ "not written. <reason>", or that the Mac is writing it again. Empty when the piece is written."""
+    """ "not written. <reason>", or that the Mac is writing it again. Empty when the piece is written or was never
+    requested."""
     reason = missing_reason(essay, piece)
     if not reason:
         return ""
@@ -511,37 +520,41 @@ def missing_line(essay: Essay, piece: str) -> str:
     return posting_days.sentence(f"not written. {reason}")
 
 
-def card_rows(idea) -> list[dict]:
-    """The Ideas board's lines for an essay's missing pieces, after the essay's own line on its Written card:
-    "Tweet: not written. <reason>" with Try again."""
-    rows = []
-    for essay in Essay.objects.filter(idea=idea).exclude(status=S.DISCARDED).exclude(missing_pieces=None):
-        for piece in PIECES:
-            line = missing_line(essay, piece)
-            if line:
-                rows.append(
-                    {
-                        "format": f"essay-{piece}",
-                        "label": "LinkedIn post" if piece == "post" else "Tweet",
-                        "status": "failed" if open_piece_job(essay, piece) is None else "writing",
-                        "text": line,
-                        "piece": piece,
-                        "piece_retry": open_piece_job(essay, piece) is None,
-                    }
-                )
-    return rows
+def piece_written_already(essay: Essay, piece: str) -> bool:
+    return bool(essay.intro_post_id if piece == "post" else essay.intro_tweet_id)
+
+
+def piece_state(essay: Essay, piece: str) -> str | None:
+    """``written``, ``queued``, ``writing``, ``failed``, or ``None`` for a piece never requested. A piece never
+    requested is not missing, and shows nothing."""
+    from . import ideas
+
+    return ideas.piece_status(essay, piece)
+
+
+def produce_options(essay: Essay) -> list[dict]:
+    """The pieces the essay's page and card offer to produce: the LinkedIn post and the tweet that introduce it,
+    each not yet requested. A piece that failed shows its reason with Try again, and isn't offered here."""
+    return [
+        {"piece": piece, "label": f"Produce {PIECE_WORDS[piece]}"}
+        for piece in PIECES
+        if piece_state(essay, piece) is None
+    ]
 
 
 def retry_piece(essay: Essay, piece: str, user=None) -> EssayPieceJob:
-    """Queue writing one missing piece again. The Mac reuses the saved essay and cartoon. A second press while
-    one is queued returns the same job."""
+    """Queue writing one introduction piece: "Produce LinkedIn post", "Produce tweet", or Try again after a failure.
+
+    The Mac reuses the saved essay and cartoon. A piece never requested is queued as it is for the first time. A
+    second press while one is queued returns the same job. A piece already written stays as it is. An idea's own post or tweet is never replaced or changed (EXE-328).
+    """
     if piece not in PIECES:
         raise ReviewError('Name the piece as "post" or "tweet".')
     with transaction.atomic():
         essay = _locked(essay)
         if essay.status == S.DISCARDED:
             raise ReviewError("This essay is discarded.", status=409)
-        if not missing_reason(essay, piece):
+        if piece_written_already(essay, piece):
             raise ReviewError(f"The {PIECE_WORDS[piece]} that introduces this essay is written.", status=409)
         job = open_piece_job(essay, piece)
         if job is None:
@@ -564,7 +577,7 @@ def claim_piece(workspace, claim_seconds=None) -> EssayPieceJob | None:
             .order_by("created_at", "id")[:25]
         )
         for job in rows:
-            if job.essay.status == S.DISCARDED or not missing_reason(job.essay, job.piece):
+            if job.essay.status == S.DISCARDED or piece_written_already(job.essay, job.piece):
                 job.status, job.completed_at = PJ.FAILED, now
                 job.reason = "The essay was discarded." if job.essay.status == S.DISCARDED else "The piece is written."
                 job.save(update_fields=["status", "reason", "completed_at", "updated_at"])
@@ -1185,7 +1198,9 @@ def payload(essay: Essay, now: dt.datetime | None = None) -> dict:
         "intro_tweet_scheduled": essay.intro_tweet_scheduled_at is not None,
         # The pieces the Mac couldn't write, with their reasons, and those it is writing again.
         "missing_pieces": dict(essay.missing_pieces or {}),
-        "pieces_writing": [p for p in PIECES if missing_reason(essay, p) and open_piece_job(essay, p)],
+        "pieces_writing": [p for p in PIECES if open_piece_job(essay, p)],
+        # EXE-328: a piece the owner never asked for is neither written nor missing. ``pieces`` says where each stands.
+        "pieces": {p: piece_state(essay, p) for p in PIECES},
         "url": url_for(essay),
         "created_at": essay.created_at.isoformat(),
         **essay_publishing.chat_payload(essay, now),

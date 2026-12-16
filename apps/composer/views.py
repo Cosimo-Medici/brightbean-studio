@@ -315,24 +315,34 @@ def _store_composer_upload(request, workspace, uploaded_file, *, images_only=Fal
 # ---------------------------------------------------------------------------
 
 
-def _idea_columns(workspace, tag=None):
-    """Build the Ideas board's five columns, optionally filtered by tag.
+def _board_pipeline(request, default=None):
+    """The type whose board the request came from: ``thought``, ``essay``, ``linkedin``, or ``tweet``. A request that names
+    none, or an unknown one, is the LinkedIn board's, as the old single Ideas page was (EXE-328)."""
+    from apps.review import ideas as review_ideas
+
+    value = (request.POST.get("pipeline") or request.GET.get("pipeline") or "").strip()
+    return value if value in review_ideas.PIPELINES else (default or review_ideas.LINKEDIN)
+
+
+def _idea_columns(workspace, tag=None, pipeline=None):
+    """Build one type's Ideas board: five columns, optionally filtered by tag.
 
     The board shows the review app's columns only (Ideas, Write these, Writing,
-    Discarded, Written). A card in any other group, such as the upstream
-    "Unassigned" column, or in no group shows in Ideas. Its row isn't changed:
-    moving the card puts it in the column it is moved to (EXE-282).
+    Discarded, Written). An idea is on the board of its own type, and on the
+    board of any other type it has work in. Its column on a board comes from
+    that type's work (``ideas.board_column``). A card in any other group, such as
+    the upstream "Unassigned" column, shows in Ideas on its own board (EXE-328).
     """
     from apps.review import ideas as review_ideas
 
+    pipeline = pipeline or review_ideas.LINKEDIN
     by_name = review_ideas.ensure_columns(workspace)
     groups = [by_name[name] for name in review_ideas.COLUMNS]
-    ideas_key = str(by_name[review_ideas.IDEAS].id)
 
     ideas_qs = (
         Idea.objects.for_workspace(workspace.id)
         .select_related("author", "media_asset", "group", "review_idea")
-        .prefetch_related("media_attachments__media_asset", "outputs")
+        .prefetch_related("media_attachments__media_asset", "outputs", "essays__piece_jobs")
         .order_by("position", "-created_at")
     )
     if tag:
@@ -340,9 +350,11 @@ def _idea_columns(workspace, tag=None):
 
     grouped_ideas = {str(grp.id): [] for grp in groups}
     for idea in ideas_qs:
-        _prepare_idea_for_kanban(idea)
-        group_key = str(idea.group_id) if idea.group_id else ""
-        grouped_ideas.get(group_key, grouped_ideas[ideas_key]).append(idea)
+        column = review_ideas.board_column(idea, pipeline)
+        if column is None:
+            continue
+        _prepare_idea_for_kanban(idea, pipeline)
+        grouped_ideas[str(by_name[column].id)].append(idea)
 
     columns = []
     for grp in groups:
@@ -362,14 +374,11 @@ def _idea_columns(workspace, tag=None):
 
 
 def _idea_moved(request, idea, previous_group_id):
-    """Tell the review app an idea changed column. A move into "Write these" queues one writing job per format.
-
-    Returns why the move was refused, or ``None``. A card with no format ticked
-    goes back to the column it came from (EXE-282).
-    """
+    """Tell the review app an idea changed column on its own board. A move into "Write these" queues one writing
+    job for the idea's own type (EXE-328). Returns why the move was refused, or ``None``."""
     from apps.review import ideas as review_ideas
 
-    idea = Idea.objects.select_related("group", "workspace").get(id=idea.id)
+    idea = Idea.objects.select_related("group", "workspace", "review_idea").get(id=idea.id)
     return review_ideas.moved(
         idea,
         request.user,
@@ -428,8 +437,8 @@ def _build_idea_media_payload(idea):
     return media_payload, attachments
 
 
-def _prepare_idea_for_kanban(idea):
-    """Attach computed media/tag fields used by Kanban templates."""
+def _prepare_idea_for_kanban(idea, pipeline=None):
+    """Attach computed media/tag fields used by Kanban templates, for the board of *pipeline*."""
     media_payload, attachments = _build_idea_media_payload(idea)
     idea.media_payload_json = json.dumps(media_payload)
     idea.tags_payload_json = json.dumps(idea.tags or [])
@@ -438,29 +447,25 @@ def _prepare_idea_for_kanban(idea):
     # The age and expiry lines on the Ideas board's cards (EXE-282).
     from apps.review import ideas as review_ideas
 
-    labels = review_ideas.card_labels(idea)
+    labels = review_ideas.card_labels(idea, fmt=pipeline)
     idea.age_label, idea.expiry_label, idea.expired_label = labels["age"], labels["expiry"], labels["expired"]
-    # The formats ticked on the card, and each format's progress (EXE-282 phase 5).
-    idea.card = review_ideas.card_view(idea)
-    # An essay's introduction piece the Mac couldn't write, after the essay's line, with Try again (EXE-282).
-    from apps.review import essays as review_essays
-
-    pieces = review_essays.card_rows(idea)
-    if pieces:
-        at = next((i + 1 for i, o in enumerate(idea.card["outputs"]) if o["format"] == "essay"), None)
-        outputs = idea.card["outputs"]
-        idea.card["outputs"] = outputs[:at] + pieces + outputs[at:] if at is not None else outputs + pieces
+    # This type's line and state, where the idea comes from, and what it can still produce (EXE-328).
+    idea.card = review_ideas.card_view(idea, pipeline)
+    idea.home_pipeline = review_ideas.pipeline_of(idea)
     return idea
 
 
-def _render_idea_card_fragment(request, idea):
-    """Render a single Kanban idea card fragment."""
-    _prepare_idea_for_kanban(idea)
+def _render_idea_card_fragment(request, idea, pipeline=None):
+    """Render a single Kanban idea card fragment, as it reads on *pipeline*'s board."""
+    from apps.review import ideas as review_ideas
+
+    pipeline = pipeline or review_ideas.pipeline_of(idea)
+    _prepare_idea_for_kanban(idea, pipeline)
     return render_to_string(
         "composer/partials/idea_card.html",
         {
             "idea": idea,
-            "group_id": str(idea.group_id) if idea.group_id else "",
+            "group_id": review_ideas.board_group_id(idea, pipeline),
         },
         request=request,
     )
@@ -486,6 +491,35 @@ def _wants_json_response(request):
     """Detect whether mutation endpoint should return JSON payload."""
     accept = request.headers.get("Accept", "")
     return "application/json" in accept.lower()
+
+
+def _board_idea(workspace, idea_id):
+    """The idea with everything a card on any board reads."""
+    return (
+        Idea.objects.for_workspace(workspace.id)
+        .select_related("media_asset", "group", "review_idea", "workspace")
+        .prefetch_related("media_attachments__media_asset", "outputs", "essays__piece_jobs")
+        .get(id=idea_id)
+    )
+
+
+def _board_payload(request, workspace, idea_id, pipeline, **extra):
+    """The JSON a board reads after a change to one card: the card as it reads on *pipeline*'s board and the column
+    it sits in there. ``removed`` is true when the card isn't on this board any more."""
+    from apps.review import ideas as review_ideas
+
+    idea = _board_idea(workspace, idea_id)
+    group_id = review_ideas.board_group_id(idea, pipeline)
+    payload = {
+        "ok": True,
+        "idea_id": str(idea.id),
+        "group_id": group_id,
+        "tags": idea.tags or [],
+        "removed": not group_id,
+        "card_html": _render_idea_card_fragment(request, idea, pipeline) if group_id else "",
+        **extra,
+    }
+    return JsonResponse(payload)
 
 
 def _normalize_media_asset_ids(raw_ids="", extra_ids=None):
@@ -553,20 +587,45 @@ def _sync_idea_media_attachments(idea, workspace, ordered_asset_ids):
         idea.save(update_fields=["media_asset", "updated_at"])
 
 
+PIPELINE_PAGES = {"thought": "thoughts", "essay": "essays", "linkedin": "", "tweet": "tweets"}
+PIPELINE_NOUNS = {"thought": "Founder Thought", "essay": "essay", "linkedin": "LinkedIn post", "tweet": "tweet"}
+PIPELINE_LABELS = {"thought": "Founder Thoughts", "essay": "Essays", "linkedin": "LinkedIn posts", "tweet": "Tweets"}
+
+
 @login_required
 @require_permission("create_posts")
 def create_landing(request, workspace_id):
-    """Render the Ideas page: the ideas board and nothing else (EXE-282)."""
+    """The old Ideas address. Every type has its own board now, so it opens the LinkedIn posts board and keeps
+    the tag filter (EXE-328). Links saved before the change still work."""
+    from apps.review import ideas as review_ideas
+
+    workspace = _get_workspace(request, workspace_id)
+    url = review_ideas.board_url(workspace.id, review_ideas.LINKEDIN)
+    query = request.GET.urlencode()
+    return redirect(f"{url}?{query}" if query else url)
+
+
+@login_required
+@require_permission("create_posts")
+def ideas_board_page(request, workspace_id, pipeline):
+    """Render one type's Ideas board: Founder Thoughts, Essays, LinkedIn posts, or Tweets (EXE-328, EXE-329)."""
+    from apps.review import ideas as review_ideas
+
     workspace = _get_workspace(request, workspace_id)
     tag = request.GET.get("tag")
 
-    columns, all_tags = _idea_columns(workspace, tag)
+    columns, all_tags = _idea_columns(workspace, tag, pipeline)
 
     context = {
         "workspace": workspace,
         "columns": columns,
         "all_tags": all_tags,
         "active_tag": tag,
+        "pipeline": pipeline,
+        "pipeline_page": PIPELINE_PAGES[pipeline],
+        "pipeline_label": PIPELINE_LABELS[pipeline],
+        "pipeline_noun": PIPELINE_NOUNS[pipeline],
+        "board_url": review_ideas.board_url(workspace.id, pipeline),
         "media_input_accept": get_accepted_file_types("image", "video"),
     }
     return render(request, "composer/create_landing.html", context)
@@ -610,6 +669,9 @@ def idea_create(request, workspace_id):
     if not title:
         return HttpResponse("Title is required.", status=400)
 
+    from apps.review import ideas as review_ideas
+
+    pipeline = _board_pipeline(request)
     # Assign to the specified group or default to the first group
     group_id = request.POST.get("group")
     if group_id:
@@ -656,24 +718,12 @@ def idea_create(request, workspace_id):
 
     # Sync any new tags to the Tag model
     _sync_tags_to_model(workspace, tags)
+    # The new idea belongs to the board it was made on (EXE-328).
+    review_ideas.ensure_row(idea, pipeline)
     _idea_moved(request, idea, None)
 
     if _wants_json_response(request):
-        idea = (
-            Idea.objects.for_workspace(workspace.id)
-            .select_related("media_asset")
-            .prefetch_related("media_attachments__media_asset")
-            .get(id=idea.id)
-        )
-        return JsonResponse(
-            {
-                "ok": True,
-                "idea_id": str(idea.id),
-                "group_id": str(idea.group_id) if idea.group_id else "",
-                "tags": idea.tags or [],
-                "card_html": _render_idea_card_fragment(request, idea),
-            }
-        )
+        return _board_payload(request, workspace, idea.id, pipeline)
 
     return HttpResponse(
         status=204,
@@ -686,19 +736,39 @@ def idea_create(request, workspace_id):
 @require_POST
 def idea_edit(request, workspace_id, idea_id):
     """Edit an existing idea via HTMX."""
+    from apps.review import ideas as review_ideas
+    from apps.review.services import ReviewError
+
     workspace = _get_workspace(request, workspace_id)
-    idea = get_object_or_404(Idea, id=idea_id, workspace=workspace)
+    idea = get_object_or_404(_board_idea_queryset(workspace), id=idea_id)
+    home = review_ideas.pipeline_of(idea)
+    pipeline = _board_pipeline(request, home)
     previous_group_id = str(idea.group_id) if idea.group_id else ""
+
+    # The Type select moves an idea that isn't written to another pipeline.
+    new_type = request.POST.get("type", "").strip()
+    if new_type and new_type != home:
+        try:
+            review_ideas.set_pipeline(idea, new_type)
+        except ReviewError as exc:
+            return _plain_error(exc)
+        idea = get_object_or_404(_board_idea_queryset(workspace), id=idea_id)
+        home = review_ideas.pipeline_of(idea)
 
     idea.title = request.POST.get("title", idea.title).strip()
     idea.description = request.POST.get("description", idea.description).strip()
     idea.tags = parse_and_truncate_tag_string(request.POST.get("tags", ""))
 
+    # A column picked in the editor moves the card on this board. On the idea's own board it is the idea's column.
+    # On another type's board it changes only that type's work (EXE-328).
+    board_move_to = None
     group_id = request.POST.get("group", "").strip()
     if group_id:
         group = IdeaGroup.objects.filter(id=group_id, workspace=workspace).first()
-        if group:
+        if group and pipeline == home:
             idea.group = group
+        elif group and str(group.id) != review_ideas.board_group_id(idea, pipeline):
+            board_move_to = group
 
     # Handle media attachments:
     # - preferred: ordered media_asset_ids list
@@ -737,25 +807,20 @@ def idea_edit(request, workspace_id, idea_id):
 
     # Sync any new tags to the Tag model
     _sync_tags_to_model(workspace, idea.tags)
-    _idea_moved(request, idea, previous_group_id)
+    if board_move_to is not None:
+        review_ideas.moved_on_board(
+            idea,
+            pipeline,
+            board_move_to.name,
+            request.user,
+            can_write=membership_permissions(request).get("approve_posts", False),
+            page_path=request.path,
+        )
+    else:
+        _idea_moved(request, idea, previous_group_id)
 
     if _wants_json_response(request):
-        idea = (
-            Idea.objects.for_workspace(workspace.id)
-            .select_related("media_asset")
-            .prefetch_related("media_attachments__media_asset")
-            .get(id=idea.id)
-        )
-        return JsonResponse(
-            {
-                "ok": True,
-                "idea_id": str(idea.id),
-                "previous_group_id": previous_group_id,
-                "group_id": str(idea.group_id) if idea.group_id else "",
-                "tags": idea.tags or [],
-                "card_html": _render_idea_card_fragment(request, idea),
-            }
-        )
+        return _board_payload(request, workspace, idea.id, pipeline, previous_group_id=previous_group_id)
 
     return HttpResponse(
         status=204,
@@ -792,63 +857,81 @@ def idea_delete(request, workspace_id, idea_id):
 @require_permission("create_posts")
 @require_POST
 def idea_move(request, workspace_id, idea_id):
-    """Move an idea to a new column/position via HTMX (drag-and-drop)."""
+    """Move an idea to a new column/position via HTMX (drag-and-drop), on the board of one type (EXE-328).
+
+    On the idea's own board the card's column changes. On another type's board only that type's work changes: a
+    move to Ideas or Discarded sets aside work that hasn't started, and never touches another type.
+    """
+    from apps.review import ideas as review_ideas
+
     workspace = _get_workspace(request, workspace_id)
-    idea = get_object_or_404(Idea, id=idea_id, workspace=workspace)
+    idea = get_object_or_404(_board_idea_queryset(workspace), id=idea_id)
+    pipeline = _board_pipeline(request, review_ideas.pipeline_of(idea))
     previous_group_id = idea.group_id
+    previous_board_group = review_ideas.board_group_id(idea, pipeline)
     new_group_id = request.POST.get("group")
     new_position = request.POST.get("position")
+    refusal = None
 
-    # Support both group-based and legacy status-based moves
-    if new_group_id:
-        group = IdeaGroup.objects.filter(id=new_group_id, workspace=workspace).first()
-        if group:
-            idea.group = group
+    group = IdeaGroup.objects.filter(id=new_group_id, workspace=workspace).first() if new_group_id else None
+    if group is not None and pipeline != review_ideas.pipeline_of(idea):
+        review_ideas.moved_on_board(
+            idea,
+            pipeline,
+            group.name,
+            request.user,
+            can_write=membership_permissions(request).get("approve_posts", False),
+            page_path=request.path,
+        )
     else:
-        new_status = request.POST.get("status")
-        if new_status and new_status in dict(Idea.Status.choices):
-            idea.status = new_status
-    if new_position is not None:
-        with contextlib.suppress(ValueError, TypeError):
-            idea.position = int(new_position)
-    idea.save()
-    refusal = _idea_moved(request, idea, previous_group_id)
+        # Support both group-based and legacy status-based moves
+        if group is not None:
+            idea.group = group
+        elif not new_group_id:
+            new_status = request.POST.get("status")
+            if new_status and new_status in dict(Idea.Status.choices):
+                idea.status = new_status
+        if new_position is not None:
+            with contextlib.suppress(ValueError, TypeError):
+                idea.position = int(new_position)
+        idea.save()
+        refusal = _idea_moved(request, idea, previous_group_id)
 
     # No HX-Trigger here - the frontend handles the move optimistically. The
     # board asks for JSON to replace the card with its text for the column it moved to.
     if _wants_json_response(request):
-        idea = (
-            Idea.objects.for_workspace(workspace.id)
-            .select_related("media_asset", "group", "review_idea")
-            .prefetch_related("media_attachments__media_asset", "outputs")
-            .get(id=idea.id)
-        )
-        return JsonResponse(
-            {
-                "ok": True,
-                "idea_id": str(idea.id),
-                "previous_group_id": str(previous_group_id) if previous_group_id else "",
-                "group_id": str(idea.group_id) if idea.group_id else "",
-                "tags": idea.tags or [],
-                "card_html": _render_idea_card_fragment(request, idea),
-                # Set when the card went back because no format is ticked. The board puts the card back.
-                "blocked": refusal or "",
-            }
+        return _board_payload(
+            request,
+            workspace,
+            idea.id,
+            pipeline,
+            previous_group_id=previous_board_group,
+            blocked=refusal or "",
         )
     return HttpResponse(status=204)
 
 
-def _idea_card_response(request, workspace, idea_id, *, changed=False):
-    """The card as it reads after the change, for an HTMX swap. *changed* tells the board to reload: the card changed column."""
-    idea = (
+def _board_idea_queryset(workspace):
+    return (
         Idea.objects.for_workspace(workspace.id)
-        .select_related("media_asset", "group", "review_idea")
-        .prefetch_related("media_attachments__media_asset", "outputs")
-        .get(id=idea_id)
+        .select_related("group", "review_idea", "workspace")
+        .prefetch_related("outputs", "essays__piece_jobs")
     )
+
+
+def _idea_card_response(request, workspace, idea_id, pipeline=None, *, changed=False):
+    """The card as it reads after the change, for an HTMX swap. *changed* tells the board to reload: the card changed
+    column. A card that isn't on this board any more answers with nothing, so the swap removes it."""
+    from apps.review import ideas as review_ideas
+
+    idea = _board_idea(workspace, idea_id)
+    pipeline = pipeline or review_ideas.pipeline_of(idea)
     if request.headers.get("HX-Request") != "true":
-        return redirect("composer:create_landing", workspace_id=workspace.id)
-    response = HttpResponse(_render_idea_card_fragment(request, idea))
+        return redirect(review_ideas.board_url(workspace.id, pipeline))
+    if review_ideas.board_column(idea, pipeline) is None:
+        response = HttpResponse("")
+    else:
+        response = HttpResponse(_render_idea_card_fragment(request, idea, pipeline))
     if changed:
         response["HX-Trigger"] = "ideas-board-changed"
     return response
@@ -856,23 +939,6 @@ def _idea_card_response(request, workspace, idea_id, *, changed=False):
 
 def _plain_error(exc):
     return HttpResponse(str(exc), status=exc.status, content_type="text/plain; charset=utf-8")
-
-
-@login_required
-@require_permission("create_posts")
-@require_POST
-def idea_formats(request, workspace_id, idea_id):
-    """Save the formats ticked on a card: Essay, LinkedIn post, Tweet. Answers with the card (EXE-282)."""
-    from apps.review import ideas as review_ideas
-    from apps.review.services import ReviewError
-
-    workspace = _get_workspace(request, workspace_id)
-    idea = get_object_or_404(Idea, id=idea_id, workspace=workspace)
-    try:
-        review_ideas.set_formats(idea, request.POST.getlist("formats"))
-    except ReviewError as exc:
-        return _plain_error(exc)
-    return _idea_card_response(request, workspace, idea.id)
 
 
 @login_required
@@ -889,15 +955,17 @@ def idea_output_retry(request, workspace_id, idea_id, fmt):
         review_ideas.retry(idea, fmt, request.user, request.path)
     except ReviewError as exc:
         return _plain_error(exc)
-    return _idea_card_response(request, workspace, idea.id, changed=True)
+    return _idea_card_response(request, workspace, idea.id, _board_pipeline(request, fmt), changed=True)
 
 
 @login_required
 @require_permission("approve_posts")
 @require_POST
 def idea_piece_retry(request, workspace_id, idea_id, piece):
-    """Write an essay's missing introduction piece again: the card's Try again (EXE-282). Answers with the card."""
+    """Produce an essay's LinkedIn post or tweet, or write a failed one again: the card's Produce button and Try
+    again (EXE-282, EXE-328). Answers with the card."""
     from apps.review import essays as review_essays
+    from apps.review import ideas as review_ideas
     from apps.review.models import Essay
     from apps.review.services import ReviewError
 
@@ -910,17 +978,19 @@ def idea_piece_retry(request, workspace_id, idea_id, piece):
         review_essays.retry_piece(essay, piece, request.user)
     except ReviewError as exc:
         return _plain_error(exc)
-    return _idea_card_response(request, workspace, idea.id, changed=True)
+    return _idea_card_response(
+        request, workspace, idea.id, _board_pipeline(request, review_ideas.pipeline_of(idea)), changed=True
+    )
 
 
 @login_required
 @require_permission("approve_posts")
 @require_POST
 def idea_also(request, workspace_id, idea_id, fmt):
-    """Write a written idea in one more format: "Also write as" (EXE-282 phase 6).
+    """Produce a written idea as one more type: "Also produce" (EXE-282 phase 6, EXE-328).
 
-    From the board, it answers with the card and the board reloads. From a post's page or a tweet's card, it
-    goes back to that page, given as ``next``, with a message that says what happens.
+    From a board, it answers with the card and the board reloads. From a post's page or a tweet's card, it
+    goes back to that page, given as ``next``, with a message that says what happens and where the card is.
     """
     from django.contrib import messages
     from django.utils.http import url_has_allowed_host_and_scheme
@@ -935,17 +1005,23 @@ def idea_also(request, workspace_id, idea_id, fmt):
         target = ""
     htmx = request.headers.get("HX-Request") == "true"
     try:
-        review_ideas.also_write(idea, fmt, request.user, request.path)
+        review_ideas.produce(idea, fmt, request.user, request.path)
     except ReviewError as exc:
         if htmx or not target:
             return _plain_error(exc)
         messages.error(request, str(exc))
         return redirect(target)
     if htmx or not target:
-        return _idea_card_response(request, workspace, idea.id, changed=True)
+        return _idea_card_response(
+            request, workspace, idea.id, _board_pipeline(request, review_ideas.pipeline_of(idea)), changed=True
+        )
     idea = Idea.objects.select_related("review_idea").get(id=idea.id)
     label = review_ideas.FORMAT_LABELS[fmt].lower()
-    messages.success(request, f"Queued the {label}. {review_ideas.also_note(idea)} The chat says when it's ready.")
+    messages.success(
+        request,
+        f"Started the {label}. {review_ideas.also_note(idea)} It's on the {review_ideas.PIPELINE_BOARD_WORDS[fmt]} "
+        "Ideas board, and the chat says when it's ready.",
+    )
     return redirect(target)
 
 
@@ -956,7 +1032,8 @@ def idea_board(request, workspace_id):
     """Return the Kanban board partial for HTMX refresh."""
     workspace = _get_workspace(request, workspace_id)
     tag = request.GET.get("tag")
-    columns, all_tags = _idea_columns(workspace, tag)
+    pipeline = _board_pipeline(request)
+    columns, all_tags = _idea_columns(workspace, tag, pipeline)
 
     return render(
         request,
@@ -966,6 +1043,7 @@ def idea_board(request, workspace_id):
             "columns": columns,
             "all_tags": all_tags,
             "active_tag": tag,
+            "pipeline": pipeline,
         },
     )
 

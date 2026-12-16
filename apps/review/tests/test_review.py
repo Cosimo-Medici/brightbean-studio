@@ -748,7 +748,7 @@ class TestReviewPages:
         assert "<select" not in html
 
     def test_create_page_links_to_the_review_tab(self, owner_client, workspace):
-        r = owner_client.get(reverse("composer:create_landing", kwargs={"workspace_id": workspace.id}))
+        r = owner_client.get(reverse("composer:ideas_linkedin", kwargs={"workspace_id": workspace.id}))
         assert r.status_code == 200
         assert _url("board", workspace).encode() in r.content
 
