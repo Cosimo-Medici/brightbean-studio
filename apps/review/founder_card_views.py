@@ -18,7 +18,6 @@ from django.views.decorators.http import require_GET, require_POST
 from apps.members.decorators import require_permission
 
 from . import founder_cards
-from .founder_prompts import PROMPTS
 from .services import ReviewError
 from .views import _workspace
 
@@ -35,13 +34,7 @@ def _answers(workspace) -> dict:
 def questions_page(request, workspace_id):
     workspace = _workspace(request, workspace_id)
     return render(
-        request,
-        "review/questions.html",
-        {
-            **_answers(workspace),
-            "question": founder_cards.current(workspace),
-            "content_types": [{"key": key, "name": name} for key, name, _ in PROMPTS],
-        },
+        request, "review/questions.html", {**_answers(workspace), "question": founder_cards.current(workspace)}
     )
 
 
@@ -65,12 +58,7 @@ def question_action(request, workspace_id, question_id, action):
         except ReviewError as exc:
             return HttpResponse(str(exc), status=exc.status, content_type="text/plain; charset=utf-8")
         return HttpResponse("", headers={"X-Autosave": "saved"})
-    if action == "choose":
-        try:
-            founder_cards.choose(workspace, question_id, request.POST.get("content_type", ""))
-        except ReviewError as exc:
-            messages.error(request, str(exc))
-    elif action == "skip":
+    if action == "skip":
         founder_cards.skip(workspace, question_id)
     elif action == "write":
         try:

@@ -16,18 +16,6 @@
     {% include "review/partials/header.html" with page="thoughts" tab="questions" %}
 
     <div class="px-6 pt-6 pb-10 max-w-2xl">
-        <p class="mb-4 text-sm text-stone-600">Start with a question from your calls or choose a content type. Your answer becomes a LinkedIn post, tweet or video story, ready for you to review.</p>
-        <form method="post" action="{% url 'review:question_action' workspace_id=workspace.id question_id=question.id action='choose' %}" class="mb-4 flex items-center gap-2">
-            {% csrf_token %}
-            <label for="content-type" class="text-sm font-medium text-stone-700">Content type</label>
-            <select name="content_type" id="content-type" class="rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm" required>
-                <option value="">Choose a type…</option>
-                {% for content_type in content_types %}
-                <option value="{{ content_type.key }}"{% if question.key == content_type.key %} selected{% endif %}>{{ content_type.name }}</option>
-                {% endfor %}
-            </select>
-            <button type="submit" class="review-btn">Show question</button>
-        </form>
         <section class="review-card" style="padding: 24px;" data-question="{{ question.id }}" data-question-kind="{{ question.kind }}">
             <span class="review-chip{% if question.kind == 'call' %} accent{% endif %}" data-question-label>{% if question.kind == "call" %}From your calls{% if question.call_date %}, {{ question.call_date|date:"j F" }}{% endif %}{% else %}Founder prompt{% endif %}</span>
             <h2 class="mt-3 text-xl font-semibold text-stone-900" style="line-height: 1.4;" id="question-text">{{ question.text }}</h2>
