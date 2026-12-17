@@ -154,6 +154,20 @@ def skip(workspace, question_id) -> None:
         _show_next(workspace, question)
 
 
+def choose(workspace, question_id, key: str) -> None:
+    """Open a chosen content type without discarding the current question or its draft."""
+    with transaction.atomic():
+        _lock(workspace)
+        if _showing(workspace, question_id) is None:
+            raise ReviewError("This question changed in another tab. Reload to see it.", status=409)
+        question = _prompts(workspace).filter(key=key).first()
+        if question is None:
+            raise ReviewError("Choose one of the founder content types.")
+        FounderQuestion.objects.filter(workspace=workspace, showing=True).update(showing=False)
+        question.showing = question.seen = True
+        question.save(update_fields=["showing", "seen", "updated_at"])
+
+
 def answer(workspace, question_id, user) -> FounderAnswer | None:
     """Store the saved draft as his answer, queue it for the Mac, and show the next question."""
     with transaction.atomic():

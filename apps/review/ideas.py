@@ -504,7 +504,16 @@ def card_text(topic: dict) -> str:
             _line("What happened", topic.get("surprise")),
             _line("Why readers care", topic.get("why_it_matters")),
             _line("Your notes", topic.get("owner_notes")),
-            _line("Source", source if source.startswith(("http://", "https://")) else "Eliot’s supplied account" if source == "eliot:notes" else ""),
+            _line(
+                "Source",
+                source
+                if source.startswith(("http://", "https://"))
+                else "Eliot’s supplied account"
+                if source == "eliot:notes"
+                else "Recent work discussion"
+                if source == "founder:evidence"
+                else "",
+            ),
         ]
         return "\n\n".join(line for line in lines if line)
     if topic.get("pipeline") == THOUGHT:
@@ -516,7 +525,12 @@ def card_text(topic: dict) -> str:
             _line("AI connection", story.get("ai_connection")),
             _line("Telling it", story.get("attribution")),
             _line("Your notes", topic.get("owner_notes")),
-            _line("Source", topic.get("surprise_url") if str(topic.get("surprise_url", "")).startswith(("http://", "https://")) else ""),
+            _line(
+                "Source",
+                topic.get("surprise_url")
+                if str(topic.get("surprise_url", "")).startswith(("http://", "https://"))
+                else "",
+            ),
         ]
         return "\n\n".join(line for line in lines if line)
     lines = [
