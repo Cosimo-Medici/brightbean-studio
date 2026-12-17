@@ -87,6 +87,7 @@ from . import (
     essay_arguments,
     essay_publishing,
     essays,
+    founder_cards,
     ideas,
     jobs,
     results,
@@ -1678,6 +1679,71 @@ def tweets_rewrite_failed(request, tweet_id: uuid.UUID, payload: FailIn):
 
 
 # ---------------------------------------------------------------------------
+# The Questions page of Founder Thoughts (EXE-331)
+# ---------------------------------------------------------------------------
+
+
+class FounderCardsIn(Schema):
+    # Each card: key, question, and optionally call_date (2026-12-14) and source.
+    cards: list[dict]
+
+
+class FounderAnswerPlacedIn(Schema):
+    claim_token: uuid.UUID
+    format: str
+    title: str
+    # Exact words from his answer that carry the point.
+    quote: str
+    observation: str
+    angle: str = ""
+    why_it_matters: str = ""
+    reason: str = ""
+    # His answer as the writers receive it, when the Mac took the paying client's name out of it.
+    notes: str = ""
+
+
+@router.post("/founder-cards", response=dict, summary="Add questions made from calls to the Questions page")
+def founder_cards_submit(request, payload: FounderCardsIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "submit_content")
+    try:
+        created = founder_cards.submit_calls(request.api_key.workspace, payload.cards)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.founder_cards.submit", target_id=None, status_code=200)
+    return {"created": created}
+
+
+@router.get("/founder-cards", response=dict, summary="List the questions made from calls, with the closed ones")
+def founder_cards_list(request):
+    enforce_http_rate_limits(request, is_write=False)
+    _require_any(request, "submit_content", "claim_revisions")
+    return {"cards": founder_cards.listing(request.api_key.workspace)}
+
+
+def _answer_outcome(request, action, fn, *args, **kwargs):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    try:
+        answer = fn(request.api_key.workspace, *args, **kwargs)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action=f"review.founder_answers.{action}", target_id=answer.id, status_code=200)
+    return {"answer": founder_cards.payload(answer)}
+
+
+@router.post("/founder-answers/{answer_id}/placed", response=dict, summary="Queue the writing of an answer")
+def founder_answers_placed(request, answer_id: uuid.UUID, payload: FounderAnswerPlacedIn):
+    data = payload.dict()
+    return _answer_outcome(request, "placed", founder_cards.placed, answer_id, data.pop("claim_token"), data)
+
+
+@router.post("/founder-answers/{answer_id}/fail", response=dict, summary="Report that an answer got no format")
+def founder_answers_fail(request, answer_id: uuid.UUID, payload: FailIn):
+    return _answer_outcome(request, "failed", founder_cards.failed, answer_id, payload.claim_token, payload.reason)
+
+
+# ---------------------------------------------------------------------------
 # One claim call for every job, and the checks on a direct edit (EXE-282)
 # ---------------------------------------------------------------------------
 
@@ -1728,7 +1794,8 @@ def jobs_claim(request, payload: JobClaimIn):
     ``claim_token`` and ``context``), ``change``, and ``topic_folder``; ``piece`` carries ``job`` (the piece
     and its ``claim_token``), ``essay`` (with its cartoon), ``idea``, and ``topic_folder``; ``argument`` carries
     ``action`` (``draft`` or ``revise``), ``argument`` (with its ``claim_token`` and present text), ``change``,
-    ``output``, and ``idea``. A ``write`` job for an essay carries ``essay_argument``, the approved argument.
+    ``output``, and ``idea``; ``answer`` carries ``answer`` (his words and the question, with its ``claim_token``). A
+    ``write`` job for an essay carries ``essay_argument``, the approved argument.
     """
     enforce_http_rate_limits(request, is_write=True)
     _require_any(request, "claim_revisions")
@@ -1778,6 +1845,8 @@ def jobs_claim(request, payload: JobClaimIn):
         body, target = thoughts.change_job_body(value), value.id
     elif kind == "video":
         body, target = thoughts.video_job_body(value), value.id
+    elif kind == "answer":
+        body, target = founder_cards.job_body(value), value.id
     else:
         body, target = {"check": edits.payload(value)}, value.id
     log_audit_entry(request, action=f"review.jobs.claim_{kind}", target_id=target, status_code=200)

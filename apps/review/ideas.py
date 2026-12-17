@@ -614,6 +614,15 @@ def is_cleared(row: ReviewIdea | None) -> bool:
     return bool(row and row.cleared_at)
 
 
+# The source ID of an idea made from an answer on the Questions page starts with this (EXE-331).
+ANSWER_SOURCE = "answer:"
+
+
+def is_answer(row: ReviewIdea | None) -> bool:
+    """True for an idea made from what the owner typed on the Questions page."""
+    return bool(row and row.source_id.startswith(ANSWER_SOURCE))
+
+
 def ideas_since(idea) -> dt.datetime:
     """When the card entered **Ideas**: when the owner last moved it there, or else when it reached the board."""
     row = _row(idea)
@@ -747,10 +756,11 @@ def clearable(idea, now: dt.datetime | None = None) -> str | None:
     * Every card that has been in **Ideas** for more than ``CLEAR_AFTER_DAYS`` New York days.
 
     A card in **Write these**, **Writing**, or **Written**, a card already cleared, and a card with work queued or
-    being written stay. Outputs, posts, tweets, essays, and scripts are never touched.
+    being written stay. Outputs, posts, tweets, essays, and scripts are never touched. An idea made from the owner's
+    own answer on the Questions page (EXE-331) always stays.
     """
     row = _row(idea)
-    if is_cleared(row):
+    if is_cleared(row) or is_answer(row):
         return None
     column = column_of(idea)
     if column == DISCARDED:

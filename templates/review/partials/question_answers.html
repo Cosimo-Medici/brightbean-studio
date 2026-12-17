@@ -1,0 +1,31 @@
+{% comment %}The owner's recent answers on the Questions page, each with its writing state and its link (EXE-331). It reads itself again every five seconds while one is being written.{% endcomment %}
+<section id="question-answers"{% if working %} hx-get="{% url 'review:question_answers' workspace_id=workspace.id %}" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>
+    {% if answers %}
+    <h2 class="mt-8 text-sm font-semibold text-stone-700">Your answers</h2>
+    <ul class="mt-2 flex flex-col gap-2">
+        {% for a in answers %}
+        <li class="review-card" data-answer="{{ a.answer.id }}">
+            <div class="flex flex-wrap items-center gap-2">
+                {% if a.link %}<a class="font-semibold text-stone-900 hover:underline" href="{{ a.link }}">{{ a.title }}</a>{% else %}<span class="font-semibold text-stone-900">{{ a.title }}</span>{% endif %}
+                {% if a.type %}<span class="review-chip">{{ a.type }}</span>{% endif %}
+                <span class="review-chip accent" data-answer-state>{{ a.state }}</span>
+            </div>
+            {% if a.reason %}<p class="mt-1 text-sm text-red-700">{{ a.reason }}</p>{% endif %}
+            {% if a.pieces %}
+            <ul class="mt-1 text-sm text-stone-600">
+                {% for p in a.pieces %}
+                <li data-piece="{{ p.format }}" data-piece-status="{{ p.status }}">{% if a.pieces|length > 1 %}<span class="font-semibold">{{ p.label }}:</span> {% endif %}{% if p.text %}{{ p.text }} {% endif %}{% if p.link %}<a class="review-link" href="{{ p.link }}">{{ p.link_text|default:"Open it" }}</a>{% endif %}</li>
+                {% endfor %}
+            </ul>
+            {% endif %}
+            {% if a.retry %}
+            <form class="mt-1" method="post" action="{% url 'review:answer_retry' workspace_id=workspace.id answer_id=a.answer.id %}">
+                {% csrf_token %}
+                <button type="submit" class="review-link" data-answer-retry>Try again</button>
+            </form>
+            {% endif %}
+        </li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+</section>

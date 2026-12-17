@@ -798,6 +798,101 @@ class ThoughtScript(models.Model):
         return f"ThoughtScript({self.status}): {self.title[:40]}"
 
 
+class FounderQuestion(models.Model):
+    """One card on the Questions page of Founder Thoughts: a founder prompt, or a question made from a call (EXE-331).
+
+    The 40 prompts (``founder_prompts.PROMPTS``) stay in rotation: ``seen`` marks the ones already shown in this
+    cycle. A question from a call closes when the owner skips or answers it, or when it expires. One question at a
+    time is on the page (``showing``), so a reload keeps the same question and its saved draft.
+    """
+
+    class Kind(models.TextChoices):
+        PROMPT = "prompt", "Founder prompt"
+        CALL = "call", "From your calls"
+
+    class Closed(models.TextChoices):
+        SKIPPED = "skipped", "Skipped"
+        ANSWERED = "answered", "Answered"
+        EXPIRED = "expired", "Expired"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="founder_questions")
+    kind = models.CharField(max_length=8, choices=Kind.choices)
+    key = models.CharField(max_length=255, help_text="Stable name of the card, so a repeat submit adds none.")
+    name = models.CharField(max_length=80, blank=True, default="", help_text="The prompt's type, such as Origin story.")
+    text = models.TextField()
+    source = models.CharField(max_length=255, blank=True, default="", help_text="Where a call question came from.")
+    call_date = models.DateField(null=True, blank=True)
+    expires_at = models.DateTimeField(null=True, blank=True)
+    draft = models.TextField(blank=True, default="", help_text="What the owner typed so far, saved as he types.")
+    seen = models.BooleanField(default=False, help_text="A prompt already shown in this cycle.")
+    showing = models.BooleanField(default=False)
+    closed_as = models.CharField(max_length=10, choices=Closed.choices, blank=True, default="")
+    closed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "review_founder_question"
+        ordering = ["created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["workspace", "key"], name="uniq_founder_question_key"),
+            models.UniqueConstraint(
+                fields=["workspace"], condition=models.Q(showing=True), name="uniq_founder_question_showing"
+            ),
+        ]
+
+    def __str__(self):
+        return f"FounderQuestion({self.kind}): {self.text[:40]}"
+
+
+class FounderAnswer(models.Model):
+    """What the owner typed for one question, in his exact words, with where the question came from (EXE-331).
+
+    The Mac claims it, picks the format the answer suits, and the hub then makes an idea from it and queues that
+    format's writing (``founder_cards.placed``). The words stay here unchanged, whatever happens to the idea.
+    """
+
+    class Status(models.TextChoices):
+        QUEUED = "queued", "Queued"
+        PLACING = "placing", "Choosing the format"
+        PLACED = "placed", "Sent to be written"
+        FAILED = "failed", "Not written"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="founder_answers")
+    question = models.ForeignKey(
+        FounderQuestion, on_delete=models.SET_NULL, null=True, blank=True, related_name="answers"
+    )
+    question_kind = models.CharField(max_length=8, choices=FounderQuestion.Kind.choices)
+    question_name = models.CharField(max_length=80, blank=True, default="")
+    question_text = models.TextField()
+    source = models.CharField(max_length=255, blank=True, default="")
+    call_date = models.DateField(null=True, blank=True)
+    words = models.TextField(help_text="His exact words.")
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.QUEUED)
+    failure_reason = models.TextField(blank=True, default="")
+    claim_token = models.UUIDField(null=True, blank=True)
+    claim_expires_at = models.DateTimeField(null=True, blank=True)
+    claim_count = models.PositiveIntegerField(default=0)
+    idea = models.ForeignKey(
+        "composer.Idea", on_delete=models.SET_NULL, null=True, blank=True, related_name="founder_answers"
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "review_founder_answer"
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["workspace", "status"], name="idx_founder_answer_status")]
+
+    def __str__(self):
+        return f"FounderAnswer({self.status}): {self.words[:40]}"
+
+
 class EssayPublishJob(models.Model):
     """One browser job the Mac runs for an essay through the owner's signed-in Chrome (EXE-282 phase 8).
 

@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Questions - Founder Thoughts - {{ workspace.name }} - Cosimo Publishing{% endblock %}
+
+{% block extra_head %}
+{% include "review/partials/styles.html" %}
+<style>
+    .question-words { width: 100%; min-height: 180px; border: 1px solid #D6D3D1; border-radius: 10px; padding: 12px 14px; font-size: 16px; line-height: 1.55; background: #fff; color: #1C1917; resize: vertical; }
+    .question-words:focus { outline: 2px solid #FDBA74; outline-offset: 0; border-color: #FB923C; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="-m-6">
+    {% include "review/partials/header.html" with page="thoughts" tab="questions" %}
+
+    <div class="px-6 pt-6 pb-10 max-w-2xl">
+        <section class="review-card" style="padding: 24px;" data-question="{{ question.id }}" data-question-kind="{{ question.kind }}">
+            <span class="review-chip{% if question.kind == 'call' %} accent{% endif %}" data-question-label>{% if question.kind == "call" %}From your calls{% if question.call_date %}, {{ question.call_date|date:"j F" }}{% endif %}{% else %}Founder prompt{% endif %}</span>
+            <h2 class="mt-3 text-xl font-semibold text-stone-900" style="line-height: 1.4;" id="question-text">{{ question.text }}</h2>
+            <form id="question-form" class="mt-4" method="post" data-autosave="question-{{ question.id }}" data-autosave-url="{% url 'review:question_action' workspace_id=workspace.id question_id=question.id action='save' %}" action="{% url 'review:question_action' workspace_id=workspace.id question_id=question.id action='save' %}">
+                {% csrf_token %}
+                <textarea name="words" class="question-words" aria-labelledby="question-text" data-autosave-field autofocus>
+{{ question.draft }}</textarea>
+                <div style="min-height: 18px;"><span class="autosave-status" data-autosave-status role="status" aria-live="polite"></span></div>
+            </form>
+            <div class="mt-3 flex items-center justify-end gap-2">
+                <form method="post" action="{% url 'review:question_action' workspace_id=workspace.id question_id=question.id action='skip' %}">
+                    {% csrf_token %}
+                    <button type="submit" class="review-btn" data-skip>Skip</button>
+                </form>
+                <form method="post" action="{% url 'review:question_action' workspace_id=workspace.id question_id=question.id action='write' %}">
+                    {% csrf_token %}
+                    <button type="submit" class="review-btn primary" data-write>Write it</button>
+                </form>
+            </div>
+        </section>
+
+        {% include "review/partials/question_answers.html" %}
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/autosave.js' %}"></script>
+{% endblock %}
