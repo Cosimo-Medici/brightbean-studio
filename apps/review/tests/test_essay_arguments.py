@@ -191,7 +191,7 @@ class TestApproval:
         owner_client.post(_arg_url(workspace, arg, "save"), {"text": edited})
         assert _claim(api, kinds=["write"], shared_argument=True, essays=True) is None
         r = owner_client.post(_arg_url(workspace, arg, "approve"), follow=True)
-        assert "Approved. Your Mac writes the essay from this argument" in html_lib.unescape(r.content.decode())
+        assert [str(m) for m in r.context["messages"]][-1] == "Approved."
         arg.refresh_from_db()
         assert arg.status == "approved" and arg.approved_by == owner and arg.approved_at is not None
         job = _claim(api, kinds=["write"], shared_argument=True, essays=True)
@@ -226,7 +226,7 @@ class TestApproval:
         request_id = _chat_request(owner_client, api, workspace, "approve the argument for 1")
         r = _post_json(api, f"/api/v1/review/chat/essay-arguments/{arg.id}/approve", {"request_id": request_id})
         assert r.status_code == 200, r.content
-        assert "Nothing is scheduled." in r.json()["outcome"] and r.json()["argument"]["status"] == "approved"
+        assert r.json()["outcome"] == "Approved." and r.json()["argument"]["status"] == "approved"
         again = _post_json(api, f"/api/v1/review/chat/essay-arguments/{arg.id}/approve", {"request_id": request_id})
         assert again.status_code == 409 and "approved" in again.content.decode()
 

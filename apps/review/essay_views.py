@@ -600,11 +600,7 @@ def argument_action(request, workspace_id, argument_id, action):
             messages.success(request, "GPT makes the change on your Mac. The argument waits for you after it.")
         elif action == "approve":
             essay_arguments.approve(arg, request.user)
-            messages.success(
-                request,
-                "Approved. Your Mac writes the essay from this argument within a minute when it's on. "
-                "Nothing is scheduled.",
-            )
+            messages.success(request, "Approved.")
         elif action == "restore":
             try:
                 version_id = uuid.UUID(request.POST.get("version", ""))

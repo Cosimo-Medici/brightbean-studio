@@ -1542,8 +1542,7 @@ def chat_argument_approve(request, argument_id: uuid.UUID, payload: ChatActionIn
     log_audit_entry(request, action="review.chat.argument_approve", target_id=arg.id, status_code=200)
     return {
         **_argument_body(arg),
-        "outcome": f'Approved the argument for "{arg.idea.title}". Your Mac writes the essay from it within a minute '
-        "when it's on. Nothing is scheduled.",
+        "outcome": "Approved.",
     }
 
 
