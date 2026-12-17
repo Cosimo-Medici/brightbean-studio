@@ -550,6 +550,90 @@ class Tweet(models.Model):
         return f"Tweet({self.status})"
 
 
+class Reply(models.Model):
+    """One funny reply to a larger account's post on X, written on the Mac and posted by the owner by hand (EXE-332).
+
+    The owner reads the post, its context, and the reply, then copies the reply and posts it on X himself.
+    Nothing in the hub posts, likes, follows, or quotes through the X API. A reply has no link to the publish
+    engine, to a hub post, or to the Mac's posting job, so no posting path can pick it up.
+    """
+
+    class Status(models.TextChoices):
+        REVIEW = "review", "To review"
+        POSTED = "posted", "Posted"
+        SKIPPED = "skipped", "Skipped"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="replies")
+    source_id = models.CharField(max_length=255)
+    batch = models.CharField(max_length=64, blank=True, default="", help_text="The run, such as 2026-12-17-0915.")
+    number = models.PositiveIntegerField(default=0)
+    # The post being answered, as the Mac read it from X.
+    post_id = models.CharField(max_length=32, help_text="The X post's numeric ID.")
+    author_handle = models.CharField(max_length=32)
+    author_name = models.CharField(max_length=255, blank=True, default="")
+    post_text = models.TextField(help_text="The whole post, as X returned it.")
+    quoted_text = models.TextField(blank=True, default="", help_text="The post it quotes, when X returned it.")
+    post_created_at = models.DateTimeField(null=True, blank=True)
+    metrics = models.JSONField(default=dict, blank=True, help_text="Likes, replies, and views when the Mac read it.")
+    # The reply, the owner's edits, and the other takes he can swap in.
+    text = models.TextField(help_text="The reply as it reads in the box. The owner can edit it.")
+    written_text = models.TextField(blank=True, default="", help_text="The reply as the agent last wrote it.")
+    alternatives = models.JSONField(default=list, blank=True, help_text="Up to two other takes.")
+    context = models.JSONField(default=dict, blank=True, help_text="about, why_funny, and facts with their sources.")
+    max_chars = models.PositiveIntegerField(default=280)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.REVIEW)
+    change_request = models.TextField(blank=True, default="")
+    change_note = models.TextField(blank=True, default="", help_text="Why the last rewrite wasn't made.")
+    claim_token = models.UUIDField(null=True, blank=True)
+    claim_expires_at = models.DateTimeField(null=True, blank=True)
+    posted_at = models.DateTimeField(null=True, blank=True)
+    skipped_at = models.DateTimeField(null=True, blank=True)
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="replies_decided"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "review_reply"
+        ordering = ["-created_at", "number"]
+        constraints = [
+            models.UniqueConstraint(fields=["workspace", "source_id"], name="uniq_reply_ws_source"),
+            models.UniqueConstraint(fields=["workspace", "post_id"], name="uniq_reply_ws_post"),
+        ]
+        indexes = [models.Index(fields=["workspace", "status", "created_at"], name="idx_reply_ws_status")]
+
+    def __str__(self):
+        return f"Reply({self.status})"
+
+    @property
+    def post_url(self) -> str:
+        """The exact link to the post being answered."""
+        return f"https://x.com/{self.author_handle}/status/{self.post_id}"
+
+
+class XReadUsage(models.Model):
+    """How many X post reads the hub has paid for in one New York day (EXE-332).
+
+    The reply reader adds its worst case here before every X call, then corrects it to the count X returned.
+    A user read counts as two post reads, because it costs twice as much.
+    """
+
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="x_read_usage")
+    day = models.DateField(help_text="The New York day.")
+    units = models.PositiveIntegerField(default=0, help_text="Post reads counted, including those reserved.")
+    calls = models.PositiveIntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "review_x_read_usage"
+        constraints = [models.UniqueConstraint(fields=["workspace", "day"], name="uniq_xread_ws_day")]
+
+    def __str__(self):
+        return f"XReadUsage({self.day}: {self.units})"
+
+
 class IdeaOutput(models.Model):
     """One format written from one idea: a LinkedIn post, a tweet, or (from phase 7) an essay (EXE-282).
 

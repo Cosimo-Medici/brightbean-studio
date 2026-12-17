@@ -1,0 +1,90 @@
+{% comment %}One reply: the post it answers and its context on the left, the reply on the right. It reloads itself while the Mac rewrites it. The reply is only copied, never posted by the hub.{% endcomment %}
+{% load tz %}{% timezone workspace.effective_timezone|default:"UTC" %}
+<article id="reply-{{ r.id }}" class="tweet-card" data-reply="{{ r.id }}" data-status="{{ r.status }}"
+         {% if working %}hx-get="{% url 'review:reply_card' workspace_id=workspace.id reply_id=r.id %}" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
+    <div class="tweet-grid">
+        <section aria-label="The post you answer">
+            <div class="flex items-center gap-1.5 mb-3 flex-wrap">
+                <span class="review-chip accent">@{{ r.author_handle }}</span>
+                <span class="review-chip" data-state>{% if r.change_request %}Being rewritten{% else %}{{ r.get_status_display }}{% endif %}</span>
+                <span class="text-[11px] text-stone-500">Written {{ r.created_at|date:"D j M, g:i a" }}</span>
+            </div>
+            <div class="reply-post" data-post>
+                <p class="reply-author">{% if r.author_name %}{{ r.author_name }} {% endif %}<span class="text-stone-500">@{{ r.author_handle }}</span></p>
+                <p class="tweet-read" data-post-text>{{ r.post_text }}</p>
+                {% if r.quoted_text %}<blockquote class="reply-quoted" data-quoted-text><span class="reply-quoted-label">The post it quotes</span>{{ r.quoted_text }}</blockquote>{% endif %}
+                <p class="reply-metrics" data-metrics>
+                    {% if r.post_created_at %}<span data-age>{{ r.post_created_at|timesince }} ago</span>{% endif %}
+                    {% if likes is not None %}<span>{{ likes|default:0 }} likes</span>{% endif %}
+                    {% if replies_count is not None %}<span>{{ replies_count|default:0 }} replies</span>{% endif %}
+                    {% if views is not None %}<span>{{ views|default:0 }} views</span>{% endif %}
+                </p>
+            </div>
+
+            <h4 class="reply-heading">Context</h4>
+            <div class="tweet-context-inline" data-context>
+                {% if about %}<p><strong>What the post is about.</strong> {{ about }}</p>{% endif %}
+                {% if why_funny %}<p><strong>Why the reply is funny.</strong> {{ why_funny }}</p>{% endif %}
+                {% if facts %}<p><strong>Facts the reply uses.</strong></p>
+                <ul class="flex flex-col gap-1">
+                    {% for f in facts %}<li>{{ f.claim }}{% if f.url %} <a class="review-link" href="{{ f.url }}" target="_blank" rel="noopener noreferrer">Open the source</a>{% endif %}</li>{% endfor %}
+                </ul>{% endif %}
+                {% if not about and not why_funny and not facts %}<p class="tweet-note">This reply came with no context.</p>{% endif %}
+            </div>
+        </section>
+
+        <section class="tweet-context" aria-label="The reply">
+            {% if editable and can_review %}
+            <form data-reply-form data-autosave="reply-{{ r.id }}" data-autosave-url="{% url 'review:reply_action' workspace_id=workspace.id reply_id=r.id action='save' %}">
+                <label class="sr-only" for="reply-text-{{ r.id }}">Reply text</label>
+                <textarea id="reply-text-{{ r.id }}" name="text" class="tweet-text" data-reply-text data-max="{{ r.max_chars }}" data-autosave-field data-autosave-required data-autosave-label="reply">{{ r.text }}</textarea>
+                <div class="mt-2 flex flex-wrap items-center gap-2">
+                    <span class="tweet-count" data-count>{{ length }} of {{ r.max_chars }} characters</span>
+                    <span id="reply-edited-{{ r.id }}" class="review-chip" data-edited{% if not edited %} style="display:none"{% endif %}>Edited by you</span>
+                    <span class="ml-auto"></span>
+                    <span class="autosave-status" data-autosave-status role="status" aria-live="polite"></span>
+                </div>
+                <div class="mt-3 flex flex-wrap items-center gap-2">
+                    <button type="button" class="review-btn primary" data-copy aria-live="polite">Copy</button>
+                    <a class="review-btn" data-open-post href="{{ r.post_url }}" target="_blank" rel="noopener noreferrer">Open post on X</a>
+                    <button type="button" class="review-btn" data-posted hx-include="closest form"
+                            hx-post="{% url 'review:reply_action' workspace_id=workspace.id reply_id=r.id action='posted' %}" hx-target="#reply-{{ r.id }}" hx-swap="outerHTML">Posted</button>
+                    <button type="button" class="review-btn danger" data-skip
+                            hx-post="{% url 'review:reply_action' workspace_id=workspace.id reply_id=r.id action='skip' %}" hx-target="#reply-{{ r.id }}" hx-swap="outerHTML">Skip</button>
+                </div>
+                {% if r.change_note %}<p class="mt-2 tweet-note error" data-change-note>{{ r.change_note }}</p>{% endif %}
+                <div class="mt-4 flex items-end gap-2">
+                    <label class="sr-only" for="reply-change-{{ r.id }}">Ask for a change</label>
+                    <input id="reply-change-{{ r.id }}" name="body" class="review-input" autocomplete="off"
+                           placeholder="Ask for a change: shorter, drier, use the fee number"
+                           hx-post="{% url 'review:reply_action' workspace_id=workspace.id reply_id=r.id action='change' %}" hx-trigger="keyup[key=='Enter']" hx-include="closest form" hx-target="#reply-{{ r.id }}" hx-swap="outerHTML">
+                    <button type="button" class="review-btn" data-change hx-include="closest form"
+                            hx-post="{% url 'review:reply_action' workspace_id=workspace.id reply_id=r.id action='change' %}" hx-target="#reply-{{ r.id }}" hx-swap="outerHTML">Rewrite</button>
+                </div>
+            </form>
+            {% if r.alternatives %}
+            <h4 class="reply-heading">Other takes</h4>
+            <ul class="flex flex-col gap-2" data-alternatives>
+                {% for alt in r.alternatives %}<li class="reply-alt">
+                    <p class="tweet-read" data-alternative>{{ alt }}</p>
+                    <button type="button" class="review-btn mt-2" data-swap hx-vals='{"index": "{{ forloop.counter0 }}"}'
+                            hx-post="{% url 'review:reply_action' workspace_id=workspace.id reply_id=r.id action='swap' %}" hx-target="#reply-{{ r.id }}" hx-swap="outerHTML">Use this take</button>
+                </li>{% endfor %}
+            </ul>
+            {% endif %}
+            {% else %}
+            <p class="tweet-read" data-reply-read>{{ r.text }}</p>
+            <div class="mt-3 flex flex-wrap items-center gap-2">
+                {% if r.change_request %}<p class="tweet-note tweet-working" data-working>The agent is rewriting it: "{{ r.change_request }}". The new version appears here in a few minutes.</p>
+                {% elif r.status == "posted" %}<p class="tweet-note" data-posted-note>Marked posted {{ r.posted_at|date:"D j M \a\t g:i a" }}.</p>
+                {% elif r.status == "skipped" %}<p class="tweet-note">Skipped.</p>
+                {% if can_review %}<button type="button" class="review-btn" data-restore
+                        hx-post="{% url 'review:reply_action' workspace_id=workspace.id reply_id=r.id action='restore' %}" hx-target="#reply-{{ r.id }}" hx-swap="outerHTML">Bring back</button>{% endif %}
+                {% endif %}
+                <a class="review-btn" data-open-post href="{{ r.post_url }}" target="_blank" rel="noopener noreferrer">Open post on X</a>
+            </div>
+            {% endif %}
+        </section>
+    </div>
+</article>
+{% endtimezone %}

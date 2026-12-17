@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Replies - {{ workspace.name }} - Cosimo Publishing{% endblock %}
+
+{% block extra_head %}
+{% include "review/partials/styles.html" %}
+{% include "review/partials/tweet_styles.html" %}
+<style>
+    .reply-post { border: 1px solid #E7E5E4; border-radius: 10px; padding: 14px; background: #FAFAF9; }
+    .reply-author { font-size: 14px; font-weight: 600; color: #1C1917; margin-bottom: 6px; }
+    .reply-quoted { margin: 10px 0 0; padding: 8px 12px; border-left: 3px solid #D6D3D1; background: #fff; font-size: 14px; line-height: 1.5; color: #44403C; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .reply-quoted-label { display: block; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #78716C; margin-bottom: 2px; }
+    .reply-metrics { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: #78716C; }
+    .reply-heading { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #78716C; margin: 18px 0 6px; }
+    .tweet-context .reply-heading:first-child { margin-top: 0; }
+    .tweet-context-inline p, .tweet-context-inline li { font-size: 14px; line-height: 1.5; color: #292524; overflow-wrap: anywhere; margin-bottom: 6px; }
+    .reply-alt { border: 1px solid #E7E5E4; border-radius: 10px; padding: 10px 12px; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="-m-6">
+    {% include "review/partials/header.html" with page="tweets" tab="replies" %}
+
+    <div class="px-6 pt-4 pb-10 max-w-6xl">
+        <p class="text-sm text-stone-600">Each card is a funny reply to a larger account's post. Read the post and the context, edit the reply, press Copy, then press Open post on X and paste it there. You post every reply yourself. The hub never posts, likes, or follows for you. Replies you haven't acted on move to Earlier after 24 hours. Nothing is deleted.</p>
+
+        <div id="replies-open" class="mt-4 flex flex-col gap-4">
+            {% for card in open %}{% include "review/partials/reply_card.html" with r=card.r about=card.about why_funny=card.why_funny facts=card.facts likes=card.likes replies_count=card.replies_count views=card.views length=card.length edited=card.edited editable=card.editable working=card.working %}{% endfor %}
+        </div>
+        {% if not open %}<p id="replies-empty" class="mt-6 text-sm text-stone-500">No replies are waiting. The next ones arrive at 9:15 a.m., 12:30 p.m., and 3:30 p.m. New York time, when a post is worth a joke.</p>{% endif %}
+
+        {% if earlier %}
+        <details class="mt-8">
+            <summary class="text-sm font-semibold text-stone-700 cursor-pointer">Earlier, not acted on ({{ earlier|length }})</summary>
+            <div class="mt-3 flex flex-col gap-4">
+                {% for card in earlier %}{% include "review/partials/reply_card.html" with r=card.r about=card.about why_funny=card.why_funny facts=card.facts likes=card.likes replies_count=card.replies_count views=card.views length=card.length edited=card.edited editable=card.editable working=card.working %}{% endfor %}
+            </div>
+        </details>
+        {% endif %}
+        {% if posted %}
+        <details class="mt-4">
+            <summary class="text-sm font-semibold text-stone-700 cursor-pointer">Posted ({{ posted|length }})</summary>
+            <div class="mt-3 flex flex-col gap-4">
+                {% for card in posted %}{% include "review/partials/reply_card.html" with r=card.r about=card.about why_funny=card.why_funny facts=card.facts likes=card.likes replies_count=card.replies_count views=card.views length=card.length edited=card.edited editable=card.editable working=card.working %}{% endfor %}
+            </div>
+        </details>
+        {% endif %}
+        {% if skipped %}
+        <details class="mt-4">
+            <summary class="text-sm font-semibold text-stone-700 cursor-pointer">Skipped ({{ skipped|length }})</summary>
+            <div class="mt-3 flex flex-col gap-4">
+                {% for card in skipped %}{% include "review/partials/reply_card.html" with r=card.r about=card.about why_funny=card.why_funny facts=card.facts likes=card.likes replies_count=card.replies_count views=card.views length=card.length edited=card.edited editable=card.editable working=card.working %}{% endfor %}
+            </div>
+        </details>
+        {% endif %}
+    </div>
+</div>
+<script src="{% static 'js/autosave.js' %}"></script>
+<script nonce="{{ request.csp_nonce }}">
+    (function () {
+        // The character count as X counts it: every link is 23, and a character outside the Latin ranges is 2.
+        function weighted(text) {
+            var n = 0;
+            var rest = text.replace(/https?:\/\/\S+/g, function () { n += 23; return ''; });
+            Array.from(rest).forEach(function (ch) {
+                var c = ch.codePointAt(0);
+                n += (c <= 0x10FF || (c >= 0x2000 && c <= 0x200D) || (c >= 0x2010 && c <= 0x201F) || (c >= 0x2032 && c <= 0x2037)) ? 1 : 2;
+            });
+            return n;
+        }
+        function count(box) {
+            if (!(window.CSS && CSS.supports('field-sizing', 'content'))) {
+                box.style.height = 'auto';
+                box.style.height = (box.scrollHeight + 2) + 'px';
+            }
+            var card = box.closest('.tweet-card');
+            var out = card && card.querySelector('[data-count]');
+            if (!out) return;
+            var max = Number(box.dataset.max) || 280;
+            var n = weighted(box.value.trim());
+            out.textContent = n + ' of ' + max + ' characters';
+            out.classList.toggle('over', n > max);
+        }
+        // Copy takes the text as it reads in the box now, including an edit that has not saved yet.
+        // It never marks the reply posted.
+        function copy(button) {
+            var box = button.closest('.tweet-card').querySelector('[data-reply-text]');
+            var text = box.value;
+            function done() {
+                button.textContent = 'Copied';
+                setTimeout(function () { button.textContent = 'Copy'; }, 2000);
+            }
+            function fallback() {
+                box.focus();
+                box.select();
+                try { if (document.execCommand('copy')) done(); } catch (e) { /* the text stays selected for a manual copy */ }
+            }
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(text).then(done, fallback);
+            } else {
+                fallback();
+            }
+        }
+        document.addEventListener('click', function (e) {
+            var button = e.target.closest('[data-copy]');
+            if (button) copy(button);
+        });
+        document.addEventListener('submit', function (e) { if (e.target.matches('[data-reply-form]')) e.preventDefault(); });
+        document.addEventListener('input', function (e) { if (e.target.matches('[data-reply-text]')) count(e.target); });
+        var all = function () { document.querySelectorAll('[data-reply-text]').forEach(count); };
+        document.body.addEventListener('htmx:afterSwap', all);
+        all();
+        window.addEventListener('load', all);
+        window.addEventListener('resize', all);
+        if (document.fonts && document.fonts.ready) document.fonts.ready.then(all);
+    })();
+</script>
+{% endblock %}

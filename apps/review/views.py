@@ -20,8 +20,8 @@ from apps.members.decorators import membership_permissions, require_permission
 from apps.members.models import WorkspaceMembership
 from apps.workspaces.models import Workspace
 
-from . import chat, control, edits, essays, ideas, posting_days, results, services, show, tweets
-from .models import IdeaOutput, ReviewItem, RevisionRequest, ShowCard, Tweet, content_type_label
+from . import chat, control, edits, essays, ideas, posting_days, replies, results, services, show, tweets
+from .models import IdeaOutput, Reply, ReviewItem, RevisionRequest, ShowCard, Tweet, content_type_label
 from .services import ReviewError
 
 BOARD_LIMIT = 300
@@ -769,6 +769,122 @@ def tweet_action(request, workspace_id, tweet_id, action):
     if request.headers.get("HX-Request") == "true":
         return _tweet_card(request, workspace, tweet)
     return redirect(reverse("review:tweets", kwargs={"workspace_id": workspace.id}))
+
+
+# ---------------------------------------------------------------------------
+# Replies: read the post and its context, edit the reply, copy it, and post it on X by hand (EXE-332)
+# ---------------------------------------------------------------------------
+
+REPLY_ACTIONS = ("save", "swap", "posted", "skip", "restore", "change")
+REPLY_HISTORY = 30
+
+
+def _reply_view(reply: Reply) -> dict:
+    """A reply with its post and context laid out for the page. Only http and https links become links."""
+    c = reply.context if isinstance(reply.context, dict) else {}
+    facts = [
+        {"claim": f.get("claim", ""), "url": _http_url(f.get("url"))}
+        for f in c.get("facts") or []
+        if isinstance(f, dict) and f.get("claim")
+    ]
+    metrics = reply.metrics if isinstance(reply.metrics, dict) else {}
+    return {
+        "r": reply,
+        "about": c.get("about", ""),
+        "why_funny": c.get("why_funny", ""),
+        "facts": facts,
+        "likes": metrics.get("like_count"),
+        "replies_count": metrics.get("reply_count"),
+        "views": metrics.get("impression_count"),
+        "length": tweets.weighted_length(reply.text),
+        "edited": reply.text != reply.written_text,
+        "editable": reply.status in replies.EDITABLE and not reply.change_request,
+        "working": bool(reply.change_request),
+    }
+
+
+def _reply(workspace, reply_id) -> Reply:
+    return get_object_or_404(Reply, id=reply_id, workspace=workspace)
+
+
+def _reply_card(request, workspace, reply):
+    context = {"workspace": workspace, "can_review": membership_permissions(request).get("approve_posts", False)}
+    return render(request, "review/partials/reply_card.html", {**context, **_reply_view(reply)})
+
+
+@login_required
+@require_permission("create_posts")
+@require_GET
+def replies_page(request, workspace_id):
+    workspace = _workspace(request, workspace_id)
+    rows = Reply.objects.filter(workspace=workspace)
+    context = {
+        "workspace": workspace,
+        "can_review": membership_permissions(request).get("approve_posts", False),
+        "tab": "replies",
+        "open": [_reply_view(r) for r in replies.open_replies(workspace)],
+        "earlier": [_reply_view(r) for r in replies.earlier_replies(workspace, limit=REPLY_HISTORY)],
+        "posted": [
+            _reply_view(r) for r in rows.filter(status=Reply.Status.POSTED).order_by("-posted_at")[:REPLY_HISTORY]
+        ],
+        "skipped": [
+            _reply_view(r) for r in rows.filter(status=Reply.Status.SKIPPED).order_by("-skipped_at")[:REPLY_HISTORY]
+        ],
+    }
+    return render(request, "review/replies.html", context)
+
+
+@login_required
+@require_permission("create_posts")
+@require_GET
+def reply_card(request, workspace_id, reply_id):
+    """HTMX poll target for one reply while the Mac rewrites it."""
+    workspace = _workspace(request, workspace_id)
+    return _reply_card(request, workspace, _reply(workspace, reply_id))
+
+
+@login_required
+@require_permission("approve_posts")
+@require_POST
+def reply_action(request, workspace_id, reply_id, action):
+    """Save an edit, swap in another take, mark posted or skipped, bring one back, or ask for a change."""
+    workspace = _workspace(request, workspace_id)
+    if action not in REPLY_ACTIONS:
+        raise Http404()
+    reply = _reply(workspace, reply_id)
+    text = request.POST.get("text")
+    autosave = action == "save" and request.headers.get("X-Autosave") == "1"
+    try:
+        if action == "save":
+            reply = replies.save_text(reply, text or "")
+        elif action == "swap":
+            try:
+                index = int(request.POST.get("index", ""))
+            except ValueError:
+                raise ReviewError("That take isn't there.", status=404) from None
+            reply = replies.swap(reply, index)
+        elif action == "posted":
+            reply = replies.mark_posted(reply, request.user, text)
+        elif action == "skip":
+            reply = replies.skip(reply, request.user)
+        elif action == "restore":
+            reply = replies.restore(reply)
+        else:
+            reply = replies.request_change(reply, request.POST.get("body", ""), text)
+    except ReviewError as exc:
+        if autosave or request.headers.get("HX-Request") == "true":
+            return HttpResponse(str(exc), status=exc.status, content_type="text/plain; charset=utf-8")
+        messages.error(request, str(exc))
+        return redirect(reverse("review:replies", kwargs={"workspace_id": workspace.id}))
+    if autosave:
+        response = render(
+            request, "review/partials/autosave_reply.html", {"r": reply, "edited": reply.text != reply.written_text}
+        )
+        response["X-Autosave"] = "saved"
+        return response
+    if request.headers.get("HX-Request") == "true":
+        return _reply_card(request, workspace, reply)
+    return redirect(reverse("review:replies", kwargs={"workspace_id": workspace.id}))
 
 
 # ---------------------------------------------------------------------------

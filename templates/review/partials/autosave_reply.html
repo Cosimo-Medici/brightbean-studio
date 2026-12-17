@@ -1,0 +1,2 @@
+{% comment %}The piece around the reply editor that an autosave updates. The editor itself is never in this answer.{% endcomment %}
+<span id="reply-edited-{{ r.id }}" class="review-chip" data-edited{% if not edited %} style="display:none"{% endif %}>Edited by you</span>

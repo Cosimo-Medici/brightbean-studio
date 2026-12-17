@@ -28,7 +28,8 @@ asked for on a script as the kind ``script``, and a recording to edit as the kin
 ``scripts`` never gets any of the three, and an older hub answers 422 to the kinds ``script`` and ``video``.
 
 A Mac that names the kind ``answer`` picks the format of what the owner typed on the Questions page (EXE-331). A Mac
-that names no kinds never gets one.
+that names no kinds never gets one. The kind ``reply`` is a change the owner asked for on a reply (EXE-332), and a Mac
+gets one only when it names the kind. A reply has no posting job: the owner posts it by hand.
 
 The kinds take turns. The worker sends the kind it received last, and the hub
 starts looking at the kind after it, so one busy kind can't hold the others
@@ -38,7 +39,19 @@ once even when two claim calls run at the same time.
 
 from __future__ import annotations
 
-from . import chat, edits, essay_arguments, essay_publishing, essays, founder_cards, ideas, services, thoughts, tweets
+from . import (
+    chat,
+    edits,
+    essay_arguments,
+    essay_publishing,
+    essays,
+    founder_cards,
+    ideas,
+    replies,
+    services,
+    thoughts,
+    tweets,
+)
 
 KINDS = (
     "chat",
@@ -53,6 +66,7 @@ KINDS = (
     "script",
     "video",
     "answer",
+    "reply",
 )
 # The kinds only a Mac that sends ``scripts: true`` receives (EXE-329). A Mac without that flag never gets one,
 # even when it asks for every kind.
@@ -95,7 +109,7 @@ def claim_next(
     for kind in turn_order(after, kinds):
         if kind in SCRIPT_KINDS and not scripts_enabled:
             continue
-        if kind == "answer" and "answer" not in (kinds or ()):
+        if kind in ("answer", "reply") and kind not in (kinds or ()):
             continue
         if kind == "chat":
             claimed = chat.claim_next(workspace, chat_claim_seconds)
@@ -123,6 +137,8 @@ def claim_next(
             claimed = thoughts.claim_video(workspace)
         elif kind == "answer":
             claimed = founder_cards.claim(workspace)
+        elif kind == "reply":
+            claimed = replies.claim_next(workspace)
         elif kind == "essay":
             claimed = essays.claim_change(workspace)
         elif kind == "piece":

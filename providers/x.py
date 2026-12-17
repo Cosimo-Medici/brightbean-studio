@@ -18,6 +18,11 @@ What it does:
 * ``publish_post``: text, up to four images, or one video or GIF, uploaded
   through the v2 media endpoints (initialize → append → finalize → status).
 * ``delete_post``: ``DELETE /2/tweets/{id}``.
+* ``search_recent_posts``: ``GET /2/tweets/search/recent``, read-only, called only
+  by the reply reader (``apps.review.reply_reads``), which counts every post it
+  receives against a daily ceiling before it calls.
+
+Nothing here replies to, likes, follows, or quotes a post.
 """
 
 from __future__ import annotations
@@ -58,6 +63,9 @@ POST_URL_FALLBACK_TEMPLATE = "https://x.com/i/web/status/{post_id}"
 
 SCOPES = ["tweet.read", "tweet.write", "users.read", "offline.access", "media.write"]
 PROFILE_FIELDS = "profile_image_url,public_metrics,username,name"
+# Recent search for the reply reader. Ten is the smallest page X allows.
+SEARCH_MAX_RESULTS = 10
+SEARCH_TWEET_FIELDS = "created_at,public_metrics,note_tweet,reply_settings,referenced_tweets,author_id"
 
 # ---------------------------------------------------------------------------
 # Text length, as X counts it
@@ -697,6 +705,38 @@ class XProvider(SocialProvider):
     # ------------------------------------------------------------------
     # Delete
     # ------------------------------------------------------------------
+
+    def search_recent_posts(
+        self,
+        access_token: str,
+        query: str,
+        *,
+        since_id: str | None = None,
+        start_time: str | None = None,
+        max_results: int = SEARCH_MAX_RESULTS,
+    ) -> dict:
+        """Recent posts that match *query*, from ``GET /2/tweets/search/recent``. Read-only.
+
+        X bills every post in ``data`` and every post in ``includes.tweets`` at
+        the post-read price. This asks for no ``author_id`` expansion, which
+        would add user reads. Pass ``since_id`` or ``start_time``, never both.
+        Returns the response body.
+        """
+        if since_id and start_time:
+            raise ValueError("Pass since_id or start_time, not both.")
+        params = {
+            "query": query,
+            "max_results": max(10, min(int(max_results), 100)),
+            "tweet.fields": SEARCH_TWEET_FIELDS,
+            "expansions": "referenced_tweets.id",
+        }
+        if since_id:
+            params["since_id"] = since_id
+        if start_time:
+            params["start_time"] = start_time
+        resp = self._request("GET", f"{API_BASE}/tweets/search/recent", access_token=access_token, params=params)
+        body = resp.json()
+        return body if isinstance(body, dict) else {}
 
     def delete_post(self, access_token: str, post_id: str) -> bool:
         """Delete a post this account published. True when X confirms it."""

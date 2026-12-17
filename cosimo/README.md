@@ -667,6 +667,50 @@ argument the first time the Mac asks for the kind `argument`. Until the Mac
 updates, it never asks for that kind, and the hub gives it no essay to write,
 because no argument is approved.
 
+## Replies to larger accounts' posts — EXE-332, 17 December 2026
+
+The **Replies** tab of the Tweets area holds about five funny replies a day to
+posts by larger accounts. You copy each reply and post it on X yourself. The
+hub never posts, likes, follows, or quotes for a reply.
+
+- **The model.** `Reply` is separate from `Tweet`. It has no link to a hub post,
+  the publish engine, or the Mac's tweet posting job, so no posting path can
+  pick it up. The Mac's only job for a reply is a rewrite, as the kind `reply`
+  in the one claim call. A Mac gets that kind only when it names it.
+- **The card.** It shows the author and handle, the whole post and the post it
+  quotes, the post's age, likes, replies, and views, then a Context section
+  (what the post is about, why the reply is funny, and any fact with its source
+  link). The reply is in an editable box that saves by itself. The card has up
+  to two other takes, **Copy**, **Open post on X**, **Posted**, **Skip**, and
+  the change box. Copy takes the text as it reads in the box, including an edit
+  that has not saved yet. Neither Copy nor Open post on X marks the reply posted.
+- **Open list.** A reply you haven't acted on leaves the open list after 24
+  hours and appears under **Earlier, not acted on**. Nothing is deleted.
+- **Limits.** One reply to a post, and one reply to an account per New York day.
+  The hub refuses a second one and says why.
+- **Reading posts.** `POST /api/v1/review/replies/read-posts` (scope
+  `submit_content`) reads recent original posts of a list of handles through the
+  connected X account, using the existing token refresh helper. One search per
+  handle: `from:<handle> -is:reply -is:retweet`, with `since_id`, or with
+  `start_time` 12 hours back when the handle has none. It returns the whole post
+  text (a long post's `note_tweet` text), the time, public metrics, the quoted
+  post's text, and `reply_settings`. It drops posts that don't accept replies
+  from everyone.
+- **Cost.** X bills $0.005 for each post it returns (docs.x.com, Pricing). The
+  call asks for quoted posts, which X bills the same way, and asks for no author
+  expansion, which would bill user reads at $0.010. The hub counts every post
+  read per New York day in `XReadUsage`, with a ceiling of 120
+  (`reply_reads.DAILY_READ_CEILING`). It adds a call's worst case (20 reads)
+  before the call and replaces it with the number X returned after. Concurrent
+  calls wait on a row lock. The most the hub spends on these reads in a day is
+  120 × $0.005 = **$0.60**.
+- **API.** `POST /replies` (submit), `GET /replies`, `POST /replies/claim`,
+  `POST /replies/{id}/rewritten`, and `POST /replies/{id}/rewrite-failed`.
+- **Deploy.** Run migration `review.0026_replies` (two new tables, no change to
+  an existing one), then deploy the code. An older Mac never sends the kind
+  `reply`, and an older hub answers 422 to it, which the Mac's worker handles.
+- **Tests.** `apps/review/tests/test_replies.py`.
+
 ## Content-engine handoff
 
 ```sh

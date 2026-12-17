@@ -36,6 +36,11 @@ answer them. Scopes:
   job: an approved tweet to post, or a change the owner asked for. The Mac
   answers with ``/tweets/{id}/posted``, ``/post-failed``, ``/rewritten``, or
   ``/rewrite-failed``.
+* ``submit_content`` — ``POST /replies/read-posts`` reads the recent original posts of a list of handles
+  through the connected X account, within the hub's daily ceiling on post reads. ``POST /replies`` adds written
+  replies to the Replies tab. Either scope — ``GET /replies`` lists the last two weeks. ``claim_revisions`` —
+  ``POST /replies/claim`` hands the Mac a change the owner asked for, and ``/replies/{id}/rewritten`` and
+  ``/rewrite-failed`` answer it (EXE-332). Nothing here posts to X.
 * ``claim_revisions`` — ``POST /jobs/claim`` claims the next job of any kind
   (chat, tweet, revision, the checks on a direct edit, or ``write``: a tweet
   from a picked idea) in one call. The
@@ -90,6 +95,8 @@ from . import (
     founder_cards,
     ideas,
     jobs,
+    replies,
+    reply_reads,
     results,
     services,
     show,
@@ -1678,6 +1685,111 @@ def tweets_rewrite_failed(request, tweet_id: uuid.UUID, payload: FailIn):
 
 
 # ---------------------------------------------------------------------------
+# Replies: funny replies to larger accounts' posts, copied and posted by the owner (EXE-332)
+# ---------------------------------------------------------------------------
+
+
+class ReplyReadIn(Schema):
+    # [{"handle": "matt_levine", "since_id": "1869..."}]. A handle with no since_id starts 12 hours back.
+    handles: list[dict]
+    # The most post reads this request may spend. The daily ceiling applies to all requests together.
+    budget: int | None = None
+
+
+class RepliesIn(Schema):
+    replies: list[dict]
+    announce: str = ""
+
+
+class ReplyRewrittenIn(Schema):
+    claim_token: uuid.UUID
+    text: str
+    alternatives: list[str] | None = None
+    context: dict | None = None
+
+
+@router.post("/replies/read-posts", response=dict, summary="Read recent original posts of some handles")
+def replies_read_posts(request, payload: ReplyReadIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "submit_content")
+    try:
+        result = reply_reads.read_recent(request.api_key.workspace, payload.handles, budget=payload.budget)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action="review.replies.read_posts", target_id=None, status_code=200)
+    return result
+
+
+@router.post("/replies", response=dict, summary="Add written replies to the Replies tab")
+def replies_submit(request, payload: RepliesIn):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "submit_content")
+    workspace = request.api_key.workspace
+    try:
+        result = replies.submit(workspace, payload.replies)
+    except ReviewError as exc:
+        _raise(exc)
+    if payload.announce.strip() and result["created"]:
+        chat.agent_message(workspace, payload.announce, changed=True)
+    log_audit_entry(request, action="review.replies.submit", target_id=None, status_code=200)
+    return {
+        "created": result["created"],
+        "refused": result["refused"],
+        "replies": [replies.payload(r) for r in result["replies"]],
+    }
+
+
+@router.get("/replies", response=dict, summary="List the replies of the last two weeks")
+def replies_list(request):
+    enforce_http_rate_limits(request, is_write=False)
+    _require_any(request, "submit_content", "claim_revisions")
+    return {"replies": [replies.payload(r) for r in replies.listing(request.api_key.workspace)]}
+
+
+@router.post("/replies/claim", response=dict, summary="Claim the next reply to rewrite")
+def replies_claim(request):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    reply = replies.claim_next(request.api_key.workspace)
+    if reply is None:
+        return {"job": None}
+    log_audit_entry(request, action="review.replies.claim_rewrite", target_id=reply.id, status_code=200)
+    return {"job": replies.job_body(reply)}
+
+
+def _reply_outcome(request, action, fn, *args):
+    enforce_http_rate_limits(request, is_write=True)
+    _require_any(request, "claim_revisions")
+    try:
+        reply = fn(request.api_key.workspace, *args)
+    except ReviewError as exc:
+        _raise(exc)
+    log_audit_entry(request, action=f"review.replies.{action}", target_id=reply.id, status_code=200)
+    return {"reply": replies.payload(reply)}
+
+
+@router.post("/replies/{reply_id}/rewritten", response=dict, summary="Answer a requested change with the new reply")
+def replies_rewritten(request, reply_id: uuid.UUID, payload: ReplyRewrittenIn):
+    return _reply_outcome(
+        request,
+        "rewritten",
+        replies.rewritten,
+        reply_id,
+        payload.claim_token,
+        payload.text,
+        payload.alternatives,
+        payload.context,
+    )
+
+
+@router.post("/replies/{reply_id}/rewrite-failed", response=dict, summary="Report that a reply change wasn't made")
+def replies_rewrite_failed(request, reply_id: uuid.UUID, payload: FailIn):
+    return _reply_outcome(
+        request, "rewrite_failed", replies.rewrite_failed, reply_id, payload.claim_token, payload.reason
+    )
+
+
+# ---------------------------------------------------------------------------
 # The Questions page of Founder Thoughts (EXE-331)
 # ---------------------------------------------------------------------------
 
@@ -1846,6 +1958,8 @@ def jobs_claim(request, payload: JobClaimIn):
         body, target = thoughts.video_job_body(value), value.id
     elif kind == "answer":
         body, target = founder_cards.job_body(value), value.id
+    elif kind == "reply":
+        body, target = {"job": replies.job_body(value)}, value.id
     else:
         body, target = {"check": edits.payload(value)}, value.id
     log_audit_entry(request, action=f"review.jobs.claim_{kind}", target_id=target, status_code=200)
