@@ -634,6 +634,27 @@ class XReadUsage(models.Model):
         return f"XReadUsage({self.day}: {self.units})"
 
 
+class XUserId(models.Model):
+    """The X account id of a handle the reply reader watches (EXE-332).
+
+    A search returns each post's ``author_id`` at no cost. This table turns that id into a handle. The hub fills a
+    row once, by one ``users/by`` lookup, and never looks the handle up again.
+    """
+
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="x_user_ids")
+    handle = models.CharField(max_length=15, help_text="Lower case.")
+    user_id = models.CharField(max_length=20)
+    username = models.CharField(max_length=15, help_text="As X writes it.")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "review_x_user_id"
+        constraints = [models.UniqueConstraint(fields=["workspace", "handle"], name="uniq_xuser_ws_handle")]
+
+    def __str__(self):
+        return f"XUserId({self.handle}: {self.user_id})"
+
+
 class IdeaOutput(models.Model):
     """One format written from one idea: a LinkedIn post, a tweet, or (from phase 7) an essay (EXE-282).
 

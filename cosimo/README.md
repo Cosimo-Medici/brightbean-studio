@@ -688,22 +688,23 @@ hub never posts, likes, follows, or quotes for a reply.
   hours and appears under **Earlier, not acted on**. Nothing is deleted.
 - **Limits.** One reply to a post, and one reply to an account per New York day.
   The hub refuses a second one and says why.
-- **Reading posts.** `POST /api/v1/review/replies/read-posts` (scope
-  `submit_content`) reads recent original posts of a list of handles through the
-  connected X account, using the existing token refresh helper. One search per
-  handle: `from:<handle> -is:reply -is:retweet`, with `since_id`, or with
-  `start_time` 12 hours back when the handle has none. It returns the whole post
-  text (a long post's `note_tweet` text), the time, public metrics, the quoted
-  post's text, and `reply_settings`. It drops posts that don't accept replies
-  from everyone.
-- **Cost.** X bills $0.005 for each post it returns (docs.x.com, Pricing). The
-  call asks for quoted posts, which X bills the same way, and asks for no author
-  expansion, which would bill user reads at $0.010. The hub counts every post
-  read per New York day in `XReadUsage`, with a ceiling of 120
-  (`reply_reads.DAILY_READ_CEILING`). It adds a call's worst case (20 reads)
-  before the call and replaces it with the number X returned after. Concurrent
-  calls wait on a row lock. The most the hub spends on these reads in a day is
-  120 × $0.005 = **$0.60**.
+- **Reading posts.** `POST /api/v1/review/replies/read-posts` (scope `submit_content`) reads recent original
+  posts of groups of handles through the connected X account, using the existing token refresh helper. One search
+  covers many accounts: `(from:a OR from:b ...) -is:reply -is:retweet`, packed up to 500 characters (docs.x.com
+  allows 512), `sort_order=relevancy`, and a `start_time` window. Each group (a tier) is its own search, so busy
+  accounts can't fill another tier's results. A post's `author_id` is free, and the `XUserId` table maps it to a
+  handle. One `users/by` lookup fills the table for the handles that have no row. A quoted post is fetched by id,
+  for kept posts only, up to 10 a request. The call returns the whole post text, the time, public metrics, the
+  quoted post's text, and `reply_settings`. It drops posts that don't accept replies from everyone and posts in
+  `seen_ids`. The search names post fields both the usual way (`note_tweet`, `referenced_tweets`) and the way
+  docs.x.com does (`note_post`, `referenced_posts`): X answers an unknown field with 400 and no bill, so the
+  client tries the second set after a 400 and keeps the one that worked.
+- **Cost.** X bills $0.005 for each post it returns and $0.010 for each user it returns (docs.x.com, Pricing).
+  The hub counts every read per New York day in `XReadUsage`, with a user read as 2, and a ceiling of 120
+  (`reply_reads.DAILY_READ_CEILING`). It adds a call's worst case before the call and replaces it with the number X
+  returned after. Concurrent calls wait on a row lock. A slot of 40 reads is three searches of 10 and up to 10 quoted
+  posts. The most the hub spends on these reads in a day is 120 x $0.005 = **$0.60**. The first call also looks up
+  the account ids: 31 handles x $0.010 = $0.31, one time, counted as 62 of that day's 120.
 - **API.** `POST /replies` (submit), `GET /replies`, `POST /replies/claim`,
   `POST /replies/{id}/rewritten`, and `POST /replies/{id}/rewrite-failed`.
 - **Deploy.** Run migration `review.0026_replies` (two new tables, no change to

@@ -18,8 +18,9 @@ What it does:
 * ``publish_post``: text, up to four images, or one video or GIF, uploaded
   through the v2 media endpoints (initialize → append → finalize → status).
 * ``delete_post``: ``DELETE /2/tweets/{id}``.
-* ``search_recent_posts``: ``GET /2/tweets/search/recent``, read-only, called only
-  by the reply reader (``apps.review.reply_reads``), which counts every post it
+* ``search_recent_posts``, ``lookup_posts``, ``lookup_users``: read-only calls to
+  ``GET /2/tweets/search/recent``, ``GET /2/tweets``, and ``GET /2/users/by``, called only
+  by the reply reader (``apps.review.reply_reads``), which counts every read it
   receives against a daily ceiling before it calls.
 
 Nothing here replies to, likes, follows, or quotes a post.
@@ -65,7 +66,19 @@ SCOPES = ["tweet.read", "tweet.write", "users.read", "offline.access", "media.wr
 PROFILE_FIELDS = "profile_image_url,public_metrics,username,name"
 # Recent search for the reply reader. Ten is the smallest page X allows.
 SEARCH_MAX_RESULTS = 10
-SEARCH_TWEET_FIELDS = "created_at,public_metrics,note_tweet,reply_settings,referenced_tweets,author_id"
+# docs.x.com names the long-post and quote fields ``note_post`` and ``referenced_posts``. The field names the API has
+# long used are ``note_tweet`` and ``referenced_tweets``. A request that names a field X doesn't know is refused with
+# 400 and billed nothing, so a read tries the sets in turn and keeps the one that worked.
+SEARCH_FIELD_SETS = (
+    "created_at,public_metrics,note_tweet,reply_settings,referenced_tweets,author_id",
+    "created_at,public_metrics,note_post,reply_settings,referenced_posts,author_id",
+)
+SEARCH_TWEET_FIELDS = SEARCH_FIELD_SETS[0]
+# docs.x.com: query is at most 512 characters for self-serve access (4,096 for enterprise); max_results is 10 to 100;
+# sort_order is recency or relevancy; start_time must be within the last 7 days and can't be sent with since_id.
+SEARCH_QUERY_LIMIT = 512
+USERS_BY_MAX = 100  # GET /2/users/by takes at most 100 usernames
+POSTS_BY_IDS_MAX = 100  # GET /2/tweets takes at most 100 ids
 
 # ---------------------------------------------------------------------------
 # Text length, as X counts it
@@ -706,35 +719,72 @@ class XProvider(SocialProvider):
     # Delete
     # ------------------------------------------------------------------
 
+    def _read_with_fields(self, url: str, access_token: str, params: dict) -> dict:
+        """One read that names post fields. Tries each field set until X accepts one. Read-only."""
+        last: APIError | None = None
+        for index in self._field_order():
+            try:
+                resp = self._request(
+                    "GET", url, access_token=access_token, params={**params, "tweet.fields": SEARCH_FIELD_SETS[index]}
+                )
+            except APIError as exc:
+                if exc.status_code == 400:
+                    last = exc
+                    continue
+                raise
+            self._field_choice = index
+            body = resp.json()
+            return body if isinstance(body, dict) else {}
+        assert last is not None
+        raise last
+
+    def _field_order(self) -> list[int]:
+        chosen = getattr(self, "_field_choice", None)
+        return [chosen] if chosen is not None else list(range(len(SEARCH_FIELD_SETS)))
+
     def search_recent_posts(
         self,
         access_token: str,
         query: str,
         *,
-        since_id: str | None = None,
         start_time: str | None = None,
+        since_id: str | None = None,
         max_results: int = SEARCH_MAX_RESULTS,
+        sort_order: str = "relevancy",
     ) -> dict:
         """Recent posts that match *query*, from ``GET /2/tweets/search/recent``. Read-only.
 
-        X bills every post in ``data`` and every post in ``includes.tweets`` at
-        the post-read price. This asks for no ``author_id`` expansion, which
-        would add user reads. Pass ``since_id`` or ``start_time``, never both.
-        Returns the response body.
+        X bills every post in ``data`` at the post-read price. This asks for no expansions, so it adds no quoted-post
+        reads and no user reads. Send ``start_time`` or ``since_id``, never both. Returns the response body.
         """
         if since_id and start_time:
             raise ValueError("Pass since_id or start_time, not both.")
-        params = {
-            "query": query,
-            "max_results": max(10, min(int(max_results), 100)),
-            "tweet.fields": SEARCH_TWEET_FIELDS,
-            "expansions": "referenced_tweets.id",
-        }
+        if len(query) > SEARCH_QUERY_LIMIT:
+            raise ValueError(f"The query is {len(query)} characters, and X takes at most {SEARCH_QUERY_LIMIT}.")
+        if sort_order not in ("recency", "relevancy"):
+            raise ValueError("sort_order is recency or relevancy.")
+        params = {"query": query, "max_results": max(10, min(int(max_results), 100)), "sort_order": sort_order}
         if since_id:
             params["since_id"] = since_id
         if start_time:
             params["start_time"] = start_time
-        resp = self._request("GET", f"{API_BASE}/tweets/search/recent", access_token=access_token, params=params)
+        return self._read_with_fields(f"{API_BASE}/tweets/search/recent", access_token, params)
+
+    def lookup_posts(self, access_token: str, ids: list[str]) -> dict:
+        """The posts with these ids, from ``GET /2/tweets``. Read-only. X bills one post read for each post returned."""
+        ids = [str(i) for i in ids]
+        if not ids or len(ids) > POSTS_BY_IDS_MAX:
+            raise ValueError(f"Send 1 to {POSTS_BY_IDS_MAX} ids.")
+        return self._read_with_fields(f"{API_BASE}/tweets", access_token, {"ids": ",".join(ids)})
+
+    def lookup_users(self, access_token: str, usernames: list[str]) -> dict:
+        """The accounts with these usernames, from ``GET /2/users/by``. Read-only. X bills one user read each."""
+        usernames = [str(u).lstrip("@") for u in usernames]
+        if not usernames or len(usernames) > USERS_BY_MAX:
+            raise ValueError(f"Send 1 to {USERS_BY_MAX} usernames.")
+        resp = self._request(
+            "GET", f"{API_BASE}/users/by", access_token=access_token, params={"usernames": ",".join(usernames)}
+        )
         body = resp.json()
         return body if isinstance(body, dict) else {}
 

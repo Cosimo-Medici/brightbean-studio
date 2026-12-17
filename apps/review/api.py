@@ -1690,10 +1690,14 @@ def tweets_rewrite_failed(request, tweet_id: uuid.UUID, payload: FailIn):
 
 
 class ReplyReadIn(Schema):
-    # [{"handle": "matt_levine", "since_id": "1869..."}]. A handle with no since_id starts 12 hours back.
-    handles: list[dict]
+    # [{"name": "tier1", "handles": ["Hedgeweek", "iinews"]}], in the order to read them.
+    groups: list[dict]
     # The most post reads this request may spend. The daily ceiling applies to all requests together.
     budget: int | None = None
+    # Only posts after this time (ISO, within 7 days). Default: 18 hours ago.
+    start_time: str | None = None
+    # Posts an earlier slot already returned.
+    seen_ids: list[str] | None = None
 
 
 class RepliesIn(Schema):
@@ -1713,7 +1717,13 @@ def replies_read_posts(request, payload: ReplyReadIn):
     enforce_http_rate_limits(request, is_write=True)
     _require_any(request, "submit_content")
     try:
-        result = reply_reads.read_recent(request.api_key.workspace, payload.handles, budget=payload.budget)
+        result = reply_reads.read_recent(
+            request.api_key.workspace,
+            payload.groups,
+            budget=payload.budget,
+            start_time=payload.start_time,
+            seen_ids=payload.seen_ids,
+        )
     except ReviewError as exc:
         _raise(exc)
     log_audit_entry(request, action="review.replies.read_posts", target_id=None, status_code=200)
