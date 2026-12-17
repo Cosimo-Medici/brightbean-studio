@@ -28,7 +28,8 @@ class ReviewConfig(AppConfig):
             verbose_name="read_youtube_results",
         )
 
-        # Moves each expired idea from Ideas to Discarded (EXE-282).
+        # Clears the Ideas boards once a New York day (EXE-330), and moves each expired idea from Ideas to Discarded
+        # (EXE-282).
         register_recurring_task(
             run_idea_expiry_cycle,
             repeat=IDEA_EXPIRY_INTERVAL_SECONDS,

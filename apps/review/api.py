@@ -13,11 +13,12 @@ answer them. Scopes:
   Each action names the chat request it carries out and runs as the person who
   sent it, with that person's permissions.
 * ``submit_content`` — ``POST /ideas`` puts a research batch on the Ideas board,
-  with its ``origin``: ``weekly`` (the Sunday research, the default) or
-  ``daily`` (the 10 a.m. and 2:30 p.m. runs). Each idea can carry
+  with its ``origin``: ``daily`` (the daily 10:00 a.m. research, EXE-330) or
+  ``weekly`` (the retired Sunday research, the default). Each idea can carry
   ``suggested_formats`` and ``formats_reason`` (EXE-282 phase 5).
-* Either scope — ``GET /ideas`` lists the ideas in the board's five columns, and
-  ``formats``: the formats an idea can be written in. A Mac reads ``formats`` to
+* Either scope — ``GET /ideas`` lists the ideas in the board's five columns, the
+  ideas the daily clearing took off the boards in the last 30 days with
+  ``cleared`` true (EXE-330), and ``formats``: the formats an idea can be written in. A Mac reads ``formats`` to
   tell this hub from one without the single ideas queue.
 * ``claim_revisions`` — ``POST /chat/ideas/{id}/move`` moves an idea to a
   column, sets its formats, or links the post written from it. A move to
@@ -519,7 +520,7 @@ class ChatCompleteIn(Schema):
 
 class ChatMessageIn(Schema):
     # The chat request the message is about. Leave it out for a message no request
-    # started, such as the Sunday research reporting that it found no ideas.
+    # started, such as the daily research reporting that it stopped.
     request_id: uuid.UUID | None = None
     body: str
     changed: bool = False
@@ -764,7 +765,7 @@ class IdeaBatchIn(Schema):
     batch: str
     ideas: list[dict]
     announce: bool = True
-    # The research run: "weekly" (Sunday) or "daily" (10 a.m. and 2:30 p.m.). An older Mac sends none.
+    # The research run: "daily" (the 10:00 a.m. run, EXE-330) or "weekly" (the retired Sunday run). An older Mac sends none.
     origin: str = "weekly"
 
 
@@ -837,7 +838,8 @@ def ideas_list(request):
     enforce_http_rate_limits(request, is_write=False)
     _require_any(request, "submit_content", "claim_revisions")
     return {
-        "ideas": ideas.listing(request.api_key.workspace),
+        # The researchers read this list to avoid repeats, so it includes the recently cleared ideas (EXE-330).
+        "ideas": ideas.listing(request.api_key.workspace, cleared=True),
         "formats": ideas.format_info(),
         # The pipelines an idea can have (EXE-329): ``thought`` is written as a post, a tweet, and a video script.
         "pipelines": ideas.pipeline_info(),
@@ -1682,7 +1684,7 @@ def tweets_rewrite_failed(request, tweet_id: uuid.UUID, payload: FailIn):
 
 class JobClaimIn(Schema):
     # The kinds the worker takes now. Leave it out for every kind. The worker
-    # leaves out "revision" while the Sunday research holds its lock.
+    # leaves out "revision" while the daily ideas research holds its lock.
     kinds: list[str] | None = None
     # The kind the worker received last. The hub starts looking at the kind after it.
     after: str | None = None

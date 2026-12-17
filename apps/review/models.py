@@ -389,7 +389,7 @@ class ReviewIdea(models.Model):
     )
     # One ideas queue for every format (EXE-282 phase 5). Nullable so the
     # migration can run before the code that writes them. Empty means the
-    # defaults of ``ideas.py``: a Sunday idea, suggested and selected as a
+    # defaults of ``ideas.py``: an idea from the retired Sunday research, suggested and selected as a
     # LinkedIn post.
     origin = models.CharField(
         max_length=16, null=True, blank=True, help_text="The research that found it: weekly, daily, or owner."
@@ -424,6 +424,21 @@ class ReviewIdea(models.Model):
     )
     argument_reason = models.TextField(null=True, blank=True, help_text="Why the argument gate failed, in plain words.")
     argument_at = models.DateTimeField(null=True, blank=True, help_text="When the Mac last reported the argument.")
+    # The daily clearing (EXE-330). Nullable so the migration can run before the code that writes them.
+    ideas_since = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the owner last moved the card into Ideas. Empty means when it reached the board.",
+    )
+    cleared_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="When the daily clearing took the card off its board. Empty for a card on the board.",
+    )
+    cleared_from = models.CharField(
+        max_length=16, null=True, blank=True, help_text="The column the card was cleared from: Ideas or Discarded."
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -435,6 +450,33 @@ class ReviewIdea(models.Model):
 
     def __str__(self):
         return f"ReviewIdea({self.batch} #{self.number}): {self.source_id}"
+
+
+class IdeaClearing(models.Model):
+    """One day's clearing of a workspace's Ideas boards (EXE-330).
+
+    Once a New York day, the hub clears every card in **Discarded** and every card that has been in **Ideas** for more
+    than five days. This row makes the clearing run once a day, and lists each card it cleared with the column it was
+    in, so ``ideas.restore_cleared`` can put them back.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="idea_clearings")
+    day = models.DateField(help_text="The New York day of the clearing.")
+    cleared = models.JSONField(
+        default=list, blank=True, help_text="Each cleared card: its idea id, title, pipeline, column, and origin."
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "review_idea_clearing"
+        ordering = ["-day"]
+        constraints = [
+            models.UniqueConstraint(fields=["workspace", "day"], name="uniq_idea_clearing_ws_day"),
+        ]
+
+    def __str__(self):
+        return f"IdeaClearing({self.day}: {len(self.cleared or [])} cleared)"
 
 
 class Tweet(models.Model):

@@ -5,8 +5,8 @@ cards in ``composer.IdeaGroup`` columns. Every idea has one home pipeline
 (``ReviewIdea.pipeline``). Its home board shows the idea in the column the owner
 put it in, until it has work. This module gives five columns a job:
 
-* **Ideas** holds every idea that is neither written nor discarded. The Sunday
-  research and the two daily runs add their ideas at the top.
+* **Ideas** holds every idea that is neither written nor discarded. The daily
+  research adds its ideas at the top (EXE-330).
 * **Write these** is the pick. Moving a card here on a board queues one writing
   job for that board's type. The chat can name more types ("write 3 as a tweet
   and a post"), and the idea then shows on each of those boards.
@@ -26,9 +26,9 @@ its tweet is being written. On a board, the column comes from that board's own
 work: queued or failed is **Write these**, writing is **Writing**, written is
 **Written**. A move or a discard on a board changes only that type's work.
 
-Each researched idea carries its ``origin`` (``weekly`` for the Sunday
-research, ``daily`` for the 10 a.m. and 2:30 p.m. runs) and the formats the
-research suggests with a one-line reason. ``IdeaOutput`` records each type
+Each researched idea carries its ``origin`` (``daily`` for the daily 10:00 a.m.
+research, or ``weekly`` for an idea from the Sunday research before EXE-330) and
+the formats the research suggests with a one-line reason. ``IdeaOutput`` records each type
 written from an idea, and an essay's introduction pieces (a post and a tweet)
 are tracked on the essay. A LinkedIn output is written through a chat request
 that names the idea, and its post also fills ``Idea.post``. A tweet output is a
@@ -52,6 +52,12 @@ background task ``run_idea_expiry_cycle`` moves the card from **Ideas** to
 **Discarded**, where it reads "Expired on 12 December". Only cards in **Ideas**
 expire. When the owner moves an expired card out of **Discarded**, it doesn't
 expire again (EXE-282).
+
+Once a New York day, the same task clears the boards (``clear_due``, EXE-330): every card in **Discarded**, and
+every card that has been in **Ideas** for more than ``CLEAR_AFTER_DAYS`` New York days, on all four boards. A card
+the owner moves back into **Ideas** starts its days again. Clearing sets ``cleared_at``: the card leaves the board
+and the chat's listings, and nothing else changes, so ``restore_cleared`` can put it back. Research still receives
+the ideas cleared in the last ``CLEARED_RESEARCH_DAYS`` days, marked as cleared, so it doesn't return them.
 """
 
 from __future__ import annotations
@@ -68,7 +74,15 @@ from django.utils import timezone
 from apps.composer.models import Idea, IdeaGroup, Post
 
 from . import chat
-from .models import Essay, EssayArgument, EssayPieceJob, IdeaOutput, ReviewIdea, WorkspaceChatRequest
+from .models import (
+    Essay,
+    EssayArgument,
+    EssayPieceJob,
+    IdeaClearing,
+    IdeaOutput,
+    ReviewIdea,
+    WorkspaceChatRequest,
+)
 from .posting_days import POSTING_ZONE
 from .services import ReviewError
 
@@ -105,6 +119,12 @@ FORMAT_LABELS = {ESSAY: "Essay", LINKEDIN: "LinkedIn post", TWEET: "Tweet", SCRI
 FORMAT_WORDS = {ESSAY: "an essay", LINKEDIN: "a post", TWEET: "a tweet"}
 ORIGINS = ("weekly", "daily")
 ORIGIN_LABELS = {"weekly": "Sunday research", "daily": "Daily research"}
+# The daily clearing (EXE-330): a card leaves Ideas after this many New York days there.
+CLEAR_AFTER_DAYS = 5
+# How long research keeps receiving a cleared idea, counted from the clearing.
+CLEARED_RESEARCH_DAYS = 30
+# The column name a cleared idea has in the research listing.
+CLEARED = "Cleared"
 # What each research run suggests when it sends no formats, as an older Mac does.
 DEFAULT_SUGGESTION = {"weekly": [LINKEDIN], "daily": [TWEET]}
 MAX_FORMATS_REASON = 500
@@ -442,6 +462,9 @@ def board_column(idea, fmt: str) -> str | None:
     status = unit_status(idea, fmt)
     placed = column_of(idea)
     if fmt == home and (status is None or placed in (IDEAS, DISCARDED)):
+        # The daily clearing took the card off its home board (EXE-330). Work in another type still shows there.
+        if placed in (IDEAS, DISCARDED) and is_cleared(_row(idea)):
+            return None
         return placed
     if status is None:
         return None
@@ -586,6 +609,22 @@ def expiry_label(expires_on: dt.date, now: dt.datetime | None = None) -> str:
     return f"Expires in {days} days"
 
 
+def is_cleared(row: ReviewIdea | None) -> bool:
+    """True for an idea the daily clearing took off its board, until the owner moves it or it is restored."""
+    return bool(row and row.cleared_at)
+
+
+def ideas_since(idea) -> dt.datetime:
+    """When the card entered **Ideas**: when the owner last moved it there, or else when it reached the board."""
+    row = _row(idea)
+    return (row.ideas_since if row and row.ideas_since else None) or idea.created_at
+
+
+def days_in_ideas(idea, now: dt.datetime | None = None) -> int:
+    """How many New York days the card has been in **Ideas**, counted as the age label counts them."""
+    return max((today(now) - ideas_since(idea).astimezone(POSTING_ZONE).date()).days, 0)
+
+
 def is_expired(row: ReviewIdea | None) -> bool:
     """True for an idea the hub moved to Discarded because it expired, until the owner moves it out."""
     return bool(row and row.expired_at and not row.restored_at)
@@ -606,7 +645,8 @@ def card_labels(idea, now: dt.datetime | None = None, fmt: str | None = None) ->
     if fmt is not None and fmt != pipeline_of(idea):
         return labels
     if column == IDEAS:
-        labels["age"] = age_label(idea.created_at, now)
+        # The age counts from when the card entered Ideas, the same days the daily clearing counts (EXE-330).
+        labels["age"] = age_label(ideas_since(idea), now)
         if row and row.expires_on and not row.restored_at:
             labels["expiry"] = expiry_label(row.expires_on, now)
     elif column == DISCARDED and is_expired(row) and row.expires_on:
@@ -627,6 +667,7 @@ def expire_due(now: dt.datetime | None = None) -> int:
         expires_on__lt=today(now),
         expired_at__isnull=True,
         restored_at__isnull=True,
+        cleared_at__isnull=True,
         idea__group__name=IDEAS,
     ).values_list("id", flat=True)
     moved_count = 0
@@ -656,19 +697,189 @@ def _note_restore(idea) -> None:
     row.save(update_fields=["restored_at", "updated_at"])
 
 
+def _note_move(idea, previous_column: str | None) -> None:
+    """Record an owner's move for the daily clearing (EXE-330).
+
+    A card that enters **Ideas** from another column starts its days there again. A cleared card that the owner
+    moves is back on the board.
+    """
+    column = column_of(idea)
+    row = ReviewIdea.objects.filter(idea_id=idea.id).first()
+    entered = column == IDEAS and previous_column not in (None, IDEAS)
+    if row is None:
+        if not entered:
+            return
+        row = ensure_row(idea)
+    fields = []
+    if entered:
+        row.ideas_since = timezone.now()
+        fields.append("ideas_since")
+    if row.cleared_at:
+        row.cleared_at = None
+        row.cleared_from = None
+        fields += ["cleared_at", "cleared_from"]
+    if fields:
+        row.save(update_fields=[*fields, "updated_at"])
+
+
+def _column_named(workspace_id, group_id) -> str | None:
+    """The board column a group id names, or ``None`` for no group. A group outside the five columns is Ideas."""
+    if not group_id:
+        return None
+    name = IdeaGroup.objects.filter(id=group_id, workspace_id=workspace_id).values_list("name", flat=True).first()
+    return name if name in COLUMNS else IDEAS
+
+
+# ---------------------------------------------------------------------------
+# The daily clearing (EXE-330)
+# ---------------------------------------------------------------------------
+
+
+def _in_flight(idea) -> bool:
+    """True while any type of the idea is queued or being written. The clearing leaves such a card alone."""
+    return any(unit_status(idea, f) in (OUT.QUEUED, OUT.WRITING) for f in PIPELINES)
+
+
+def clearable(idea, now: dt.datetime | None = None) -> str | None:
+    """The column the daily clearing takes *idea* from, or ``None`` when it stays.
+
+    * Every card in **Discarded**.
+    * Every card that has been in **Ideas** for more than ``CLEAR_AFTER_DAYS`` New York days.
+
+    A card in **Write these**, **Writing**, or **Written**, a card already cleared, and a card with work queued or
+    being written stay. Outputs, posts, tweets, essays, and scripts are never touched.
+    """
+    row = _row(idea)
+    if is_cleared(row):
+        return None
+    column = column_of(idea)
+    if column == DISCARDED:
+        pass
+    elif column == IDEAS:
+        if days_in_ideas(idea, now) <= CLEAR_AFTER_DAYS:
+            return None
+    else:
+        return None
+    if _in_flight(idea):
+        return None
+    return column
+
+
+def _board_ideas(workspace):
+    return (
+        Idea.objects.filter(workspace=workspace)
+        .select_related("group", "review_idea", "workspace")
+        .prefetch_related("outputs", "essays__piece_jobs")
+        .order_by("created_at")
+    )
+
+
+def clearing_preview(workspace, now: dt.datetime | None = None) -> list[dict]:
+    """What a clearing would take off the boards now, changing nothing: one row per card."""
+    out = []
+    for idea in _board_ideas(workspace):
+        column = clearable(idea, now)
+        if column is None:
+            continue
+        row = _row(idea)
+        out.append(
+            {
+                "idea": str(idea.id),
+                "title": idea.title,
+                "pipeline": pipeline_of(idea),
+                "column": column,
+                "origin": origin_of(row),
+                "days_in_ideas": days_in_ideas(idea, now) if column == IDEAS else None,
+            }
+        )
+    return out
+
+
+def clear_workspace(workspace, now: dt.datetime | None = None) -> IdeaClearing | None:
+    """Clear one workspace's boards for the New York day of *now*. Returns the day's clearing, or ``None`` when that
+    day's clearing already ran. Running it twice in one day clears nothing the second time."""
+    now = now or timezone.now()
+    day = today(now)
+    with transaction.atomic():
+        clearing, created = IdeaClearing.objects.get_or_create(workspace=workspace, day=day)
+        if not created:
+            return None
+        cleared = []
+        for idea in _board_ideas(workspace):
+            column = clearable(idea, now)
+            if column is None:
+                continue
+            row = ensure_row(idea)
+            # The owner can move the card while the task runs. Check again under the lock.
+            locked = Idea.objects.select_for_update(of=("self",)).select_related("group").get(id=idea.id)
+            if column_of(locked) != column:
+                continue
+            ReviewIdea.objects.filter(id=row.id).update(cleared_at=now, cleared_from=column, updated_at=now)
+            cleared.append(
+                {
+                    "idea": str(idea.id),
+                    "title": idea.title,
+                    "pipeline": pipeline_of(idea),
+                    "column": column,
+                    "origin": origin_of(row),
+                }
+            )
+        clearing.cleared = cleared
+        clearing.save(update_fields=["cleared"])
+    return clearing
+
+
+def clear_due(now: dt.datetime | None = None) -> int:
+    """Run the day's clearing in every workspace with ideas, once per New York day. Returns how many cards it cleared."""
+    from apps.workspaces.models import Workspace
+
+    now = now or timezone.now()
+    total = 0
+    ids = Idea.objects.values_list("workspace_id", flat=True).distinct()
+    for workspace in Workspace.objects.filter(id__in=list(ids)):
+        clearing = clear_workspace(workspace, now)
+        total += len(clearing.cleared) if clearing else 0
+    return total
+
+
+def restore_cleared(workspace, idea_ids=None, *, day: dt.date | None = None) -> int:
+    """Put cleared cards back on their boards, in the column they were cleared from. Returns how many came back.
+
+    *idea_ids* names the cards; *day* restores every card of that day's clearing. A card restored to **Ideas** starts
+    its days there again, so the next clearing doesn't take it straight back off.
+    """
+    ids = {str(i) for i in (idea_ids or [])}
+    if day is not None:
+        clearing = IdeaClearing.objects.filter(workspace=workspace, day=day).first()
+        ids |= {c["idea"] for c in (clearing.cleared if clearing else [])}
+    now = timezone.now()
+    restored = 0
+    for row in ReviewIdea.objects.filter(workspace=workspace, idea_id__in=list(ids), cleared_at__isnull=False):
+        fields = {"cleared_at": None, "cleared_from": None, "updated_at": now}
+        if row.cleared_from == IDEAS:
+            fields["ideas_since"] = now
+        restored += ReviewIdea.objects.filter(id=row.id).update(**fields)
+    return restored
+
+
 # ---------------------------------------------------------------------------
 # A research batch
 # ---------------------------------------------------------------------------
 
 
 def _batch_label(batch: str) -> str:
-    """A daily batch such as 2026-12-08-am, in words: "the morning research on 8 December"."""
-    match = re.fullmatch(r"(\d{4}-\d{2}-\d{2})-(am|pm)", batch or "")
+    """A daily batch in words. Since EXE-330 a batch is the day, with ``-tweets`` or ``-thoughts`` for those
+    pipelines: "the research on 17 December". An older batch such as 2026-12-08-am is "the morning research on 8
+    December"."""
+    match = re.fullmatch(r"(\d{4}-\d{2}-\d{2})(?:-(am|pm|tweets|thoughts))?", batch or "")
     if not match:
         return "the daily research"
-    day = dt.date.fromisoformat(match.group(1))
-    half = "morning" if match.group(2) == "am" else "afternoon"
-    return f"the {half} research on {day_label(day)}"
+    try:
+        day = dt.date.fromisoformat(match.group(1))
+    except ValueError:
+        return "the daily research"
+    half = {"am": "morning ", "pm": "afternoon "}.get(match.group(2) or "", "")
+    return f"the {half}research on {day_label(day)}"
 
 
 def digest(batch: str, rows: list[Idea], origin: str = "weekly") -> str:
@@ -737,8 +948,8 @@ def _suggestion(topic: dict, origin: str, n: int) -> tuple[list[str], str | None
 def submit_batch(workspace, batch: str, topics: list[dict], *, origin: str = "weekly", announce=True) -> dict:
     """Put a research batch on the board. Returns ``{"ideas": [...], "created": n}``.
 
-    *origin* is ``weekly`` for the Sunday research and ``daily`` for the 10 a.m.
-    and 2:30 p.m. runs. A repeat submit of the same batch updates the cards that
+    *origin* is ``daily`` for the daily 10:00 a.m. research (EXE-330), whose batch is the day, and ``weekly`` for the
+    retired Sunday research. A repeat submit of the same batch updates the cards that
     are still in **Ideas** and leaves alone any card the owner already moved. The
     idea's pipeline is the one the research names in ``pipeline``. Without it, as
     from an older Mac, it is the only suggested format, or the origin's default
@@ -1033,6 +1244,7 @@ def moved(idea, user, previous_group_id, *, can_write: bool, page_path: str = ""
         return None
     fmt = fmt or pipeline_of(idea)
     _note_restore(idea)
+    _note_move(idea, _column_named(idea.workspace_id, previous_group_id))
     column = column_of(idea)
     if column in (IDEAS, DISCARDED):
         cancel_queued(idea, [fmt])
@@ -1080,9 +1292,11 @@ def move(idea, column: str, *, post: Post | None = None, user=None, formats=None
     if column == WRITE and named:
         _adopt_home(idea, named)
     idea = Idea.objects.select_related("group", "workspace", "review_idea").get(id=idea.id)
+    previous = column_of(idea)
     idea.group = columns[column]
     idea.save(update_fields=["group", "updated_at"])
     _note_restore(idea)
+    _note_move(idea, previous)
     if column in (IDEAS, DISCARDED):
         cancel_queued(idea)
     else:
@@ -1367,8 +1581,10 @@ def retry(idea, fmt: str, user, page_path: str = "") -> list[IdeaOutput]:
             argument_status=None, argument_reason=None, updated_at=timezone.now()
         )
     if fmt == pipeline_of(idea) and column_of(idea) not in WRITE_FLOW:
+        previous = column_of(idea)
         idea.group = ensure_columns(idea.workspace)[WRITE]
         idea.save(update_fields=["group", "updated_at"])
+        _note_move(idea, previous)
     return start_writing(idea, user, page_path, only=formats, formats=formats)
 
 
@@ -1673,7 +1889,10 @@ def payload(idea) -> dict:
         "title": idea.title,
         "text": idea.description,
         "tags": idea.tags or [],
-        "column": column_of(idea),
+        # A cleared idea is off the boards (EXE-330); only the research listing includes it.
+        "column": CLEARED if is_cleared(row) else column_of(idea),
+        "cleared": is_cleared(row),
+        "cleared_on": today(row.cleared_at).isoformat() if is_cleared(row) else None,
         "post_id": str(idea.post_id) if idea.post_id else None,
         "batch": row.batch if row else None,
         "number": row.number if row else None,
@@ -1704,11 +1923,14 @@ def payload(idea) -> dict:
     }
 
 
-def listing(workspace, *, research=True) -> list[dict]:
+def listing(workspace, *, research=True, cleared=False, now: dt.datetime | None = None) -> list[dict]:
     """Every idea on the board, newest batch first. The researchers read it to avoid repeats.
 
     A card outside the five columns, such as one in the upstream "Unassigned" group, shows in Ideas on
     the board, so it is listed in Ideas here too (EXE-282).
+
+    A cleared idea is off the boards and out of the chat's listing (EXE-330). With *cleared*, as the researchers ask,
+    the ideas cleared in the last ``CLEARED_RESEARCH_DAYS`` days are listed too, with ``cleared`` true.
     """
     ideas = (
         Idea.objects.filter(workspace=workspace)
@@ -1716,6 +1938,11 @@ def listing(workspace, *, research=True) -> list[dict]:
         .prefetch_related("outputs", "essays__piece_jobs")
         .order_by("-review_idea__batch", "review_idea__number", "-created_at")
     )
+    if cleared:
+        since = (now or timezone.now()) - dt.timedelta(days=CLEARED_RESEARCH_DAYS)
+        ideas = ideas.filter(Q(review_idea__cleared_at__isnull=True) | Q(review_idea__cleared_at__gte=since))
+    else:
+        ideas = ideas.filter(review_idea__cleared_at__isnull=True)
     out = []
     for idea in ideas:
         row = payload(idea)

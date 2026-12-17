@@ -439,6 +439,8 @@ def content(workspace, now: dt.datetime | None = None) -> dict:
     waiting = (
         Idea.objects.filter(workspace=workspace)
         .filter(Q(group__isnull=True) | ~Q(group__name__in=other_columns))
+        # A card the daily clearing took off the boards isn't waiting (EXE-330).
+        .filter(review_idea__cleared_at__isnull=True)
         .count()
     )
     linkedin = PlatformPost.objects.filter(post__workspace=workspace, social_account__platform__startswith="linkedin")

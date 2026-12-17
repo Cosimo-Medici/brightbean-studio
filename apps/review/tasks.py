@@ -1,9 +1,10 @@
 """Background tasks for the review app.
 
-``run_idea_expiry_cycle`` moves each expired idea from **Ideas** to
-**Discarded** (EXE-282). ``apps.review.apps.ReviewConfig`` registers it to
-repeat every ``IDEA_EXPIRY_INTERVAL_SECONDS``, so an idea leaves **Ideas**
-within an hour of midnight New York time on the day after its last current day.
+``run_idea_expiry_cycle`` runs the day's clearing of the Ideas boards once per New York day (EXE-330), then moves
+each expired idea from **Ideas** to **Discarded** (EXE-282). ``apps.review.apps.ReviewConfig`` registers it to
+repeat every ``IDEA_EXPIRY_INTERVAL_SECONDS``, so the clearing runs within an hour of midnight New York time, and an
+idea leaves **Ideas** within an hour of midnight on the day after its last current day. The clearing runs first, so
+an idea that expires overnight stays in **Discarded**, reading "Expired on", until the next day's clearing.
 """
 
 import logging
@@ -30,9 +31,12 @@ def read_youtube_results():
 
 @background(schedule=0)
 def run_idea_expiry_cycle():
-    """Move the expired ideas to Discarded. ``ideas.expire_due`` stays callable directly from tests."""
+    """Run the day's clearing, then move the expired ideas to Discarded. Both stay callable directly from tests."""
     from . import ideas
 
+    cleared = ideas.clear_due()
+    if cleared:
+        logger.info("Cleared %d ideas from the Ideas boards", cleared)
     moved = ideas.expire_due()
     if moved:
         logger.info("Moved %d expired ideas to Discarded", moved)
