@@ -838,6 +838,38 @@ def board_column(statuses, open_count=0) -> str:
     return "rejected"
 
 
+# A posted or rejected card leaves the LinkedIn Review board after this many New York days, the same number the Ideas
+# boards use (EXE-330). The post itself stays: it keeps its page, its results, and its place on the calendar.
+CLEAR_POSTED_AFTER_DAYS = 5
+# The longest a writer on the Mac can run: 12 hours waiting for the writing lock, then 8 hours of writing. A draft
+# untouched for longer has no writer, so it isn't "being written".
+WRITER_STOPPED_AFTER = dt.timedelta(hours=24)
+
+
+def on_review_board(post, platform_posts, column: str, now: dt.datetime | None = None) -> bool:
+    """Whether *post* shows on the LinkedIn Review board.
+
+    * A post that goes only to X is a tweet. It has its own page, so it never shows here.
+    * A card in **Writing** shows until its draft has been untouched for ``WRITER_STOPPED_AFTER``.
+    * A card in **Posted** or **Rejected** shows for ``CLEAR_POSTED_AFTER_DAYS`` New York days.
+
+    Everything else always shows. Nothing is changed or deleted.
+    """
+    now = now or timezone.now()
+    if platform_posts and all(pp.social_account.platform == "x" for pp in platform_posts):
+        return False
+    if column == "production":
+        return now - post.updated_at <= WRITER_STOPPED_AFTER
+    if column == "posted":
+        ended = max((pp.published_at for pp in platform_posts if pp.published_at), default=post.created_at)
+    elif column == "rejected":
+        ended = post.updated_at
+    else:
+        return True
+    zone = posting_days.POSTING_ZONE
+    return (now.astimezone(zone).date() - ended.astimezone(zone).date()).days <= CLEAR_POSTED_AFTER_DAYS
+
+
 def infer_content_type(post) -> str:
     item = getattr(post, "review_item", None)
     if item is not None:

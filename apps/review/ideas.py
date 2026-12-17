@@ -1392,6 +1392,37 @@ def request_claimed(request) -> None:
         settle(out.idea)
 
 
+def fail_stopped_posts(now: dt.datetime | None = None) -> int:
+    """Mark each LinkedIn post whose writer stopped without reporting as not written. Returns how many.
+
+    A LinkedIn post has no claim that runs out, so a writer that ends with the Mac, for example at a restart, left
+    its card in **Writing** for good. Its card now goes back to **Write these** with the reason and "Try again".
+    """
+    from . import services
+
+    now = now or timezone.now()
+    due = IdeaOutput.objects.filter(
+        format=LINKEDIN, status=OUT.WRITING, updated_at__lt=now - services.WRITER_STOPPED_AFTER
+    ).values_list("id", flat=True)
+    failed = 0
+    for output_id in list(due):
+        with transaction.atomic():
+            # The writer can report while the task runs. Check again under the lock.
+            out = IdeaOutput.objects.select_for_update(of=("self",)).select_related("idea__workspace").get(id=output_id)
+            if out.status != OUT.WRITING or (out.post_id and not in_production(out.post)):
+                continue
+            out.status, out.failure_reason = OUT.FAILED, "The writer on your Mac stopped before it finished this post."
+            out.save(update_fields=["status", "failure_reason", "updated_at"])
+        settle(out.idea)
+        chat.agent_message(
+            out.idea.workspace,
+            f'The LinkedIn post from the idea "{out.idea.title}" wasn\'t written: the writer on your Mac stopped '
+            "before it finished. Press Try again on its card.",
+        )
+        failed += 1
+    return failed
+
+
 def request_failed(request, reason: str) -> None:
     """The Mac couldn't handle a chat request that writes an idea's LinkedIn post: that output failed."""
     outs = list(IdeaOutput.objects.filter(request=request, status__in=(OUT.QUEUED, OUT.WRITING), post__isnull=True))

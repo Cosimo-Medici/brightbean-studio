@@ -154,6 +154,8 @@ def board(request, workspace_id):
     for post in posts:
         pps = list(post.platform_posts.all())
         column = services.board_column([pp.status for pp in pps], post.open_revision_count)
+        if not services.on_review_board(post, pps, column):
+            continue
         columns[column].append(
             {
                 "post": post,

@@ -40,3 +40,6 @@ def run_idea_expiry_cycle():
     moved = ideas.expire_due()
     if moved:
         logger.info("Moved %d expired ideas to Discarded", moved)
+    stopped = ideas.fail_stopped_posts()
+    if stopped:
+        logger.info("Marked %d LinkedIn posts whose writer stopped as not written", stopped)
