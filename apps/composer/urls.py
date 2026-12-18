@@ -8,12 +8,13 @@ app_name = "composer"
 # reviewed on the LinkedIn posts and Tweets pages. What stays here: the Ideas
 # board, the media stream the review pages play from, and tag creation.
 urlpatterns = [
-    # Each type has its own Ideas board (EXE-328). The old Ideas address opens the LinkedIn board.
+    # Founder Thoughts, essays, and LinkedIn posts each have an Ideas board (EXE-328). The old Ideas address opens
+    # the LinkedIn board. Tweets have no Ideas board (18 December 2026): its old address opens the Tweets page.
     path("create/", views.create_landing, name="create_landing"),
     path("ideas/thoughts/", views.ideas_board_page, {"pipeline": "thought"}, name="ideas_thoughts"),
     path("ideas/essays/", views.ideas_board_page, {"pipeline": "essay"}, name="ideas_essays"),
     path("ideas/linkedin/", views.ideas_board_page, {"pipeline": "linkedin"}, name="ideas_linkedin"),
-    path("ideas/tweets/", views.ideas_board_page, {"pipeline": "tweet"}, name="ideas_tweets"),
+    path("ideas/tweets/", views.tweets_ideas_gone, name="ideas_tweets_gone"),
     # Idea CRUD (HTMX endpoints)
     path("ideas/upload-media/", views.idea_upload_media, name="idea_upload_media"),
     path("ideas/create/", views.idea_create, name="idea_create"),

@@ -1,8 +1,8 @@
 """Report, run, or reverse the daily clearing of the Ideas boards (EXE-330).
 
 Once a New York day the background task clears every card in Discarded and every card that has been in Ideas for
-more than five days, on all four boards (``apps.review.ideas.clear_due``). This command shows what the clearing would
-take now, runs today's clearing at once, or puts cleared cards back. It prints JSON and changes nothing unless you
+more than five days, on every board (``apps.review.ideas.clear_due``). An idea whose type is a tweet shows on no board
+and is cleared by the same rule. This command shows what the clearing would take now, runs today's clearing at once, or puts cleared cards back. It prints JSON and changes nothing unless you
 pass ``--run`` or ``--restore-day`` or ``--restore``.
 
 Usage:

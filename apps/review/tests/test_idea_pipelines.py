@@ -310,11 +310,27 @@ class TestTheOldAddress:
         assert (r.status_code, r["Location"]) == (302, f"{board}?tag=Followed")
 
     def test_the_tag_filter_keeps_its_board(self, api, owner_client, workspace):
-        _ideas(api, "2026-12-08-am", [_daily(1)], "daily")
-        url = reverse("composer:ideas_tweets", kwargs={"workspace_id": workspace.id})
-        page = owner_client.get(url, {"tag": "Nvidia"}).content.decode()
-        assert "Nvidia story 1" in page
-        assert reverse("composer:ideas_tweets", kwargs={"workspace_id": workspace.id}) in page
+        _ideas(api, "2026-12-07", [_weekly(1)])
+        url = reverse("composer:ideas_linkedin", kwargs={"workspace_id": workspace.id})
+        page = owner_client.get(url, {"tag": "Anthropic"}).content.decode()
+        assert "Anthropic story 1" in page
+        assert f'href="{url}"' in page
+
+    def test_the_old_tweets_ideas_address_redirects_to_the_tweets_page(self, api, owner_client, workspace):
+        """Tweets have no Ideas board (18 December 2026). A tweet idea stays in the database and on no board."""
+        idea_id = _ideas(api, "2026-12-08-am", [_daily(1)], "daily")[0]["id"]
+        old = reverse("composer:ideas_tweets_gone", kwargs={"workspace_id": workspace.id})
+        r = owner_client.get(old, {"tag": "Nvidia"})
+        assert (r.status_code, r["Location"]) == (302, reverse("review:tweets", kwargs={"workspace_id": workspace.id}))
+        assert ReviewIdea.objects.get(idea_id=idea_id).pipeline == "tweet"
+        for name in ("ideas_thoughts", "ideas_essays", "ideas_linkedin"):
+            page = owner_client.get(reverse(f"composer:{name}", kwargs={"workspace_id": workspace.id}))
+            assert page.status_code == 200 and 'id="kanban-board"' in page.content.decode()
+        for pipeline in ("thought", "essay", "linkedin"):
+            assert "Nvidia story 1" not in _board(owner_client, workspace, pipeline)
+        # The research still receives it, so it doesn't return the story.
+        listed = api.get("/api/v1/review/ideas").json()["ideas"]
+        assert [(i["id"], i["pipeline"], i["column"]) for i in listed] == [(idea_id, "tweet", "Ideas")]
 
 
 @pytest.mark.django_db

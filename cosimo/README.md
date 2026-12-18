@@ -667,6 +667,32 @@ argument the first time the Mac asks for the kind `argument`. Until the Mac
 updates, it never asks for that kind, and the hub gives it no essay to write,
 because no argument is approved.
 
+## Tweets have no Ideas board — 18 December 2026
+
+Founder Thoughts, Essays, and LinkedIn posts each have an Ideas board. Tweets
+don't. Since 17 December the Mac sends finished tweets straight to the Tweets
+page, so the Tweets Ideas board held nothing to pick.
+
+- **Navigation.** The Tweets item in the left navigation opens the Tweets page
+  and stays highlighted on the Replies tab. The Tweets area has three tabs:
+  Founder prompts, Review, and Replies.
+- **The old address.** `ideas/tweets/` redirects to the Tweets page
+  (`composer:ideas_tweets_gone`), so saved links still work.
+- **Tweet is still a format.** "Write 3 as a tweet" in the chat, "Produce
+  tweet" on a written post, a Founder Thought, and an essay's introduction
+  tweet all work as before, and each tweet arrives on the Tweets page. A pick
+  that names only a tweet leaves the idea's card where it is on its own board.
+- **The idea link.** A tweet's card links the home board of its idea. When the
+  idea's own type is a tweet, the card names the idea without a link.
+- **Records.** No idea or tweet is deleted and there is no migration. An idea
+  whose type is `tweet` stays in the database and in `GET /ideas`, so research
+  doesn't return it again. It shows on no board, and the daily clearing treats
+  it like any other idea. The editor's Type select no longer offers Tweet.
+- **Code.** `BOARD_PIPELINES`, `board_url`, `_adopt_home`, `move`, and `digest`
+  in `apps/review/ideas.py`; `tweets_ideas_gone` in `apps/composer/views.py`.
+- **Tests.** `test_navigation.py`, `test_shared_argument.py`,
+  `test_idea_pipelines.py`, and `test_idea_formats.py` in `apps/review/tests/`.
+
 ## Replies to larger accounts' posts — EXE-332, 17 December 2026
 
 The **Replies** tab of the Tweets area holds about five funny replies a day to

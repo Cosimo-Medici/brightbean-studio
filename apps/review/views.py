@@ -626,7 +626,8 @@ def _tweet_view(tweet: Tweet) -> dict:
         if tweet.status == Tweet.Status.SCHEDULED and tweet.scheduled_at
         else "",
         **_picker_values(tweet.scheduled_at if tweet.status == Tweet.Status.SCHEDULED else None),
-        # The idea on the Ideas board this tweet was written from, when the owner picked one (EXE-282).
+        # The idea this tweet was written from, when the owner picked one (EXE-282). Its card links the idea's home
+        # board (``related.board_url``), or names the idea without a link when its home is a tweet, which has no board.
         "idea": idea,
         # EXE-329. The page of all three pieces, when the tweet is one piece of a Founder Thought.
         "thought_url": ideas.thought_url(idea),

@@ -172,12 +172,26 @@ class TestOneRecordShape:
         )
         body = WorkspaceChatMessage.objects.get(workspace=workspace).body
         lines = body.split("\n")
-        assert lines[0] == "3 ideas from the morning research on 8 December, at the top of their Ideas boards:"
+        # A tweet idea has no Ideas board, so the message names no board for the batch and says to pick it here.
+        assert lines[0] == "3 ideas from the morning research on 8 December:"
         assert lines[1] == "1. Nvidia story 1 (Tweet)"
         assert lines[2] == "2. Nvidia story 2 (LinkedIn post)"
         assert lines[3] == "3. Nvidia story 3 (Essay)"
         assert "write 2" in lines[4] and "Write these on its board" in lines[4]
+        assert "A tweet idea has no Ideas board, so pick it here." in lines[4]
         assert len(lines) == 5
+
+    def test_a_daily_message_with_no_tweet_idea_names_the_boards(self, api, workspace):
+        _ideas(api, "2026-12-17", [_daily(1, pipeline="linkedin"), _daily(2, pipeline="essay")], "daily")
+        lines = WorkspaceChatMessage.objects.get(workspace=workspace).body.split("\n")
+        assert lines[0] == "2 ideas from the research on 17 December, at the top of their Ideas boards:"
+        assert "Write these on its board" in lines[3] and "no Ideas board" not in lines[3]
+
+    def test_a_message_of_tweet_ideas_only_names_no_board(self, api, workspace):
+        _ideas(api, "2026-12-17-tweets", [_daily(1)], "daily")
+        body = WorkspaceChatMessage.objects.get(workspace=workspace).body
+        assert body.split("\n")[0] == "1 idea from the research on 17 December:"
+        assert "board." not in body and "Ideas board, so pick it here." in body
 
     def test_the_sunday_message_names_each_ideas_type_and_numbers_them(self, api, workspace):
         _ideas(
@@ -350,9 +364,13 @@ class TestOneJobPerFormat:
         # "write 3 as a tweet and a post"
         res = _chat_move(owner_client, api, workspace, ids[3], "write 3 as a tweet and a post", ["tweet", "linkedin"])
         assert sorted(o["format"] for o in res["outputs"]) == ["linkedin", "tweet"]
-        # "write 5 as a tweet only": the idea's home becomes the tweet, and no post request is made.
+        # "write 5 as a tweet only": the tweet is queued and no post request is made. Tweets have no Ideas board, so
+        # the idea keeps its own type and stays where it is on the LinkedIn posts board.
         res = _chat_move(owner_client, api, workspace, ids[5], "write 5 as a tweet only", ["tweet"])
-        assert [o["format"] for o in res["outputs"]] == ["tweet"] and res["idea"]["pipeline"] == "tweet"
+        assert [o["format"] for o in res["outputs"]] == ["tweet"] and res["idea"]["pipeline"] == "linkedin"
+        assert res["idea"]["columns"] == {"linkedin": "Ideas", "tweet": "Write these"}
+        assert _column(ids[5]) == "Ideas"
+        assert "Anthropic story 5" in _board(owner_client, workspace, "linkedin")
         assert not WorkspaceChatRequest.objects.filter(idea_id=ids[5]).exists()
         # A chat pick queues the post's request with the sender as its author and no extra bubble.
         post_request = WorkspaceChatRequest.objects.get(idea_id=ids[3])

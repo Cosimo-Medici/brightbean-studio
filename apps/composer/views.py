@@ -10,7 +10,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import models, transaction
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse, StreamingHttpResponse
-from django.shortcuts import get_object_or_404, redirect, render
+from django.shortcuts import get_object_or_404, redirect, render, resolve_url
 from django.template.loader import render_to_string
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
@@ -316,8 +316,9 @@ def _store_composer_upload(request, workspace, uploaded_file, *, images_only=Fal
 
 
 def _board_pipeline(request, default=None):
-    """The type whose board the request came from: ``thought``, ``essay``, ``linkedin``, or ``tweet``. A request that names
-    none, or an unknown one, is the LinkedIn board's, as the old single Ideas page was (EXE-328)."""
+    """The type whose cards the request reads or changes: ``thought``, ``essay``, ``linkedin``, or ``tweet``. A request
+    that names none, or an unknown one, is the LinkedIn board's, as the old single Ideas page was (EXE-328). No page
+    shows the tweet cards since 18 December 2026; the type still answers here, so a tweet's work can be read and tried again."""
     from apps.review import ideas as review_ideas
 
     value = (request.POST.get("pipeline") or request.GET.get("pipeline") or "").strip()
@@ -587,9 +588,10 @@ def _sync_idea_media_attachments(idea, workspace, ordered_asset_ids):
         idea.save(update_fields=["media_asset", "updated_at"])
 
 
-PIPELINE_PAGES = {"thought": "thoughts", "essay": "essays", "linkedin": "", "tweet": "tweets"}
-PIPELINE_NOUNS = {"thought": "Founder Thought", "essay": "essay", "linkedin": "LinkedIn post", "tweet": "tweet"}
-PIPELINE_LABELS = {"thought": "Founder Thoughts", "essay": "Essays", "linkedin": "LinkedIn posts", "tweet": "Tweets"}
+# The three types with an Ideas board. Tweets have none (18 December 2026).
+PIPELINE_PAGES = {"thought": "thoughts", "essay": "essays", "linkedin": ""}
+PIPELINE_NOUNS = {"thought": "Founder Thought", "essay": "essay", "linkedin": "LinkedIn post"}
+PIPELINE_LABELS = {"thought": "Founder Thoughts", "essay": "Essays", "linkedin": "LinkedIn posts"}
 
 
 @login_required
@@ -607,8 +609,17 @@ def create_landing(request, workspace_id):
 
 @login_required
 @require_permission("create_posts")
+def tweets_ideas_gone(request, workspace_id):
+    """The old address of the Tweets Ideas board. Tweets arrive written on the Tweets page, so the board is gone
+    (18 December 2026) and its address opens that page. Links saved before the change still work."""
+    workspace = _get_workspace(request, workspace_id)
+    return redirect("review:tweets", workspace_id=workspace.id)
+
+
+@login_required
+@require_permission("create_posts")
 def ideas_board_page(request, workspace_id, pipeline):
-    """Render one type's Ideas board: Founder Thoughts, Essays, LinkedIn posts, or Tweets (EXE-328, EXE-329)."""
+    """Render one type's Ideas board: Founder Thoughts, Essays, or LinkedIn posts (EXE-328, EXE-329)."""
     from apps.review import ideas as review_ideas
 
     workspace = _get_workspace(request, workspace_id)
@@ -927,7 +938,12 @@ def _idea_card_response(request, workspace, idea_id, pipeline=None, *, changed=F
     idea = _board_idea(workspace, idea_id)
     pipeline = pipeline or review_ideas.pipeline_of(idea)
     if request.headers.get("HX-Request") != "true":
-        return redirect(review_ideas.board_url(workspace.id, pipeline))
+        # A type with no Ideas board, a tweet, goes to the board of the idea's own type, or to the Tweets page.
+        return redirect(
+            review_ideas.board_url(workspace.id, pipeline)
+            or review_ideas.board_url(workspace.id, review_ideas.pipeline_of(idea))
+            or resolve_url("review:tweets", workspace_id=workspace.id)
+        )
     if review_ideas.board_column(idea, pipeline) is None:
         response = HttpResponse("")
     else:
@@ -1017,11 +1033,12 @@ def idea_also(request, workspace_id, idea_id, fmt):
         )
     idea = Idea.objects.select_related("review_idea").get(id=idea.id)
     label = review_ideas.FORMAT_LABELS[fmt].lower()
-    messages.success(
-        request,
-        f"Started the {label}. {review_ideas.also_note(idea)} It's on the {review_ideas.PIPELINE_BOARD_WORDS[fmt]} "
-        "Ideas board, and the chat says when it's ready.",
+    where = (
+        f"It's on the {review_ideas.PIPELINE_BOARD_WORDS[fmt]} Ideas board, and the chat says when it's ready."
+        if fmt in review_ideas.BOARD_PIPELINES
+        else "It shows on the Tweets page when it's written, and the chat says when it's ready."
     )
+    messages.success(request, f"Started the {label}. {review_ideas.also_note(idea)} {where}")
     return redirect(target)
 
 

@@ -3,7 +3,7 @@ produced sits beside Schedule (idea_produce.html). `related` comes from apps/rev
 for an item with no idea behind it. `show_idea` names the idea.{% endcomment %}
 {% if related %}
 <div class="idea-related flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-600" data-idea-related>
-    {% if show_idea %}<span>From the idea <a class="review-link" href="{{ related.board_url }}" data-related-idea>{{ related.idea.title|truncatechars:90 }}</a></span>{% endif %}
+    {% if show_idea %}<span>From the idea {% if related.board_url %}<a class="review-link" href="{{ related.board_url }}" data-related-idea>{{ related.idea.title|truncatechars:90 }}</a>{% else %}<span data-related-idea>{{ related.idea.title|truncatechars:90 }}</span>{% endif %}</span>{% endif %}
     {% if related.written_links %}
     <span data-also-written>Also written as:
         {% for s in related.written_links %}<a class="review-link" href="{{ s.link }}" data-sibling="{{ s.format }}">{{ s.word }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}

@@ -2,7 +2,7 @@
 """The daily clearing of the Ideas boards, and the daily batches (EXE-330).
 
 Once a New York day the hub clears every card in Discarded and every card that has been in Ideas for more than five
-days, on all four boards. Runs against the real PostgreSQL test database, through the real API with a real key, and
+days, on every board. Runs against the real PostgreSQL test database, through the real API with a real key, and
 through the board the owner sees.
 """
 

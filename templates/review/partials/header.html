@@ -1,4 +1,4 @@
-{% comment %}Page heading for the four content types: Founder Thoughts, LinkedIn posts, Tweets, and Essays. Each type has two tabs: its Ideas board and its Review pages. `page` is "thoughts", "essays", "tweets", or empty for LinkedIn posts. Founder Thoughts has a third, Questions. `tab` is "ideas", "questions", or empty for Review. `new_idea` adds the New idea button, for an Ideas board. The left navigation item for each type opens its Ideas tab.{% endcomment %}
+{% comment %}Page heading for the four content types: Founder Thoughts, LinkedIn posts, Tweets, and Essays. Founder Thoughts, LinkedIn posts, and Essays each have an Ideas board tab and a Review tab. Tweets has no Ideas board: its tabs are Founder prompts, Review, and Replies. `page` is "thoughts", "essays", "tweets", or empty for LinkedIn posts. Founder Thoughts has a third, Questions. `tab` is "ideas", "questions", or empty for Review. `new_idea` adds the New idea button, for an Ideas board. The left navigation item for each type opens its Ideas tab, and the Tweets item opens its Review tab.{% endcomment %}
 <div class="w-full min-h-[60px] flex flex-row justify-between items-end gap-4 px-6 pt-6 pb-0 mb-2 border-b border-stone-200">
     <div class="flex items-end gap-x-6 min-w-0" style="flex-wrap: wrap;">
         <h1 class="text-2xl font-semibold text-stone-900 pb-3" style="letter-spacing: -0.01em;">{% if page == "thoughts" %}Founder Thoughts{% elif page == "tweets" %}Tweets{% elif page == "essays" %}Essays{% else %}LinkedIn posts{% endif %}</h1>
@@ -8,9 +8,8 @@
             <a href="{% url 'review:questions' workspace_id=workspace.id %}" data-tab="questions" class="type-tab{% if tab == 'questions' %} active{% endif %}"{% if tab == 'questions' %} aria-current="page"{% endif %}>Questions</a>
             <a href="{% url 'review:thoughts' workspace_id=workspace.id %}" data-tab="review" class="type-tab{% if not tab %} active{% endif %}"{% if not tab %} aria-current="page"{% endif %}>Review</a>
             {% elif page == "tweets" %}
-            <a href="{% url 'composer:ideas_tweets' workspace_id=workspace.id %}" data-tab="ideas" class="type-tab{% if tab == 'ideas' %} active{% endif %}"{% if tab == 'ideas' %} aria-current="page"{% endif %}>Ideas</a>
             <a href="{% url 'review:questions' workspace_id=workspace.id %}" data-tab="questions" class="type-tab">Founder prompts</a>
-            <a href="{% url 'review:tweets' workspace_id=workspace.id %}" data-tab="review" class="type-tab{% if tab != 'ideas' and tab != 'replies' %} active{% endif %}"{% if tab != 'ideas' and tab != 'replies' %} aria-current="page"{% endif %}>Review</a>
+            <a href="{% url 'review:tweets' workspace_id=workspace.id %}" data-tab="review" class="type-tab{% if tab != 'replies' %} active{% endif %}"{% if tab != 'replies' %} aria-current="page"{% endif %}>Review</a>
             <a href="{% url 'review:replies' workspace_id=workspace.id %}" data-tab="replies" class="type-tab{% if tab == 'replies' %} active{% endif %}"{% if tab == 'replies' %} aria-current="page"{% endif %}>Replies</a>
             {% elif page == "essays" %}
             <a href="{% url 'composer:ideas_essays' workspace_id=workspace.id %}" data-tab="ideas" class="type-tab{% if tab == 'ideas' %} active{% endif %}"{% if tab == 'ideas' %} aria-current="page"{% endif %}>Ideas</a>

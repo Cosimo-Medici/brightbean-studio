@@ -209,7 +209,6 @@ class TestPagesFromTheNavigation:
             ("thoughts", "Founder Thoughts", "founder-thoughts", "thoughts"),
             ("essays", "Essays", "essays", "essays"),
             ("linkedin", "LinkedIn posts", "linkedin-posts", ""),
-            ("tweets", "Tweets", "tweets", "tweets"),
         ],
     )
     def test_each_ideas_board_shows_only_the_board_with_its_two_tabs(
@@ -244,13 +243,52 @@ class TestPagesFromTheNavigation:
     def test_tweets_opens_the_tweets_page(self, owner_client, workspace):
         html = _calendar(owner_client, workspace)
         href = _nav_href(html, "tweets")
-        assert href == reverse("composer:ideas_tweets", kwargs={"workspace_id": workspace.id})
-        r = owner_client.get(reverse("review:tweets", kwargs={"workspace_id": workspace.id}))
+        tweets = reverse("review:tweets", kwargs={"workspace_id": workspace.id})
+        assert href == tweets
+        r = owner_client.get(tweets)
         page = r.content.decode()
         assert r.status_code == 200
         assert _h1(page) == "Tweets"
         assert re.search(r'data-nav="tweets" class="mb-1 sidebar-nav-item active"', page)
         assert "review-tab" not in page
+
+    def test_the_tweets_area_has_no_ideas_board(self, owner_client, workspace):
+        """Tweets arrive written on the Tweets page, so the area has no Ideas tab and no link to an Ideas board
+        (18 December 2026). The navigation item stays highlighted on the Tweets page and on the Replies tab."""
+        tweets = reverse("review:tweets", kwargs={"workspace_id": workspace.id})
+        replies = reverse("review:replies", kwargs={"workspace_id": workspace.id})
+        assert "composer:ideas_tweets" not in _url_names()
+        for url, active_tab in ((tweets, "review"), (replies, "replies")):
+            r = owner_client.get(url)
+            page = r.content.decode()
+            assert r.status_code == 200
+            assert re.search(r'data-nav="tweets" class="mb-1 sidebar-nav-item active"', page), url
+            assert _nav_href(page, "tweets") == tweets
+            tabs = re.search(r"<nav[^>]*data-type-tabs>(.*?)</nav>", page, re.S).group(1)
+            assert re.findall(r'data-tab="([a-z]+)"', tabs) == ["questions", "review", "replies"]
+            current = re.findall(r'data-tab="([a-z]+)" class="type-tab active" aria-current="page"', tabs)
+            assert current == [active_tab]
+            assert f'href="{tweets}"' in tabs and f'href="{replies}"' in tabs
+            assert "/ideas/tweets/" not in page
+        # No other page of the hub links a Tweets Ideas board from its navigation.
+        assert "/ideas/tweets/" not in _calendar(owner_client, workspace)
+
+    def test_the_old_tweets_ideas_address_opens_the_tweets_page(self, owner_client, workspace):
+        """A link saved before the board was removed still works: it redirects, with or without a tag filter."""
+        tweets = reverse("review:tweets", kwargs={"workspace_id": workspace.id})
+        old = reverse("composer:ideas_tweets_gone", kwargs={"workspace_id": workspace.id})
+        assert old.endswith("/ideas/tweets/")
+        for query in ({}, {"tag": "Nvidia"}):
+            r = owner_client.get(old, query)
+            assert (r.status_code, r["Location"]) == (302, tweets)
+        followed = owner_client.get(old, follow=True)
+        assert followed.status_code == 200 and _h1(followed.content.decode()) == "Tweets"
+        assert 'id="kanban-board"' not in followed.content.decode()
+
+    def test_a_signed_out_visit_to_the_old_tweets_ideas_address_goes_to_sign_in(self, client, workspace):
+        old = reverse("composer:ideas_tweets_gone", kwargs={"workspace_id": workspace.id})
+        r = client.get(old)
+        assert r.status_code == 302 and "/accounts/login/" in r["Location"]
 
     def test_sign_in_lands_on_scheduled(self, owner, workspace):
         c = Client()

@@ -1,15 +1,25 @@
 """Ideas: one pipeline for each type of content, and the owner's pick (EXE-328).
 
-Founder Thoughts, essays, LinkedIn posts, and tweets each have an Ideas board of ``composer.Idea``
-cards in ``composer.IdeaGroup`` columns. Every idea has one home pipeline
+Founder Thoughts, essays, and LinkedIn posts each have an Ideas board of ``composer.Idea``
+cards in ``composer.IdeaGroup`` columns (``BOARD_PIPELINES``). Every idea has one home pipeline
 (``ReviewIdea.pipeline``). Its home board shows the idea in the column the owner
-put it in, until it has work. This module gives five columns a job:
+put it in, until it has work.
+
+Tweets have no Ideas board (18 December 2026). The daily tweet writer sends finished tweets straight to the Tweets
+page, so the board held nothing to pick, and its old address opens the Tweets page. Tweet is still a format: an idea
+on another board is written as a tweet from the chat or with "Also produce", an essay gets its introduction tweet,
+and each written tweet arrives on the Tweets page with a link to its idea's home board. An idea whose home is
+``tweet`` (an older daily idea, or a founder answer written as a tweet) stays in the database and in the research
+listing, and shows on no board; its work is tracked here in the same columns.
+
+This module gives five columns a job:
 
 * **Ideas** holds every idea that is neither written nor discarded. The daily
   research adds its ideas at the top (EXE-330).
 * **Write these** is the pick. Moving a card here on a board queues one writing
   job for that board's type. The chat can name more types ("write 3 as a tweet
-  and a post"), and the idea then shows on each of those boards.
+  and a post"), and the idea then shows on the board of each type that has one.
+  The tweet shows on the Tweets page.
 * **Writing** holds an idea while the type is being written.
 * **Discarded** holds the ideas the owner rejected. A card here can move to
   **Write these** later. Its queued job for that type is cancelled, so a
@@ -19,7 +29,7 @@ put it in, until it has work. This module gives five columns a job:
 A Founder Thought (EXE-329) is a fourth pipeline. Picking one queues three outputs at once, a LinkedIn post, a
 tweet, and a video script, all from one shared research and argument. Its card on its own board takes the column
 of its least finished piece. Its post and tweet show in the LinkedIn posts and Tweets Review tabs, and never on
-those types' Ideas boards.
+the LinkedIn posts Ideas board.
 
 One idea can be on more than one board, because an essay can be written while
 its tweet is being written. On a board, the column comes from that board's own
@@ -54,7 +64,7 @@ expire. When the owner moves an expired card out of **Discarded**, it doesn't
 expire again (EXE-282).
 
 Once a New York day, the same task clears the boards (``clear_due``, EXE-330): every card in **Discarded**, and
-every card that has been in **Ideas** for more than ``CLEAR_AFTER_DAYS`` New York days, on all four boards. A card
+every card that has been in **Ideas** for more than ``CLEAR_AFTER_DAYS`` New York days, on every board. A card
 the owner moves back into **Ideas** starts its days again. Clearing sets ``cleared_at``: the card leaves the board
 and the chat's listings, and nothing else changes, so ``restore_cleared`` can put it back. Research still receives
 the ideas cleared in the last ``CLEARED_RESEARCH_DAYS`` days, marked as cleared, so it doesn't return them.
@@ -202,7 +212,9 @@ def suggested_of(row: ReviewIdea | None) -> list[str]:
 
 
 PIPELINES = (THOUGHT, *FORMATS)
-# Each type's Ideas board in words: "It's on the LinkedIn posts Ideas board".
+# The pipelines with an Ideas board. Tweets have none (18 December 2026): a tweet is reviewed on the Tweets page.
+BOARD_PIPELINES = (THOUGHT, ESSAY, LINKEDIN)
+# Each type in words: "It's on the LinkedIn posts Ideas board". "Tweets" names the Tweets page and the type in reports.
 PIPELINE_BOARD_WORDS = {THOUGHT: "Founder Thoughts", ESSAY: "Essays", LINKEDIN: "LinkedIn posts", TWEET: "Tweets"}
 PIPELINE_LABELS = {THOUGHT: "Founder Thought", ESSAY: "Essay", LINKEDIN: "LinkedIn post", TWEET: "Tweet"}
 # The board that holds each pipeline's ideas, in words ("the LinkedIn posts board").
@@ -289,12 +301,16 @@ def set_pipeline(idea, pipeline) -> ReviewIdea:
 
 
 def _adopt_home(idea, formats) -> None:
-    """A pick that names types without the idea's own: the idea's home becomes the first one named, when the home
-    has no work yet. The idea then shows on the board of what it is being written as."""
+    """A pick that names types without the idea's own: the idea's home becomes the first one named that has an Ideas
+    board, when the home has no work yet. The idea then shows on the board of what it is being written as.
+
+    A pick that names only a tweet keeps the idea's home, because tweets have no Ideas board: the card stays on its
+    own board, and the tweet arrives on the Tweets page with a link back to that board."""
     if not formats or pipeline_of(idea) in formats or pipeline_of(idea) == THOUGHT:
         return
-    if unit_status(idea, pipeline_of(idea)) is None:
-        ensure_row(idea, formats[0])
+    target = next((f for f in formats if f in BOARD_PIPELINES), None)
+    if target is not None and unit_status(idea, pipeline_of(idea)) is None:
+        ensure_row(idea, target)
 
 
 # ---------------------------------------------------------------------------
@@ -909,13 +925,18 @@ def _batch_label(batch: str) -> str:
 def digest(batch: str, rows: list[Idea], origin: str = "weekly") -> str:
     """The chat message that lists a new batch, numbered, so the owner can pick by number.
 
-    Each idea names its type and the board it is on. The Sunday message gives
-    each idea's take and the last day it is current. A daily message is one line
-    per idea.
+    Each idea names its type. The Sunday message gives each idea's take and the
+    last day it is current. A daily message is one line per idea. A tweet idea
+    has no Ideas board, so a batch that holds one says to pick it in the chat
+    and never names a board for it.
     """
 
     def type_of(idea) -> str:
         return PIPELINE_LABELS[pipeline_of(idea)]
+
+    on_boards = [i for i in rows if pipeline_of(i) in BOARD_PIPELINES]
+    off_boards = len(on_boards) < len(rows)
+    no_board = " A tweet idea has no Ideas board, so pick it here." if off_boards else ""
 
     thoughts = any(pipeline_of(i) == THOUGHT for i in rows)
     thought_line = (
@@ -924,14 +945,16 @@ def digest(batch: str, rows: list[Idea], origin: str = "weekly") -> str:
         else ""
     )
     if origin == "daily":
-        lines = [
-            f"{len(rows)} {'idea' if len(rows) == 1 else 'ideas'} from {_batch_label(batch)}, at the top of "
-            f"{'its' if len(rows) == 1 else 'their'} Ideas {'board' if len(rows) == 1 else 'boards'}:"
-        ]
+        count = f"{len(rows)} {'idea' if len(rows) == 1 else 'ideas'} from {_batch_label(batch)}"
+        place = (
+            f", at the top of {'its' if len(rows) == 1 else 'their'} Ideas {'board' if len(rows) == 1 else 'boards'}"
+        )
+        lines = [f"{count}{'' if off_boards else place}:"]
         for n, idea in enumerate(rows, start=1):
             lines.append(f"{n}. {idea.title} ({type_of(idea)})")
+        drag = ", or drag the card to Write these on its board" if on_boards else ""
         lines.append(
-            'Tell me which to write, for example "write 2", or drag the card to Write these on its board. '
+            f'Tell me which to write, for example "write 2"{drag}.{no_board} '
             'Name other types to write them too, for example "write 2 as a tweet and a post".' + thought_line
         )
         return "\n".join(lines)
@@ -942,7 +965,11 @@ def digest(batch: str, rows: list[Idea], origin: str = "weekly") -> str:
             f"{'is' if len(rows) == 1 else 'are'} at the top of the Founder Thoughts board."
         )
     else:
-        head = f"{len(rows)} ideas for the week of {batch} are at the top of their Ideas boards."
+        head = (
+            f"{len(rows)} ideas for the week of {batch} are ready."
+            if off_boards
+            else f"{len(rows)} ideas for the week of {batch} are at the top of their Ideas boards."
+        )
     lines = [head]
     for n, idea in enumerate(rows, start=1):
         row = idea.review_idea
@@ -954,8 +981,8 @@ def digest(batch: str, rows: list[Idea], origin: str = "weekly") -> str:
         )
     lines.append(
         'Tell me which to write, for example "write 1, 4, and 7", or drag those cards to Write these on their '
-        "boards. Each pick writes the idea's own type. Name other types to write them too, for example \"write 3 as "
-        'a tweet and a post". The others stay in Ideas until you write or discard them.' + thought_line
+        f"boards.{no_board} Each pick writes the idea's own type. Name other types to write them too, for example "
+        '"write 3 as a tweet and a post". The others stay in Ideas until you write or discard them.' + thought_line
     )
     return "\n\n".join(lines)
 
@@ -1300,7 +1327,9 @@ def move(idea, column: str, *, post: Post | None = None, user=None, formats=None
     A move to **Write these** queues one writing job for the idea's own type,
     as a board move does. With *formats*, it queues one for each type named
     ("write 3 as a tweet and a post"), and an idea whose own type isn't named
-    takes the first one named as its home. With *post*, link the LinkedIn post
+    takes the first one named that has an Ideas board as its home. "Write 3 as
+    a tweet" alone queues the tweet and leaves the card where it is on its own
+    board, because tweets have no Ideas board. With *post*, link the LinkedIn post
     written from it: the idea goes to **Writing** while the post is in
     production, and on once it is written.
     """
@@ -1315,7 +1344,17 @@ def move(idea, column: str, *, post: Post | None = None, user=None, formats=None
         raise ReviewError(f"Move an idea to one of: {', '.join(MOVE_TO)}.")
     if column == WRITE and named:
         _adopt_home(idea, named)
-    idea = Idea.objects.select_related("group", "workspace", "review_idea").get(id=idea.id)
+    idea = (
+        Idea.objects.select_related("group", "workspace", "review_idea")
+        .prefetch_related("outputs", "essays__piece_jobs")
+        .get(id=idea.id)
+    )
+    home = pipeline_of(idea)
+    if column == WRITE and named and home not in named and unit_status(idea, home) is None:
+        # Only a tweet is named, and the idea's own type has no work: the card stays in its column on its own
+        # board, where "Write these" would promise that type. The tweet is queued and shows on the Tweets page.
+        start_writing(idea, user, announce=False, formats=named)
+        return Idea.objects.select_related("group", "workspace", "review_idea").get(id=idea.id)
     previous = column_of(idea)
     idea.group = columns[column]
     idea.save(update_fields=["group", "updated_at"])
@@ -1769,7 +1808,7 @@ def produce(idea, fmt: str, user, page_path: str = "", *, announce: bool = True)
     marked ``uses_argument``, so the Mac writes it from the idea's shared
     argument file, or runs the argument step first when that file doesn't exist.
     The idea's own type and any other type already produced stay as they are,
-    and the card appears on the new type's board.
+    and the card appears on the new type's board. A tweet has no board: it shows on the Tweets page.
     """
     if fmt not in ENABLED_FORMATS:
         raise ReviewError("An idea is produced as an essay, a LinkedIn post, or a tweet.")
@@ -1823,15 +1862,15 @@ _SIBLING_WORDS = {LINKEDIN: "post", TWEET: "tweet", ESSAY: "essay", SCRIPT: "vid
 
 
 def board_url(workspace_id, pipeline: str) -> str:
-    """The address of one type's Ideas board."""
-    return reverse(BOARD_URL_NAMES[pipeline], kwargs={"workspace_id": workspace_id})
+    """The address of one type's Ideas board, or an empty string for a type with no board: a tweet."""
+    name = BOARD_URL_NAMES.get(pipeline)
+    return reverse(name, kwargs={"workspace_id": workspace_id}) if name else ""
 
 
 BOARD_URL_NAMES = {
     THOUGHT: "composer:ideas_thoughts",
     ESSAY: "composer:ideas_essays",
     LINKEDIN: "composer:ideas_linkedin",
-    TWEET: "composer:ideas_tweets",
 }
 
 
@@ -1873,6 +1912,7 @@ def related_view(idea, current: str, *, written: bool = True) -> dict | None:
     return {
         "idea": idea,
         "idea_id": str(idea.id),
+        # The idea's home board. Empty for an idea whose home is a tweet: the pages name it without a link.
         "board_url": board_url(idea.workspace_id, pipeline_of(idea)),
         # EXE-329. A post or a tweet of a Founder Thought is labeled, and links to the page of all three pieces.
         "is_thought": thought,
@@ -2145,7 +2185,7 @@ def card_view(idea, pipeline: str | None = None) -> dict:
         "source": f"From {SOURCE_WORDS[home]}" if pipeline != home else "",
         # The editor's Type select moves an idea that has no work yet to another pipeline.
         "retype": unwritten and pipeline == home,
-        "types": [{"key": f, "label": PIPELINE_LABELS[f], "selected": f == home} for f in PIPELINES],
+        "types": [{"key": f, "label": PIPELINE_LABELS[f], "selected": f == home} for f in BOARD_PIPELINES],
         "outputs": outputs,
         "also": also,
         "also_note": also_note(idea) if also else "",

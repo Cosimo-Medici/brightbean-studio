@@ -14,6 +14,7 @@ real API with a real key and the real pages.
 from __future__ import annotations
 
 import datetime as dt
+import re
 
 import pytest
 from django.urls import reverse
@@ -262,10 +263,11 @@ class TestAlsoWriteAs:
         back = reverse("review:tweets", kwargs={"workspace_id": workspace.id}) + f"#tweet-{tweet.id}"
         assert f'value="{back}"' in page
 
-        # A page on another site is never the way back: the answer goes to the board.
+        # A page on another site is never the way back. This idea's own type is a tweet, which has no Ideas board,
+        # so the answer goes to the Tweets page.
         r = owner_client.post(_also_url(workspace, idea_id, "linkedin"), {"next": "https://example.com/"})
         assert r.status_code == 302
-        assert r["Location"] == reverse("composer:ideas_tweets", kwargs={"workspace_id": workspace.id})
+        assert r["Location"] == reverse("review:tweets", kwargs={"workspace_id": workspace.id})
         post = _written_post(api, owner_client, workspace, linkedin, idea_id)
         assert _column(idea_id) == "Written"
         # The tweet's card links the post, and the post's page links the tweet.
@@ -278,6 +280,46 @@ class TestAlsoWriteAs:
         for where in (html, _board(owner_client, workspace)):
             assert 'data-also-format="essay"' in where
             assert 'data-also-format="linkedin"' not in where and 'data-also-format="tweet"' not in where
+
+    def test_a_tweet_from_a_linkedin_idea_lands_on_the_tweets_page_and_links_the_ideas_own_board(
+        self, api, owner_client, workspace
+    ):
+        """Tweets have no Ideas board (18 December 2026). Tweet is still a format: the chat writes a LinkedIn idea as
+        a tweet, the idea keeps its place on the LinkedIn posts board, and the tweet's card links that board."""
+        idea_id = _ideas(api, "2026-12-07", [_weekly(1)])[0]["id"]
+        res = _chat_move(owner_client, api, workspace, idea_id, "write 1 as a tweet", ["tweet"])
+        assert [(o["format"], o["status"]) for o in res["outputs"]] == [("tweet", "queued")]
+        assert res["idea"]["pipeline"] == "linkedin" and _column(idea_id) == "Ideas"
+        job = _claim(api, kinds=["write"])
+        assert job["output"]["format"] == "tweet" and job["idea"]["id"] == idea_id
+        _write_tweet(api, job, written_from="research")
+
+        tweet = Tweet.objects.get(workspace=workspace)
+        assert IdeaOutput.objects.get(idea_id=idea_id, format="tweet").tweet_id == tweet.id
+        page = _tweets_page(owner_client, workspace)
+        assert f'id="tweet-{tweet.id}"' in page and "Two buyers took 39% of Nvidia" in page
+        board = reverse("composer:ideas_linkedin", kwargs={"workspace_id": workspace.id})
+        link = re.search(r'<a [^>]*data-tweet-idea href="([^"]+)">([^<]+)</a>', page)
+        assert link and link.group(1) == board and "Anthropic story 1" in link.group(2)
+        assert "/ideas/tweets/" not in page
+        # The link works: it opens the LinkedIn posts board, where the idea's card still is.
+        opened = owner_client.get(link.group(1))
+        assert opened.status_code == 200 and 'id="kanban-board"' in opened.content.decode()
+        assert "Anthropic story 1" in _board(owner_client, workspace, "linkedin")
+        # The card offers the idea's own type, and the chat says where the tweet is.
+        assert "Produce LinkedIn post" in page
+        assert WorkspaceChatMessage.objects.filter(
+            workspace=workspace, body__contains="is ready to review on the Tweets page"
+        ).exists()
+
+    def test_a_tweet_from_a_tweet_idea_names_the_idea_without_a_link(self, api, owner_client, workspace):
+        """An idea whose own type is a tweet shows on no board, so its tweet names the idea in plain text."""
+        idea_id = _ideas(api, "2026-12-08-am", [_daily(1)], "daily")[0]["id"]
+        _move(owner_client, workspace, idea_id, "Write these")
+        _write_tweet(api, _claim(api, kinds=["write"]), written_from="research")
+        page = _tweets_page(owner_client, workspace)
+        assert re.search(r"<span [^>]*data-tweet-idea>From the idea [^<]*Nvidia story 1[^<]*</span>", page)
+        assert not re.search(r"<a [^>]*data-tweet-idea", page) and "/ideas/tweets/" not in page
 
     def test_items_with_no_idea_behind_them_show_no_action(self, api, owner_client, workspace, linkedin):
         post = _submit(api, linkedin, source_id="old-post")
