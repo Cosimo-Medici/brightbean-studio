@@ -93,6 +93,7 @@
                 </figcaption>
             </figure>
             {% endif %}
+            {% include "review/partials/tweet_link.html" %}
             {% else %}
             <p class="tweet-read" data-tweet-read>{{ t.text }}</p>
             <div class="mt-3">
@@ -119,6 +120,7 @@
                 </figcaption>
             </figure>
             {% endif %}
+            {% if t.status != "discarded" %}{% include "review/partials/tweet_link.html" %}{% endif %}
             {% endif %}
         </section>
 

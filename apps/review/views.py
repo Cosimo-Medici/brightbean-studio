@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from urllib.parse import urlsplit
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -563,6 +564,28 @@ def _http_url(value) -> str:
     return value if value.startswith(("https://", "http://")) else ""
 
 
+def _tweet_link(tweet: Tweet, visual) -> dict | None:
+    """The article a tweet goes out with as a link: its address, with the headline, outlet, and preview photo the Mac read.
+
+    A link tweet has no picture. Its text ends with the article's address, and X draws the article's own card under it.
+    The Mac reads the photo and headline from the article's Open Graph tags. A page that refuses that read leaves no
+    photo, and the card shows the headline and the plain link. Only an https photo is shown.
+    """
+    if not isinstance(visual, dict) or visual.get("kind") != "link" or tweet.image:
+        return None
+    url = _http_url(visual.get("url"))
+    if not url or url not in (tweet.text or ""):
+        return None
+    image = str(visual.get("image_url") or "").strip()
+    return {
+        "url": url,
+        "host": urlsplit(url).hostname or "",
+        "title": str(visual.get("title") or "").strip(),
+        "outlet": str(visual.get("outlet") or "").strip(),
+        "image_url": image if image.startswith("https://") else "",
+    }
+
+
 def _tweet_output(tweet: Tweet):
     return IdeaOutput.objects.filter(tweet=tweet).select_related("idea").first()
 
@@ -592,6 +615,8 @@ def _tweet_view(tweet: Tweet) -> dict:
         "voice": c.get("voice") if isinstance(c.get("voice"), dict) else {},
         "visual": c.get("visual") if isinstance(c.get("visual"), dict) else {},
         "has_image": bool(tweet.image),
+        # The article preview of a tweet that goes out with its article's link and no picture.
+        "link": _tweet_link(tweet, c.get("visual")),
         "image_alt": str((c.get("visual") or {}).get("title") or (c.get("visual") or {}).get("quote") or "")
         if isinstance(c.get("visual"), dict)
         else "",

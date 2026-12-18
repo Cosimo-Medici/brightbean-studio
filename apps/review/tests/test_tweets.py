@@ -420,6 +420,113 @@ class TestPictureAndVoice:
         assert tweet.text == "Shorter." and not tweet.image
 
 
+ARTICLE = "https://www.example.com/news/kkr-buys-a-bank"
+LINK_TEXT = f"Nobody at KKR has read the lease.\n\n{ARTICLE}"
+
+
+def _link_context(**visual):
+    return {
+        **CONTEXT,
+        "source_url": ARTICLE,
+        "visual": {
+            "kind": "link",
+            "url": ARTICLE,
+            "title": "KKR buys a bank's old head office",
+            "outlet": "Reuters",
+            "image_url": "https://cdn.example.com/photo.jpg",
+            **visual,
+        },
+    }
+
+
+@pytest.mark.django_db
+class TestLinkTweets:
+    """A tweet that goes out with its article: the address on the last line, no picture, and X draws the card."""
+
+    def _card(self, owner_client, workspace, tweet_id) -> str:
+        url = reverse("review:tweet_card", kwargs={"workspace_id": workspace.id, "tweet_id": tweet_id})
+        return owner_client.get(url).content.decode()
+
+    def test_a_tweet_with_a_link_and_no_picture_is_accepted_and_shows_the_article_preview(
+        self, api, owner_client, workspace
+    ):
+        tweet_id = _send(api, [_row(1, text=LINK_TEXT, context=_link_context())])["tweets"][0]["id"]
+        tweet = Tweet.objects.get(id=tweet_id)
+        assert tweet.text == LINK_TEXT and not tweet.image
+        page = owner_client.get(reverse("review:tweets", kwargs={"workspace_id": workspace.id})).content.decode()
+        # The text he reads is the text that goes out, with the address on its last line.
+        assert f"Nobody at KKR has read the lease.\n\n{ARTICLE}</textarea>" in page
+        assert "data-link-preview" in page
+        assert '<img src="https://cdn.example.com/photo.jpg"' in page and 'referrerpolicy="no-referrer"' in page
+        assert "KKR buys a bank&#x27;s old head office" in page and "Reuters · www.example.com" in page
+        assert f'href="{ARTICLE}"' in page
+        assert "This tweet posts as text" in page and "This picture posts with the tweet." not in page
+        # The address counts as 23 characters: 33 for the remark, 2 for the blank line, 23 for the link.
+        assert "58 of 280 characters" in page
+
+    def test_an_article_that_refused_the_read_shows_the_headline_and_the_plain_link(self, api, owner_client, workspace):
+        rows = [
+            _row(1, text=LINK_TEXT, context=_link_context(image_url="")),
+            _row(2, text=LINK_TEXT, context=_link_context(image_url="http://insecure.example.com/p.jpg", title="")),
+        ]
+        first, second = (t["id"] for t in _send(api, rows)["tweets"])
+        card = self._card(owner_client, workspace, first)
+        assert "data-link-preview" in card and "data-link-image" not in card
+        assert "KKR buys a bank&#x27;s old head office" in card
+        assert f"data-link-address>{ARTICLE}</span>" in card and "so this shows the link alone" in card
+        bare = self._card(owner_client, workspace, second)
+        assert "data-link-image" not in bare and "data-link-title" not in bare
+        assert f"data-link-address>{ARTICLE}</span>" in bare
+
+    def test_the_preview_goes_when_he_takes_the_address_out_and_a_bad_address_is_never_a_link(
+        self, api, owner_client, workspace
+    ):
+        rows = [
+            _row(1, text=LINK_TEXT, context=_link_context()),
+            _row(2, text="No link here.", context=_link_context(url="javascript:alert(1)")),
+        ]
+        first, second = (t["id"] for t in _send(api, rows)["tweets"])
+        assert _act(owner_client, workspace, first, "save", text="Nobody at KKR has read the lease.").status_code == 200
+        assert "data-link-preview" not in self._card(owner_client, workspace, first)
+        bad = self._card(owner_client, workspace, second)
+        assert "data-link-preview" not in bad and "javascript:alert" not in bad
+
+    def test_the_x_api_posts_a_link_tweet_as_text_only(self, api, owner_client, workspace, x_account):
+        from apps.composer.models import PostMedia
+
+        tweet_id = _send(api, [_row(1, text=LINK_TEXT, context=_link_context())])["tweets"][0]["id"]
+        r = _act(owner_client, workspace, tweet_id, "approve")
+        assert r.status_code == 200, r.content
+        tweet = Tweet.objects.select_related("platform_post__post").get(id=tweet_id)
+        pp = tweet.platform_post
+        assert (tweet.status, pp.status, pp.post.caption) == ("posting", "scheduled", LINK_TEXT)
+        assert not PostMedia.objects.filter(post=pp.post).exists()
+        assert _claim(api) is None
+
+    def test_the_mac_gets_a_link_tweet_with_no_picture(self, api, owner_client, workspace):
+        tweet_id = _send(api, [_row(1, text=LINK_TEXT, context=_link_context())])["tweets"][0]["id"]
+        assert _act(owner_client, workspace, tweet_id, "approve").status_code == 200
+        job = _claim(api)["tweet"]
+        assert (job["id"], job["text"], job["image_base64"], job["has_picture"]) == (tweet_id, LINK_TEXT, "", False)
+
+    def test_a_rewrite_swaps_a_drawn_card_for_the_article_link(self, api, owner_client, workspace):
+        old = {**CONTEXT, "visual": {"kind": "excerpt", "quote": "included $16.8 billion"}}
+        tweet_id = _send(api, [_row(1, context=old, image_base64=PNG_B64)])["tweets"][0]["id"]
+        assert "This picture posts with the tweet." in self._card(owner_client, workspace, tweet_id)
+        assert _act(owner_client, workspace, tweet_id, "change", body="Shorter.").status_code == 200
+        job = _claim(api)
+        done = _post_json(
+            api,
+            f"/api/v1/review/tweets/{tweet_id}/rewritten",
+            {"claim_token": job["claim_token"], "text": LINK_TEXT, "context": _link_context(), "image_base64": None},
+        )
+        assert done.status_code == 200, done.content
+        tweet = Tweet.objects.get(id=tweet_id)
+        assert tweet.text == LINK_TEXT and not tweet.image
+        card = self._card(owner_client, workspace, tweet_id)
+        assert "data-link-preview" in card and "This picture posts with the tweet." not in card
+
+
 @pytest.mark.django_db
 def test_the_page_script_passes_the_production_script_policy(api, owner_client, workspace):
     """The hosted hub blocks an inline script with no nonce and every inline handler."""

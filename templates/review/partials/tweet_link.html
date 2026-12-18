@@ -1,0 +1,14 @@
+{% comment %}The article a link tweet goes out with: its preview photo and headline, read from the article's page, or the plain link when the page refused the read.{% endcomment %}
+{% if link %}
+<figure class="tweet-link" data-link-preview>
+    <a class="tweet-link-card" href="{{ link.url }}" target="_blank" rel="noopener noreferrer">
+        {% if link.image_url %}<img src="{{ link.image_url }}" alt="" loading="lazy" referrerpolicy="no-referrer" data-link-image>{% endif %}
+        <span class="tweet-link-words">
+            {% if link.title %}<span class="tweet-link-title" data-link-title>{{ link.title }}</span>{% endif %}
+            <span class="tweet-link-source">{% if link.outlet %}{{ link.outlet }} · {% endif %}{{ link.host }}</span>
+            <span class="tweet-link-address" data-link-address>{{ link.url }}</span>
+        </span>
+    </a>
+    <figcaption>This tweet posts as text, with the article's address on its last line and no picture. X shows the article's own photo and headline under it.{% if not link.image_url %} The article's page gave no preview photo here, so this shows the link alone.{% endif %}</figcaption>
+</figure>
+{% endif %}

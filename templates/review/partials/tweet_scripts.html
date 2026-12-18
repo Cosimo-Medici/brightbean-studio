@@ -33,6 +33,10 @@
         document.addEventListener('submit', function (e) { if (e.target.matches('[data-tweet-form]')) e.preventDefault(); });
         document.addEventListener('input', function (e) { if (e.target.matches('[data-tweet-text]')) count(e.target); });
         document.body.addEventListener('htmx:afterSwap', function () { document.querySelectorAll('[data-tweet-text]').forEach(count); });
+        // An article photo that its outlet refuses to serve here is taken out, and the card keeps the headline and the link.
+        function dropBroken(img) { if (img.matches && img.matches('[data-link-image]')) img.remove(); }
+        document.addEventListener('error', function (e) { if (e.target) dropBroken(e.target); }, true);
+        document.querySelectorAll('[data-link-image]').forEach(function (img) { if (img.complete && img.naturalWidth === 0) dropBroken(img); });
         var all = function () { document.querySelectorAll('[data-tweet-text]').forEach(count); };
         all();
         // The page's font loads after the first count and changes where lines wrap, so the boxes are sized again.
