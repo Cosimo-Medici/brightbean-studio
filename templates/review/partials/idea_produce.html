@@ -1,6 +1,6 @@
 {% comment %}"Also produce": a row of its own with a small label and one button for each type of this idea not yet produced, such as
 "Produce tweet". Place it below the Discard and Schedule row. A press starts writing at once, and the card appears on that
-type's Ideas board. `related` comes from apps/review/ideas.py related_view. `back` is the page to return to.{% endcomment %}
+type's Ideas board. A tweet has no Ideas board: it arrives on the Tweets page. `related` comes from apps/review/ideas.py related_view. `back` is the page to return to.{% endcomment %}
 {% if related.also_open and can_review %}
 <div class="idea-produce-row mt-3 flex flex-col gap-1" data-produce-row>
     <span class="text-[11px] font-semibold uppercase tracking-wide text-stone-500">Also produce</span>

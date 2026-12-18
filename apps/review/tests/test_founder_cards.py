@@ -16,7 +16,7 @@ from django.utils import timezone
 from apps.composer.models import Idea
 from apps.review import founder_cards, ideas, jobs
 from apps.review.founder_prompts import PROMPTS
-from apps.review.models import FounderAnswer, FounderQuestion, IdeaOutput, ReviewIdea, WorkspaceChatRequest
+from apps.review.models import FounderAnswer, FounderQuestion, IdeaOutput, ReviewIdea, Tweet, WorkspaceChatRequest
 
 from .test_founder_thoughts import _client_for, _write_tweet_for
 from .test_review import (  # noqa: F401 - pytest fixtures are found by name
@@ -293,6 +293,41 @@ class TestAnAnswer:
         )
         assert again.status_code == 200
         assert ReviewIdea.objects.filter(source_id=f"answer:{answer.id}").count() == 1
+
+    def test_a_tweet_finished_after_its_answers_idea_was_discarded_is_not_added(self, api, owner_client, workspace):
+        """An answer written as a tweet is the one idea whose own type is a tweet. It shows on no Ideas board, so
+        the chat is where it is discarded."""
+        from .test_idea_formats import _chat_move
+
+        _, answer = _answered(owner_client, workspace)
+        assert _place(api, _claim(api)).status_code == 200
+        answer.refresh_from_db()
+        assert ReviewIdea.objects.get(idea=answer.idea).pipeline == "tweet"
+        job = _post_json(api, "/api/v1/review/jobs/claim", {"kinds": ["write"]}).json()["job"]
+        _chat_move(owner_client, api, workspace, answer.idea_id, "discard the printer answer", column="Discarded")
+        r = _post_json(
+            api,
+            f"/api/v1/review/outputs/{job['output']['id']}/tweet",
+            {
+                "claim_token": job["output"]["claim_token"],
+                "tweet": {"text": "The printer caught fire.", "max_chars": 280},
+            },
+        )
+        assert r.status_code == 409 and "discarded" in r.content.decode()
+        assert not Tweet.objects.filter(workspace=workspace).exists()
+
+    def test_a_tweet_answers_card_names_its_idea_without_a_link(self, api, owner_client, workspace):
+        """An idea whose own type is a tweet shows on no Ideas board, so its tweet names the idea in plain text."""
+        import re
+
+        _answered(owner_client, workspace)
+        assert _place(api, _claim(api)).status_code == 200
+        _write_tweet_for(api, _post_json(api, "/api/v1/review/jobs/claim", {"kinds": ["write"]}).json()["job"])
+        page = owner_client.get(reverse("review:tweets", kwargs={"workspace_id": workspace.id})).content.decode()
+        assert re.search(
+            r"<span [^>]*data-tweet-idea>From the idea [^<]*The printer that caught fire[^<]*</span>", page
+        )
+        assert not re.search(r"<a [^>]*data-tweet-idea", page) and "/ideas/tweets/" not in page
 
     def test_a_tweet_answer_reaches_review_and_waits_for_schedule(self, api, owner_client, workspace):
         _, answer = _answered(owner_client, workspace)

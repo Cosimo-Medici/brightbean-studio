@@ -156,7 +156,7 @@ class TestThePipeline:
         assert rows[0]["pipeline"] == "thought" and rows[0]["origin"] == "daily"
         assert rows[0]["columns"] == {"thought": "Ideas"}
         assert "Nvidia story 1" in _board(owner_client, workspace, "thought")
-        for other in ("linkedin", "tweet", "essay"):
+        for other in ("linkedin", "essay"):
             assert "Nvidia story 1" not in _board(owner_client, workspace, other)
         # The origin rules stay the same: a weekly thought reads as the Sunday research.
         weekly = _ideas(api, "2026-12-07", [_weekly(1, pipeline="thought")])[0]
@@ -165,9 +165,9 @@ class TestThePipeline:
         assert page.status_code == 200 and "Sunday research" in page.content.decode()
 
     def test_the_digest_names_the_type_and_the_three_pieces(self, api, workspace):
-        _ideas(api, "2026-12-14-am", [_daily(1, pipeline="thought"), _daily(2, pipeline="tweet")], "daily")
+        _ideas(api, "2026-12-14-am", [_daily(1, pipeline="thought"), _daily(2, pipeline="linkedin")], "daily")
         digest = WorkspaceChatMessage.objects.filter(workspace=workspace, role="agent").latest("created_at").body
-        assert "Nvidia story 1 (Founder Thought)" in digest and "Nvidia story 2 (Tweet)" in digest
+        assert "Nvidia story 1 (Founder Thought)" in digest and "Nvidia story 2 (LinkedIn post)" in digest
         assert 'A Founder Thought writes a LinkedIn post, a tweet, and a video script together, so "write 2"' in digest
 
     def test_the_founder_thoughts_digest_names_the_week_and_the_board_not_the_batch_label(self, api, workspace):
@@ -223,10 +223,10 @@ class TestThePipeline:
         # The Type select moves an idea with no work between a thought and any other type.
         edit = reverse("composer:idea_edit", kwargs={"workspace_id": workspace.id, "idea_id": idea.id})
         assert (
-            owner_client.post(edit, {"title": "My own thought", "type": "tweet"}, HTTP_HX_REQUEST="true").status_code
+            owner_client.post(edit, {"title": "My own thought", "type": "essay"}, HTTP_HX_REQUEST="true").status_code
             == 204
         )
-        assert ideas.pipeline_of(_fresh(idea.id)) == "tweet"
+        assert ideas.pipeline_of(_fresh(idea.id)) == "essay"
         assert (
             owner_client.post(edit, {"title": "My own thought", "type": "thought"}, HTTP_HX_REQUEST="true").status_code
             == 204

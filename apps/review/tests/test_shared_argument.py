@@ -33,6 +33,7 @@ from .test_idea_formats import (
     _daily,
     _ideas,
     _move,
+    _tweet_pick,
     _tweet_row,
     _weekly,
 )
@@ -130,8 +131,7 @@ class TestOneArgumentForEveryFormat:
         assert IdeaOutput.objects.get(id=job["output"]["id"]).written_from is None
 
     def test_a_one_format_pick_is_not_written_from_the_shared_argument(self, api, owner_client, workspace):
-        idea_id = _ideas(api, "2026-12-08-am", [_daily(1)], "daily")[0]["id"]
-        _move(owner_client, workspace, idea_id, "Write these")
+        idea_id = _tweet_pick(api, owner_client, workspace)
         job = _claim(api, kinds=["write"], shared_argument=True)
         assert job["output"]["uses_argument"] is False
         _write_tweet(api, job, written_from="research")
@@ -198,12 +198,14 @@ class TestTheGateFailsEveryFormat:
 
 @pytest.mark.django_db
 class TestAlsoWriteAs:
-    def test_the_written_card_offers_the_formats_not_yet_written_with_the_essay(self, api, owner_client, workspace):
-        idea_id = _ideas(api, "2026-12-08-am", [_daily(1)], "daily")[0]["id"]
-        _move(owner_client, workspace, idea_id, "Write these")
+    def test_a_written_tweets_card_offers_the_formats_not_yet_written_with_the_essay(
+        self, api, owner_client, workspace
+    ):
+        idea_id = _tweet_pick(api, owner_client, workspace)
         _write_tweet(api, _claim(api, kinds=["write"]), written_from="research")
-        assert _column(idea_id) == "Written"
-        html = _board(owner_client, workspace)
+        # The idea's own type, a LinkedIn post, isn't written: its card is still in Ideas on its own board.
+        assert _column(idea_id) == "Ideas"
+        html = _tweets_page(owner_client, workspace)
         assert "Produce LinkedIn post" in html and 'data-also-format="linkedin"' in html
         assert 'data-also-format="tweet"' not in html and "Produce tweet" not in html
         assert 'data-also-format="essay"' in html and "Also write as" not in html
@@ -215,12 +217,12 @@ class TestAlsoWriteAs:
         out = IdeaOutput.objects.get(idea_id=idea_id, format="linkedin")
         assert (out.status, out.uses_argument) == ("queued", True)
         assert out.request_id and WorkspaceChatRequest.objects.get(id=out.request_id).idea_id == out.idea_id
-        # The tweet stays Written on its own board, and the post is being written on its board.
-        assert _column(idea_id) == "Written"
-        assert ideas.payload(Idea.objects.prefetch_related("outputs", "essays__piece_jobs").get(id=idea_id))[
-            "columns"
-        ] == {"tweet": "Written", "linkedin": "Write these"}
-        assert ReviewIdea.objects.get(idea_id=idea_id).pipeline == "tweet"
+        # The tweet stays written, and the idea's card moves to Write these on its own board for the post.
+        assert _column(idea_id) == "Write these"
+        payload = ideas.payload(Idea.objects.prefetch_related("outputs", "essays__piece_jobs").get(id=idea_id))
+        assert payload["columns"] == {"linkedin": "Write these"}
+        assert {o["format"]: o["status"] for o in payload["outputs"]} == {"tweet": "written", "linkedin": "queued"}
+        assert ReviewIdea.objects.get(idea_id=idea_id).pipeline == "linkedin"
         # A second press is refused: the post is being written.
         again = owner_client.post(_also_url(workspace, idea_id, "linkedin"), HTTP_HX_REQUEST="true")
         assert again.status_code == 409
@@ -254,8 +256,7 @@ class TestAlsoWriteAs:
         assert _column(idea_id) == "Written"
 
     def test_a_tweets_card_offers_a_post_and_the_two_link_to_each_other(self, api, owner_client, workspace, linkedin):
-        idea_id = _ideas(api, "2026-12-08-am", [_daily(1)], "daily")[0]["id"]
-        _move(owner_client, workspace, idea_id, "Write these")
+        idea_id = _tweet_pick(api, owner_client, workspace)
         _write_tweet(api, _claim(api, kinds=["write"]), written_from="research")
         tweet = Tweet.objects.get(workspace=workspace)
         page = _tweets_page(owner_client, workspace)
@@ -263,11 +264,10 @@ class TestAlsoWriteAs:
         back = reverse("review:tweets", kwargs={"workspace_id": workspace.id}) + f"#tweet-{tweet.id}"
         assert f'value="{back}"' in page
 
-        # A page on another site is never the way back. This idea's own type is a tweet, which has no Ideas board,
-        # so the answer goes to the Tweets page.
+        # A page on another site is never the way back: the answer goes to the idea's own board.
         r = owner_client.post(_also_url(workspace, idea_id, "linkedin"), {"next": "https://example.com/"})
         assert r.status_code == 302
-        assert r["Location"] == reverse("review:tweets", kwargs={"workspace_id": workspace.id})
+        assert r["Location"] == reverse("composer:ideas_linkedin", kwargs={"workspace_id": workspace.id})
         post = _written_post(api, owner_client, workspace, linkedin, idea_id)
         assert _column(idea_id) == "Written"
         # The tweet's card links the post, and the post's page links the tweet.
@@ -311,15 +311,6 @@ class TestAlsoWriteAs:
         assert WorkspaceChatMessage.objects.filter(
             workspace=workspace, body__contains="is ready to review on the Tweets page"
         ).exists()
-
-    def test_a_tweet_from_a_tweet_idea_names_the_idea_without_a_link(self, api, owner_client, workspace):
-        """An idea whose own type is a tweet shows on no board, so its tweet names the idea in plain text."""
-        idea_id = _ideas(api, "2026-12-08-am", [_daily(1)], "daily")[0]["id"]
-        _move(owner_client, workspace, idea_id, "Write these")
-        _write_tweet(api, _claim(api, kinds=["write"]), written_from="research")
-        page = _tweets_page(owner_client, workspace)
-        assert re.search(r"<span [^>]*data-tweet-idea>From the idea [^<]*Nvidia story 1[^<]*</span>", page)
-        assert not re.search(r"<a [^>]*data-tweet-idea", page) and "/ideas/tweets/" not in page
 
     def test_items_with_no_idea_behind_them_show_no_action(self, api, owner_client, workspace, linkedin):
         post = _submit(api, linkedin, source_id="old-post")
@@ -392,9 +383,9 @@ class TestTheChat:
         assert [o["format"] for o in essay.json()["outputs"] if o["status"] == "queued"] == ["essay", "tweet"]
 
     def test_the_calendar_numbers_the_tweets_so_tweet_3_names_one(self, api, owner_client, workspace):
-        rows = _ideas(api, "2026-12-08-am", [_daily(n) for n in (1, 2, 3)], "daily")
+        rows = _ideas(api, "2026-12-08", [_daily(n) for n in (1, 2, 3)], "daily")
         for row in rows:
-            _move(owner_client, workspace, row["id"], "Write these")
+            _chat_move(owner_client, api, workspace, row["id"], "write these three as tweets only", ["tweet"])
         for _ in rows:
             _write_tweet(api, _claim(api, kinds=["write"]))
         cal = api.get("/api/v1/review/chat/calendar")

@@ -8,9 +8,12 @@ put it in, until it has work.
 Tweets have no Ideas board (18 December 2026). The daily tweet writer sends finished tweets straight to the Tweets
 page, so the board held nothing to pick, and its old address opens the Tweets page. Tweet is still a format: an idea
 on another board is written as a tweet from the chat or with "Also produce", an essay gets its introduction tweet,
-and each written tweet arrives on the Tweets page with a link to its idea's home board. An idea whose home is
-``tweet`` (an older daily idea, or a founder answer written as a tweet) stays in the database and in the research
-listing, and shows on no board; its work is tracked here in the same columns.
+and each written tweet arrives on the Tweets page with a link to its idea's home board. Research
+puts no tweet idea on the hub (``submit_batch`` refuses one), and the editor's Type select offers no Tweet. One
+live path makes an idea whose home is ``tweet``: an answer on the Questions page that suits a tweet
+(``founder_cards.placed``). It shows on no board. The Questions page shows its tweet's progress, and the tweet
+arrives on the Tweets page. The daily tweet ideas from before 17 December 2026 also keep ``tweet`` as their home.
+They stay in the research listing while it lists them, so research doesn't return those stories.
 
 This module gives five columns a job:
 
@@ -135,8 +138,8 @@ CLEAR_AFTER_DAYS = 5
 CLEARED_RESEARCH_DAYS = 30
 # The column name a cleared idea has in the research listing.
 CLEARED = "Cleared"
-# What each research run suggests when it sends no formats, as an older Mac does.
-DEFAULT_SUGGESTION = {"weekly": [LINKEDIN], "daily": [TWEET]}
+# The format of an idea whose research names none: a LinkedIn post.
+DEFAULT_SUGGESTION = [LINKEDIN]
 MAX_FORMATS_REASON = 500
 WRITE_CLAIM_SECONDS = 60 * 60
 MAX_WRITE_CLAIM_SECONDS = 4 * 60 * 60
@@ -203,19 +206,19 @@ def origin_of(row: ReviewIdea | None) -> str:
 
 
 def suggested_of(row: ReviewIdea | None) -> list[str]:
-    """The research's suggestion. A row from before the formats suggests its origin's default."""
+    """The research's suggestion. A row from before the formats suggests a LinkedIn post."""
     if row is None:
         return []
     if row.suggested_formats is None:
-        return list(DEFAULT_SUGGESTION.get(origin_of(row), [LINKEDIN]))
+        return list(DEFAULT_SUGGESTION)
     return [f for f in FORMATS if f in row.suggested_formats]
 
 
 PIPELINES = (THOUGHT, *FORMATS)
 # The pipelines with an Ideas board. Tweets have none (18 December 2026): a tweet is reviewed on the Tweets page.
 BOARD_PIPELINES = (THOUGHT, ESSAY, LINKEDIN)
-# Each type in words: "It's on the LinkedIn posts Ideas board". "Tweets" names the Tweets page and the type in reports.
-PIPELINE_BOARD_WORDS = {THOUGHT: "Founder Thoughts", ESSAY: "Essays", LINKEDIN: "LinkedIn posts", TWEET: "Tweets"}
+# Each board in words: "It's on the LinkedIn posts Ideas board".
+PIPELINE_BOARD_WORDS = {THOUGHT: "Founder Thoughts", ESSAY: "Essays", LINKEDIN: "LinkedIn posts"}
 PIPELINE_LABELS = {THOUGHT: "Founder Thought", ESSAY: "Essay", LINKEDIN: "LinkedIn post", TWEET: "Tweet"}
 # The board that holds each pipeline's ideas, in words ("the LinkedIn posts board").
 SOURCE_WORDS = {
@@ -230,12 +233,11 @@ FORMAT_OF_PIECE = {"post": LINKEDIN, "tweet": TWEET}
 
 
 def default_pipeline(row: ReviewIdea | None) -> str:
-    """The home pipeline of an idea that has none saved. The same rule backfills the column.
+    """The home pipeline of an idea that has none saved: a card the owner typed, or a row from before EXE-328.
 
     * An idea the owner typed (no row) is a LinkedIn post.
     * The owner's selection decides when it has Essay, or exactly one format.
-    * Otherwise the research's only suggested format, or its origin's default:
-      the Sunday research is LinkedIn, the daily research is a tweet.
+    * Otherwise the research's only suggested format, or a LinkedIn post.
     """
     if row is None:
         return LINKEDIN
@@ -247,7 +249,7 @@ def default_pipeline(row: ReviewIdea | None) -> str:
     suggested = suggested_of(row)
     if len(suggested) == 1:
         return suggested[0]
-    return DEFAULT_SUGGESTION.get(origin_of(row), [LINKEDIN])[0]
+    return DEFAULT_SUGGESTION[0]
 
 
 def pipeline_of(idea) -> str:
@@ -259,9 +261,10 @@ def pipeline_of(idea) -> str:
 
 
 def clean_pipeline(value, where: str = "The pipeline") -> str:
+    """A type with an Ideas board: what research can name for an idea, and what the editor's Type select offers."""
     value = str(value or "").strip()
-    if value not in PIPELINES:
-        raise ReviewError(f"{where} must be one of: {', '.join(PIPELINES)}.")
+    if value not in BOARD_PIPELINES:
+        raise ReviewError(f"{where} must be one of: {', '.join(BOARD_PIPELINES)}.")
     return value
 
 
@@ -290,7 +293,7 @@ def ensure_row(idea, pipeline: str | None = None) -> ReviewIdea:
 
 
 def set_pipeline(idea, pipeline) -> ReviewIdea:
-    """Move an idea that has no work yet to another pipeline: the editor's Type select."""
+    """Move an idea that has no work yet to another type that has an Ideas board: the editor's Type select."""
     pipeline = clean_pipeline(pipeline, "The type")
     idea = Idea.objects.prefetch_related("outputs", "essays__piece_jobs").select_related("review_idea").get(id=idea.id)
     if pipeline_of(idea) == pipeline:
@@ -533,7 +536,9 @@ def card_text(topic: dict) -> str:
         ]
         return "\n\n".join(line for line in lines if line)
     if topic.get("pipeline") == THOUGHT:
-        story = topic.get("story") or {}
+        # The story of a Founder Thought is a record: its setup, detail, payoff, and so on. Research that sends
+        # anything else, such as one line of text, gets the card of an idea with no story record.
+        story = topic.get("story") if isinstance(topic.get("story"), dict) else {}
         lines = [
             _line("The story", story.get("setup") or topic.get("surprise")),
             _line("The detail", story.get("detail")),
@@ -908,35 +913,28 @@ def restore_cleared(workspace, idea_ids=None, *, day: dt.date | None = None) -> 
 
 
 def _batch_label(batch: str) -> str:
-    """A daily batch in words. Since EXE-330 a batch is the day, with ``-tweets`` or ``-thoughts`` for those
-    pipelines: "the research on 17 December". An older batch such as 2026-12-08-am is "the morning research on 8
-    December"."""
-    match = re.fullmatch(r"(\d{4}-\d{2}-\d{2})(?:-(am|pm|tweets|thoughts))?", batch or "")
+    """A daily batch in words. Since EXE-330 a batch is the day, with ``-thoughts`` for the Founder Thoughts
+    research: "the research on 17 December"."""
+    match = re.fullmatch(r"(\d{4}-\d{2}-\d{2})(?:-thoughts)?", batch or "")
     if not match:
         return "the daily research"
     try:
         day = dt.date.fromisoformat(match.group(1))
     except ValueError:
         return "the daily research"
-    half = {"am": "morning ", "pm": "afternoon "}.get(match.group(2) or "", "")
-    return f"the {half}research on {day_label(day)}"
+    return f"the research on {day_label(day)}"
 
 
 def digest(batch: str, rows: list[Idea], origin: str = "weekly") -> str:
     """The chat message that lists a new batch, numbered, so the owner can pick by number.
 
-    Each idea names its type. The Sunday message gives each idea's take and the
-    last day it is current. A daily message is one line per idea. A tweet idea
-    has no Ideas board, so a batch that holds one says to pick it in the chat
-    and never names a board for it.
+    Each idea names its type and is on that type's Ideas board. The Sunday
+    message gives each idea's take and the last day it is current. A daily
+    message is one line per idea.
     """
 
     def type_of(idea) -> str:
         return PIPELINE_LABELS[pipeline_of(idea)]
-
-    on_boards = [i for i in rows if pipeline_of(i) in BOARD_PIPELINES]
-    off_boards = len(on_boards) < len(rows)
-    no_board = " A tweet idea has no Ideas board, so pick it here." if off_boards else ""
 
     thoughts = any(pipeline_of(i) == THOUGHT for i in rows)
     thought_line = (
@@ -945,16 +943,14 @@ def digest(batch: str, rows: list[Idea], origin: str = "weekly") -> str:
         else ""
     )
     if origin == "daily":
-        count = f"{len(rows)} {'idea' if len(rows) == 1 else 'ideas'} from {_batch_label(batch)}"
-        place = (
-            f", at the top of {'its' if len(rows) == 1 else 'their'} Ideas {'board' if len(rows) == 1 else 'boards'}"
-        )
-        lines = [f"{count}{'' if off_boards else place}:"]
+        lines = [
+            f"{len(rows)} {'idea' if len(rows) == 1 else 'ideas'} from {_batch_label(batch)}, at the top of "
+            f"{'its' if len(rows) == 1 else 'their'} Ideas {'board' if len(rows) == 1 else 'boards'}:"
+        ]
         for n, idea in enumerate(rows, start=1):
             lines.append(f"{n}. {idea.title} ({type_of(idea)})")
-        drag = ", or drag the card to Write these on its board" if on_boards else ""
         lines.append(
-            f'Tell me which to write, for example "write 2"{drag}.{no_board} '
+            'Tell me which to write, for example "write 2", or drag the card to Write these on its board. '
             'Name other types to write them too, for example "write 2 as a tweet and a post".' + thought_line
         )
         return "\n".join(lines)
@@ -965,11 +961,7 @@ def digest(batch: str, rows: list[Idea], origin: str = "weekly") -> str:
             f"{'is' if len(rows) == 1 else 'are'} at the top of the Founder Thoughts board."
         )
     else:
-        head = (
-            f"{len(rows)} ideas for the week of {batch} are ready."
-            if off_boards
-            else f"{len(rows)} ideas for the week of {batch} are at the top of their Ideas boards."
-        )
+        head = f"{len(rows)} ideas for the week of {batch} are at the top of their Ideas boards."
     lines = [head]
     for n, idea in enumerate(rows, start=1):
         row = idea.review_idea
@@ -981,16 +973,16 @@ def digest(batch: str, rows: list[Idea], origin: str = "weekly") -> str:
         )
     lines.append(
         'Tell me which to write, for example "write 1, 4, and 7", or drag those cards to Write these on their '
-        f"boards.{no_board} Each pick writes the idea's own type. Name other types to write them too, for example "
-        '"write 3 as a tweet and a post". The others stay in Ideas until you write or discard them.' + thought_line
+        "boards. Each pick writes the idea's own type. Name other types to write them too, for example \"write 3 as "
+        'a tweet and a post". The others stay in Ideas until you write or discard them.' + thought_line
     )
     return "\n\n".join(lines)
 
 
 def _suggestion(topic: dict, origin: str, n: int) -> tuple[list[str], str | None]:
-    """The research's suggested formats and its reason. An older Mac sends none: its origin's default."""
+    """The research's suggested formats and its reason. Research that sends none suggests a LinkedIn post."""
     if topic.get("suggested_formats") is None:
-        return list(DEFAULT_SUGGESTION[origin]), None
+        return list(DEFAULT_SUGGESTION), None
     suggested = clean_formats(topic.get("suggested_formats"), f"Idea {n}'s suggested formats")
     reason = " ".join(str(topic.get("formats_reason") or "").split())[:MAX_FORMATS_REASON]
     return suggested, reason or None
@@ -1002,10 +994,12 @@ def submit_batch(workspace, batch: str, topics: list[dict], *, origin: str = "we
     *origin* is ``daily`` for the daily 10:00 a.m. research (EXE-330), whose batch is the day, and ``weekly`` for the
     retired Sunday research. A repeat submit of the same batch updates the cards that
     are still in **Ideas** and leaves alone any card the owner already moved. The
-    idea's pipeline is the one the research names in ``pipeline``. Without it, as
-    from an older Mac, it is the only suggested format, or the origin's default
-    (weekly is LinkedIn, daily is a tweet). A repeat submit keeps a pipeline the
-    owner changed, unless the research names one.
+    idea's pipeline is the one the research names in ``pipeline``, which must be
+    a type with an Ideas board. Without it, the pipeline is the only suggested
+    format when that format has a board, or a LinkedIn post. Research puts no
+    tweet idea on the hub: a tweet has no Ideas board, so nothing could show the
+    card. A repeat submit keeps a pipeline the owner changed, unless the
+    research names one.
     """
     batch = (batch or "").strip()
     origin = (origin or "weekly").strip()
@@ -1039,7 +1033,8 @@ def submit_batch(workspace, batch: str, topics: list[dict], *, origin: str = "we
             title = " ".join(str(topic["headline"]).split())[:255]
             suggested, reason = suggestions[n - 1]
             named_pipeline = pipelines[n - 1]
-            home = named_pipeline or (suggested[0] if len(suggested) == 1 else DEFAULT_SUGGESTION[origin][0])
+            only = suggested[0] if len(suggested) == 1 and suggested[0] in BOARD_PIPELINES else DEFAULT_SUGGESTION[0]
+            home = named_pipeline or only
             topic = {**topic, "origin": origin, "suggested_formats": suggested, "formats_reason": reason or ""}
             row = ReviewIdea.objects.select_related("idea").filter(workspace=workspace, source_id=source_id).first()
             if row is None:
@@ -1834,7 +1829,12 @@ def produce(idea, fmt: str, user, page_path: str = "", *, announce: bool = True)
             IdeaOutput.objects.create(
                 workspace_id=idea.workspace_id, idea=idea, format=LINKEDIN, post_id=idea.post_id, status=OUT.WRITTEN
             )
-    return start_writing(idea, user, page_path, announce=announce, shared=True, only=[fmt], formats=[fmt])
+    started = start_writing(idea, user, page_path, announce=announce, shared=True, only=[fmt], formats=[fmt])
+    if fmt == pipeline_of(idea):
+        # The idea's own type, produced from a tweet that was written first: the card was still in Ideas on its
+        # own board, and now moves to the column of the work.
+        settle(idea, force=True)
+    return started
 
 
 def idea_of_post(post) -> Idea | None:
@@ -2008,8 +2008,9 @@ def payload(idea) -> dict:
         if pipeline_of(idea) == THOUGHT
         else [f for f in FORMATS if f == pipeline_of(idea) or any(o.format == f for o in idea.outputs.all())],
         "outputs": [output_payload(o) for o in _outputs(idea)],
-        # The column the idea shows in on each type's board (EXE-328). A type with no card is left out.
-        "columns": {f: c for f in PIPELINES if (c := board_column(idea, f)) is not None},
+        # The column the idea shows in on each Ideas board (EXE-328). A board with no card is left out. A tweet has
+        # no board: ``outputs`` gives its state.
+        "columns": {f: c for f in BOARD_PIPELINES if (c := board_column(idea, f)) is not None},
         # The idea's shared research and argument on the Mac, as the Mac last reported it (phase 6).
         "topic_folder": (row.topic_folder or None) if row else None,
         "argument_status": (row.argument_status or None) if row else None,
@@ -2116,14 +2117,22 @@ def card_view(idea, pipeline: str | None = None) -> dict:
 
     A card on a board that isn't the idea's home says where it comes from, for
     example "From the essay". It shows only this board's type: its output line,
-    its status, its Try again, and its link.
+    its status, its Try again, and its link. A tweet has no Ideas board, so the
+    card on the idea's home board also shows the tweet written from it: its
+    status, its Try again, and its link to the Tweets page.
     """
     row = _row(idea)
     pipeline = pipeline or pipeline_of(idea)
     home = pipeline_of(idea)
     column = board_column(idea, pipeline) or column_of(idea)
     outputs = []
-    found = [o for o in _outputs(idea) if o.format == pipeline or (pipeline == THOUGHT and o.format in THOUGHT_FORMATS)]
+    found = [
+        o
+        for o in _outputs(idea)
+        if o.format == pipeline
+        or (pipeline == THOUGHT and o.format in THOUGHT_FORMATS)
+        or (pipeline == home and o.format == TWEET)
+    ]
     if pipeline == THOUGHT and idea.post_id and not any(o.format == LINKEDIN for o in found):
         found = [IdeaOutput(idea=idea, format=LINKEDIN, post_id=idea.post_id, status=OUT.WRITTEN), *found]
     if not found and pipeline == LINKEDIN and idea.post_id:

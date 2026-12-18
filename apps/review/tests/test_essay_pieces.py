@@ -61,11 +61,8 @@ class TestTheEssayArrivesWithAPieceMissing:
         row = page.split("data-intro-missing")[1].split("</li>")[0]
         assert "Tweet:" in row and f"not written. {REASON}" in row and "data-piece-retry" in row
         assert "Open the LinkedIn post" in page
-        # The tweet board shows the same line with Try again, and says the idea comes from the essay.
-        board = html_lib.unescape(_board(owner_client, workspace, "tweet"))
-        assert "From the essay" in board
-        card = board.split('data-format="tweet"')[1].split("</li>")[0]
-        assert "Tweet:" in card and f"Not written: {REASON}" in card and "data-piece-retry" in card
+        # Tweets have no Ideas board, so no board shows the missing tweet: the essay's page is where it is tried again.
+        assert 'data-format="tweet"' not in _board(owner_client, workspace)
         # The chat's essay list names the missing piece.
         listed = api.get("/api/v1/review/essays").json()["essays"]
         assert [e["missing_pieces"] for e in listed if e["id"] == str(essay.id)] == [{"tweet": REASON}]

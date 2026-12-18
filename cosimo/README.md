@@ -261,6 +261,13 @@ that unschedule needs the hub's update.
 
 ## One ideas queue for every format — EXE-282 phase 5, 8 December 2026
 
+This section records the hub as of 8 December 2026. Since then each type has
+its own Ideas board (EXE-328, 16 December), one daily 10:00 a.m. research
+replaced the Sunday, 10:00 a.m., and 2:30 p.m. runs (EXE-330), the format
+toggles on a card are gone, and tweets have no Ideas board (18 December; see
+"Tweets have no Ideas board" below). The jobs, routes, and records described
+here are unchanged.
+
 The Sunday research and the 10:00 a.m. and 2:30 p.m. research send their ideas
 to the same **Ideas** column. Each idea stores one research record
 (`ReviewIdea.research`) with its `origin` (`weekly` or `daily`), the formats the
@@ -684,14 +691,45 @@ page, so the Tweets Ideas board held nothing to pick.
   that names only a tweet leaves the idea's card where it is on its own board.
 - **The idea link.** A tweet's card links the home board of its idea. When the
   idea's own type is a tweet, the card names the idea without a link.
+- **The tweet on the idea's card.** The card on the idea's own board shows the
+  tweet written from it: queued, being written, written with "Open the tweet",
+  or not written with the reason and **Try again**. No other page offered
+  Try again for a tweet named in the chat after the board went.
 - **Records.** No idea or tweet is deleted and there is no migration. An idea
   whose type is `tweet` stays in the database and in `GET /ideas`, so research
   doesn't return it again. It shows on no board, and the daily clearing treats
-  it like any other idea. The editor's Type select no longer offers Tweet.
-- **Code.** `BOARD_PIPELINES`, `board_url`, `_adopt_home`, `move`, and `digest`
-  in `apps/review/ideas.py`; `tweets_ideas_gone` in `apps/composer/views.py`.
+  it like any other idea.
+- **No tweet ideas.** `POST /ideas` refuses an idea whose `pipeline` is
+  `tweet` with 422. An idea that suggests only a tweet goes on the LinkedIn
+  posts board. The editor's Type select offers no Tweet and refuses one. A
+  board request, a new card, a move, or a retry that names `pipeline=tweet` is
+  handled as the LinkedIn posts board's. `GET /ideas` and the chat's idea
+  records list `columns` for the three boards only; a tweet's state is in
+  `outputs`.
+- **The one tweet idea left.** An answer on the Questions page that suits a
+  tweet makes an idea whose type is `tweet` (`founder_cards.placed`). The
+  Questions page shows its progress and its Try again, and the tweet arrives
+  on the Tweets page. The 70 daily tweet ideas from before 17 December 2026
+  also keep the type.
+- **Produce on a tweet's card.** "Produce LinkedIn post" on the card of a
+  tweet whose idea is a LinkedIn idea moves the idea's card from Ideas to
+  Write these on its own board.
+- **Removed.** The `backfill_idea_pipelines` command, which ran once on
+  16 December 2026 and has no rows left to set; the `-am`, `-pm`, and
+  `-tweets` batch names in the chat message; the "A tweet idea has no Ideas
+  board, so pick it here." wording; the daily research's default of a tweet.
+- **Rows left behind.** `python manage.py delete_tweet_leftovers` reports, and
+  with `--apply` deletes, two classes of row: tweet ideas the daily clearing
+  took more than 30 days ago with nothing written from them (`--ideas`), and
+  discarded tweets older than 14 days that no idea or essay links
+  (`--tweets`, `--older-than`). It changes nothing without `--apply`.
+- **Code.** `BOARD_PIPELINES`, `clean_pipeline`, `board_url`, `_adopt_home`,
+  `move`, `produce`, `submit_batch`, `card_view`, and `digest` in
+  `apps/review/ideas.py`; `_board_pipeline` and `tweets_ideas_gone` in
+  `apps/composer/views.py`.
 - **Tests.** `test_navigation.py`, `test_shared_argument.py`,
-  `test_idea_pipelines.py`, and `test_idea_formats.py` in `apps/review/tests/`.
+  `test_idea_pipelines.py`, `test_idea_formats.py`, and
+  `test_founder_cards.py` in `apps/review/tests/`.
 
 ## Replies to larger accounts' posts — EXE-332, 17 December 2026
 

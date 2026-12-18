@@ -10,7 +10,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import models, transaction
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse, StreamingHttpResponse
-from django.shortcuts import get_object_or_404, redirect, render, resolve_url
+from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
@@ -316,13 +316,16 @@ def _store_composer_upload(request, workspace, uploaded_file, *, images_only=Fal
 
 
 def _board_pipeline(request, default=None):
-    """The type whose cards the request reads or changes: ``thought``, ``essay``, ``linkedin``, or ``tweet``. A request
-    that names none, or an unknown one, is the LinkedIn board's, as the old single Ideas page was (EXE-328). No page
-    shows the tweet cards since 18 December 2026; the type still answers here, so a tweet's work can be read and tried again."""
+    """The Ideas board the request came from: ``thought``, ``essay``, or ``linkedin``. A request that names none,
+    or a type with no board, is *default*'s board when that type has one, and otherwise the LinkedIn board's, as
+    the old single Ideas page was (EXE-328). Tweets have no Ideas board (18 December 2026), so no request reads,
+    makes, or moves a card on one."""
     from apps.review import ideas as review_ideas
 
     value = (request.POST.get("pipeline") or request.GET.get("pipeline") or "").strip()
-    return value if value in review_ideas.PIPELINES else (default or review_ideas.LINKEDIN)
+    if value in review_ideas.BOARD_PIPELINES:
+        return value
+    return default if default in review_ideas.BOARD_PIPELINES else review_ideas.LINKEDIN
 
 
 def _idea_columns(workspace, tag=None, pipeline=None):
@@ -930,20 +933,14 @@ def _board_idea_queryset(workspace):
     )
 
 
-def _idea_card_response(request, workspace, idea_id, pipeline=None, *, changed=False):
+def _idea_card_response(request, workspace, idea_id, pipeline, *, changed=False):
     """The card as it reads after the change, for an HTMX swap. *changed* tells the board to reload: the card changed
     column. A card that isn't on this board any more answers with nothing, so the swap removes it."""
     from apps.review import ideas as review_ideas
 
     idea = _board_idea(workspace, idea_id)
-    pipeline = pipeline or review_ideas.pipeline_of(idea)
     if request.headers.get("HX-Request") != "true":
-        # A type with no Ideas board, a tweet, goes to the board of the idea's own type, or to the Tweets page.
-        return redirect(
-            review_ideas.board_url(workspace.id, pipeline)
-            or review_ideas.board_url(workspace.id, review_ideas.pipeline_of(idea))
-            or resolve_url("review:tweets", workspace_id=workspace.id)
-        )
+        return redirect(review_ideas.board_url(workspace.id, pipeline))
     if review_ideas.board_column(idea, pipeline) is None:
         response = HttpResponse("")
     else:
@@ -971,7 +968,9 @@ def idea_output_retry(request, workspace_id, idea_id, fmt):
         review_ideas.retry(idea, fmt, request.user, request.path)
     except ReviewError as exc:
         return _plain_error(exc)
-    return _idea_card_response(request, workspace, idea.id, _board_pipeline(request, fmt), changed=True)
+    return _idea_card_response(
+        request, workspace, idea.id, _board_pipeline(request, review_ideas.pipeline_of(idea)), changed=True
+    )
 
 
 @login_required

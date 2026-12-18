@@ -153,9 +153,14 @@ class TestWhatIsCleared:
         assert ideas.clear_workspace(workspace).cleared == []
 
     def test_every_board_is_cleared(self, api, owner_client, workspace):
-        for pipeline in ("linkedin", "essay", "tweet", "thought"):
+        for pipeline in ("linkedin", "essay", "thought"):
             idea_id = _submit(api, f"2026-12-16-{pipeline}", pipeline=pipeline)["ideas"][0]["id"]
             _move(owner_client, workspace, idea_id, "Discarded")
+        # An idea whose own type is a tweet shows on no board, and is cleared by the same rule. The row is as the hub
+        # holds a daily tweet idea from before 17 December 2026.
+        old = _submit(api, "2026-12-16-old")["ideas"][0]["id"]
+        _move(owner_client, workspace, old, "Discarded")
+        ReviewIdea.objects.filter(idea_id=old).update(pipeline="tweet", formats=["tweet"])
         cleared = ideas.clear_workspace(workspace).cleared
         assert sorted(c["pipeline"] for c in cleared) == ["essay", "linkedin", "thought", "tweet"]
 
@@ -281,7 +286,7 @@ class TestDailyBatches:
         assert _submit(api, "2026-12-17", count=2)["created"] == 2
         assert _submit(api, "2026-12-17", count=2)["created"] == 0
         assert _submit(api, "2026-12-18", count=2)["created"] == 2
-        assert _submit(api, "2026-12-17-tweets", count=2, pipeline="tweet")["created"] == 2
+        assert _submit(api, "2026-12-17-thoughts", count=2, pipeline="thought")["created"] == 2
         assert ReviewIdea.objects.filter(workspace=workspace).count() == 6
 
     def test_the_chat_names_a_daily_batch_by_its_day(self, workspace, api):
@@ -291,8 +296,8 @@ class TestDailyBatches:
         body = WorkspaceChatMessage.objects.filter(workspace=workspace).latest("created_at").body
         assert body.startswith("1 idea from the research on 17 December, at the top of its Ideas board:")
         assert ideas._batch_label("2026-12-17") == "the research on 17 December"
-        assert ideas._batch_label("2026-12-17-tweets") == "the research on 17 December"
-        assert ideas._batch_label("2026-12-08-am") == "the morning research on 8 December"
+        assert ideas._batch_label("2026-12-17-thoughts") == "the research on 17 December"
+        assert ideas._batch_label("2026-12-08-am") == "the daily research"
         assert ideas._batch_label("2026-02-30") == "the daily research"
 
     def test_the_founder_thoughts_board_says_the_research_is_daily(self, owner_client, workspace):

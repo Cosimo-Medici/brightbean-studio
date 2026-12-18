@@ -27,7 +27,9 @@ def _summary(rows):
     return {
         "total": len(rows),
         "by_board": {
-            ideas.PIPELINE_BOARD_WORDS.get(p, p): {c: n for (pp, c), n in sorted(counts.items()) if pp == p}
+            ideas.PIPELINE_BOARD_WORDS.get(p, f"No board ({p})"): {
+                c: n for (pp, c), n in sorted(counts.items()) if pp == p
+            }
             for p in sorted({p for p, _ in counts})
         },
         "typed_by_owner": [r["title"] for r in rows if r["origin"] == "owner"],
