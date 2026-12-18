@@ -1,0 +1,87 @@
+    /* Use the outreach palette and typefaces already bundled with the publishing hub. */
+    .cc-wrap {
+        --font-display: var(--brand-font-display);
+        --font-body: var(--brand-font-body);
+        --cc-mono: var(--brand-font-mono);
+        --cc-line: rgba(26,26,24,.15);
+        --cc-accent: #74418f;
+        --cc-paper: #f5f3ef;
+        font-family: var(--font-body);
+        background: var(--cc-paper);
+        margin-inline: auto;
+        padding: clamp(20px,3.3vw,48px) clamp(18px,3.4vw,52px) 64px;
+        max-width: 1440px;
+    }
+    .cc-wrap .cc-head { align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 19px; }
+    .cc-wrap .cc-head h1 { font: 500 clamp(40px,4.5vw,68px)/1 var(--font-display); letter-spacing: -.044em; }
+    .cc-wrap .cc-head h1::after { content: "."; color: var(--cc-accent); }
+    .cc-wrap .cc-updated, .cc-wrap .cc-tile-label, .cc-fund header, .cc-fund-jump, .cc-wrap .cc-tabs .cc-seg-btn {
+        font: 400 11px/1.5 var(--cc-mono); text-transform: uppercase; letter-spacing: .07em;
+    }
+    .cc-wrap .cc-tabs { padding: 0; border: none; gap: 20px; background: transparent; margin: 0 18px 18px 0; }
+    .cc-wrap .cc-tabs .cc-seg-btn, .cc-wrap .cc-tabs .cc-seg-btn.is-active {
+        padding: 5px 0; border-radius: 0; background: none; color: var(--text-secondary);
+        border-bottom: 2px solid transparent; white-space: nowrap; box-shadow: none;
+    }
+    .cc-wrap .cc-tabs .cc-seg-btn.is-active, .cc-wrap .cc-tabs .cc-seg-btn:hover {
+        color: var(--cc-accent); border-color: currentColor;
+    }
+    .cc-fund-jump { display: inline-block; color: var(--cc-accent); text-decoration: none; white-space: nowrap; }
+    .cc-fund-jump:hover { text-decoration: underline; }
+    .cc-wrap h2 { font-size: 25px; line-height: 1.1; font-weight: 500; letter-spacing: -.028em; }
+    .cc-wrap :is(.cc-card,.cc-alert,.cc-ok,.cc-quiet-line,.cc-empty) { border-radius: 2px; box-shadow: none; }
+    .cc-wrap .cc-card { border: 0; border-top: 1px solid var(--cc-line); padding: 20px; }
+    .cc-wrap .cc-tiles { gap: 0; border-block: 1px solid var(--cc-line); margin: 22px 0; }
+    .cc-wrap .cc-tile { gap: 6px; border: 0; border-radius: 0; box-shadow: none; background: transparent; padding: 17px 13px; }
+    .cc-wrap .cc-tile-value { font: 500 clamp(33px,3.3vw,48px)/1.06 var(--font-display); letter-spacing: -.035em; }
+    .cc-wrap .cc-tile-compare { color: var(--text-secondary); }
+    .cc-wrap table.cc-sr { display: block; }
+    .cc-funds { container-type: inline-size; scroll-margin-top: 25px; padding: 10px 0 32px; }
+    .cc-fund-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 10px 24px; margin-bottom: 18px; }
+    .cc-wrap .cc-fund-heading h2 { font-size: clamp(38px,3.7vw,54px); line-height: 1; letter-spacing: -.038em; }
+    .cc-fund-heading em { font-weight: 400; color: var(--cc-accent); }
+    .cc-fund-heading p, .cc-watch, .cc-fund-tally { color: var(--text-secondary); font: 400 12px/1.5 var(--cc-mono); }
+    .cc-fund-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,287px),1fr)); gap: 16px; }
+    .cc-fund { display: flex; flex-direction: column; min-width: 0; padding: clamp(17px,1.55vw,24px); border-top: 2px solid var(--cc-accent); background: white; overflow-wrap: anywhere; font-size: 15px; line-height: 1.47; }
+    .cc-fund header { display:flex; flex-wrap:wrap; justify-content:space-between; gap: 4px 10px; color: var(--cc-accent); font-size: 10px; letter-spacing: .05em; }
+    .cc-fund header span + span { color: var(--text-secondary); }
+    .cc-fund h3 { margin: 20px 0 5px; font: 500 29px/1.03 var(--font-display); letter-spacing: -.025em; text-wrap: balance; }
+    .cc-fund .cc-who, .cc-fund .cc-fit { color: var(--text-secondary); font-size: 14px; }
+    .cc-fund .cc-who span { color: var(--cc-accent); }
+    .cc-fund .cc-fact { margin: 17px 0 0; }
+    .cc-fact a { color: var(--cc-accent); font: 400 11.5px/1.55 var(--cc-mono); display: block; margin-top: 5px; text-decoration: underline; text-decoration-color: #d9c5e4; text-underline-offset: 3px; }
+    .cc-fact a:hover { text-decoration-color: currentColor; }
+    .cc-fund .cc-fit { padding: 16px 0 19px; }
+    .cc-fund .cc-question { border-top: 1px solid var(--cc-line); padding: 16px 0; margin-top: auto; font: 500 22px/1.16 var(--font-display); color: #552d6a; text-wrap: pretty; }
+    .cc-fund footer { font-size: 12px; color: var(--text-secondary); }
+    .cc-learning { border-block: 1px solid var(--cc-line); margin: 18px 0 9px; }
+    .cc-learning summary { display: flex; align-items: center; gap: 10px 18px; padding: 15px 1px; font-size: 16px; font-weight: 600; }
+    .cc-learning summary:hover { color: var(--cc-accent); }
+    .cc-learning summary .cc-ico { margin-left: auto; }
+    .cc-learning[open] summary .cc-ico { transform: rotate(180deg); }
+    .cc-fund-analysis { padding: 0 1px 18px; font-size: 14px; }
+    .cc-fund-analysis p { margin: .5em 0; color: var(--text-secondary); max-width: 90ch; }
+    .cc-cohort { margin: 20px 0; }
+    .cc-cohort h3 { font: 500 24px/1.2 var(--font-display); }
+    .cc-cohort .cc-scroll { overflow: auto; margin-top: 8px; max-height: 420px; }
+    .cc-cohort .cc-mini { background: #fff; width: 100%; font-size: 13px; }
+    .cc-cohort .cc-mini :is(td,th) { padding: 9px 11px; white-space: nowrap; }
+    .cc-cohort .cc-mini tr > th:first-child { position: sticky; left: 0; white-space: normal; min-width: 140px; max-width: 240px; text-align: left; background: #fff; }
+    .cc-cohort .cc-mini thead th { position: sticky; top: 0; z-index: 1; background: #edeae4; }
+    .cc-cohort .cc-mini thead tr > th:first-child { background: #edeae4; z-index: 2; }
+    .cc-cohort small { display: block; font: 10px/1.4 var(--cc-mono); color: var(--text-secondary); }
+    @container (min-width: 600px) {
+        .cc-fund-grid:has(> article:nth-child(4):last-child) { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    }
+    @container (min-width: 1100px) {
+        .cc-fund-grid:has(> article:nth-child(4):last-child) { grid-template-columns: repeat(4,minmax(0,1fr)); }
+    }
+    @media (max-width: 700px) {
+        .cc-wrap { padding-inline: 28px; }
+        .cc-wrap .cc-head { display: grid; }
+        .cc-wrap .cc-tile { padding: 12px 5px; }
+        .cc-fund-grid { grid-template-columns: minmax(0,1fr); }
+        .cc-learning summary { display: grid; grid-template-columns: 1fr 18px; row-gap: 4px; }
+        .cc-learning .cc-fund-tally { grid-row: 2; grid-column: 1 / -1; }
+        .cc-wrap .cc-card { padding: 15px; }
+    }

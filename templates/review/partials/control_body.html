@@ -39,6 +39,7 @@ with its reason in the expanded detail. Nothing here sends, resumes, posts, or s
         <a class="cc-seg-btn{% if tab != 'email' %} is-active{% endif %}" href="{% url 'review:control' workspace_id=workspace.id %}"{% if tab != 'email' %} aria-current="page"{% endif %}>Overview</a>
         <a class="cc-seg-btn{% if tab == 'email' %} is-active{% endif %}" href="{% url 'review:control_email' workspace_id=workspace.id %}"{% if tab == 'email' %} aria-current="page"{% endif %}>Email</a>
     </nav>
+    {% if funds %}<a class="cc-fund-jump" href="{% if tab == 'email' %}{% url 'review:control' workspace_id=workspace.id %}{% endif %}#fund-brief">Fund brief {% if tab == 'email' %}↗{% else %}↓{% endif %}</a>{% endif %}
 
     {% if not snapshot %}
     <div class="cc-empty" data-control-empty>Waiting for the first snapshot from your Mac</div>

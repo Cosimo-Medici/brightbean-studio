@@ -1,0 +1,73 @@
+{% load l10n %}
+<section id="fund-brief" class="cc-funds" aria-labelledby="cc-fund-heading" data-control-section="funds">
+    <div class="cc-fund-heading">
+        <h2 id="cc-fund-heading">Fund <em>brief.</em></h2>
+        {% if funds.watch.activeEvents is not None and funds.watch.activeFirms is not None %}
+        <p>{{ funds.watch.activeEvents }} current development{{ funds.watch.activeEvents|pluralize }} across {{ funds.watch.activeFirms }} firm{{ funds.watch.activeFirms|pluralize }}</p>
+        {% endif %}
+    </div>
+    {% if funds.error %}
+    <p class="cc-empty">The Mac couldn’t read the fund data. It will try again on the next update.</p>
+    {% else %}
+    <div class="cc-fund-grid">
+    {% for card in funds.brief %}
+        <article class="cc-fund" data-fund-card>
+            <header><span>{{ card.label }}</span><span>{{ card.contactStatus }}</span></header>
+            <h3>{{ card.firm }}</h3>
+            <p class="cc-who">{{ card.name }} <span>·</span> {{ card.title }}</p>
+            {% for fact in card.facts %}
+            <p class="cc-fact">{{ fact.change }}
+                <a href="{{ fact.url }}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">{{ fact.timing }}&nbsp;↗</a>
+            </p>
+            {% endfor %}
+            <p class="cc-fit">{{ card.relevance }}</p>
+            <p class="cc-question">{{ card.callQuestion }}</p>
+            <footer>{% if card.preparation %}{{ card.preparation }} · {% endif %}{{ card.nextStep }}</footer>
+        </article>
+    {% empty %}
+        <p class="cc-empty">No current developments for eligible fund contacts. The site checks will continue.</p>
+    {% endfor %}
+    </div>
+    {% if funds.tables %}
+    <details class="cc-learning" id="fund-results" data-key="fund-results">
+        <summary>
+            <span>Fund campaign results</span>
+            <span class="cc-fund-tally">{{ funds.counts.firms }} firm{{ funds.counts.firms|pluralize }} contacted · {{ funds.counts.repliedFirms|default_if_none:"—" }} replied · {{ funds.counts.heldCalls|default_if_none:"—" }} held call{{ funds.counts.heldCalls|pluralize }}</span>
+            {% include "review/partials/control_icon.html" with name="chevron" %}
+        </summary>
+        <div class="cc-fund-analysis">
+            <p>A firm enters once, at its first confirmed email or LinkedIn message. The first contact fixes the buyer’s role and any known developments. A firm may appear under multiple events.</p>
+            {% if not funds.mature %}<p><strong>No firm has reached seven days yet.</strong> Rates will appear as each group reaches the same age.</p>{% endif %}
+            {% for table in funds.tables %}
+            <section class="cc-cohort">
+                <h3>{% if table.days %}First {{ table.days }} days{% else %}All first contacts{% endif %}</h3>
+                {% if table.days and table.immature is not None %}<p>{{ table.immature }} firm{{ table.immature|pluralize }} too recent for this comparison.</p>{% endif %}
+                {% if table.total %}
+                <div class="cc-scroll" tabindex="0" role="region" aria-label="{% if table.days %}{{ table.days }} day{% else %}All{% endif %} campaign outcomes">
+                    <table class="cc-mini">
+                        <thead><tr><th scope="col">Group</th>{% for h in funds.headers %}<th class="num" scope="col">{{ h }}</th>{% endfor %}</tr></thead>
+                        <tbody>{% for row in table.rows %}
+                        <tr><th scope="row">{% if row.dimension %}<small>{{ row.dimension }}</small>{% endif %}{{ row.label }}</th>
+                            {% for value in row.values %}<td class="num">{{ value }}</td>{% endfor %}</tr>
+                        {% endfor %}</tbody>
+                    </table>
+                </div>
+                {% elif not table.days %}<p>No confirmed first contacts yet.</p>{% endif %}
+            </section>
+            {% endfor %}
+            <p>Replies exclude automated messages. Bookings require a matched CRM prospect and include later cancellations. Held calls require recorded attendance. Only verified receipts count as paid. A dash means the figure is unavailable.</p>
+            {% if funds.coverage %}
+            <p>{{ funds.coverage.unknownTiming|default_if_none:"—" }} firms lack a timing record · {{ funds.coverage.unknownRole|default_if_none:"—" }} lack a buyer role · {{ funds.coverage.earlierOutreachFirms|default_if_none:"—" }} excluded for earlier outreach · {{ funds.coverage.missingFirstIdentity|default_if_none:"—" }} missing first-contact identities.</p>
+            <p>{{ funds.coverage.unlinkedHumanReplies|default_if_none:"—" }} unmatched replies · {{ funds.coverage.unverifiedMeetings|default_if_none:"—" }} unverified prospect meetings · {{ funds.coverage.verifiedReceiptRecords|default_if_none:"—" }} verified receipts.</p>
+            <p>Last outcome sync {{ funds.last_sync|default:"unknown" }} · {{ funds.coverage.syncFailures|default_if_none:"—" }} sync failures.</p>
+            {% endif %}
+        </div>
+    </details>
+    {% else %}
+    <p class="cc-empty">Campaign results aren’t available yet.</p>
+    {% endif %}
+    {% if funds.watch.checkedSites is not None %}
+    <p class="cc-watch">{{ funds.watch.successfulSites|default_if_none:"—" }} of {{ funds.watch.checkedSites }} sites checked successfully{% if funds.last_check %} · Last check {{ funds.last_check }} New York time{% endif %}</p>
+    {% endif %}
+    {% endif %}
+</section>

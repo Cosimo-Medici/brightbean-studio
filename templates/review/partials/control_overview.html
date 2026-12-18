@@ -20,6 +20,8 @@
         {% endfor %}
     </section>
 
+    {% if funds %}{% include "review/partials/control_funds.html" %}{% endif %}
+
     <div class="cc-cols">
         <div class="cc-main">
             <section class="cc-card" data-control-section="goals" aria-labelledby="control-goals" data-goal-url="{% url 'review:control_goal_target' workspace_id=workspace.id %}">

@@ -32,7 +32,7 @@ from django.utils.dateparse import parse_datetime
 
 from apps.composer.models import Idea, PlatformPost
 
-from . import ideas
+from . import control_funds, ideas
 from .models import ControlRequest, ControlSnapshot, Essay, Tweet
 from .posting_days import POSTING_ZONE
 from .services import ReviewError
@@ -1225,6 +1225,8 @@ def _freshness(payload) -> list[dict]:
     names = dict(SECTION_NAMES)
     if "email" in payload:
         names["email"] = "Email"
+    if "funds" in payload:
+        names["funds"] = "Fund brief"
     for key, name in names.items():
         f = (payload.get("freshness") or {}).get(key) or {}
         if not f:
@@ -1622,6 +1624,15 @@ def page_context(workspace, now: dt.datetime | None = None) -> dict:
         }
     )
     ctx["email"] = _email(payload, today, now)
+    ctx["funds"] = control_funds.present(payload.get("funds"))
+    if ctx["funds"] and not ctx["funds"].get("error"):
+        watch = payload["funds"].get("watch")
+        if isinstance(watch, dict):
+            ctx["funds"]["last_check"] = _clock(watch.get("lastCheckAt"))
+        results = payload["funds"].get("results")
+        coverage = results.get("coverage") if isinstance(results, dict) else None
+        if isinstance(coverage, dict):
+            ctx["funds"]["last_sync"] = _clock(coverage.get("lastOutcomeSync"))
     ctx["alerts"] = _alerts(ctx["attention"])
     ctx["tiles"] = _tiles(ctx["goals"], ctx["funnel"], ctx["prospects"])
     ctx["funnel_card"] = _funnel_card(ctx["funnel"])
